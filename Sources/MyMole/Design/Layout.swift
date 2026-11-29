@@ -745,41 +745,25 @@ extension View {
         }
     }
 
-    /// The bottom of a working pane: the action bar while something is
-    /// chosen, inset so it never covers the list, and the feedback toast
-    /// floating a fixed gap above whatever is at the bottom, measured rather
-    /// than assumed, whatever the bar's height or the density.
+    /// The bottom of a working pane: the feedback of the last job, then the
+    /// action bar while something is chosen. Both are docked under the
+    /// content, so neither ever covers a row, a control or the other.
     func dsBottom<Bar: View, Toast: View>(
         showing bar: Bool, @ViewBuilder bar content: () -> Bar, @ViewBuilder toast: () -> Toast
     ) -> some View {
-        modifier(BottomFeedback(toast: toast()))
-            .safeAreaInset(edge: .bottom, spacing: 0) {
+        safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                toast()
                 if bar { content().transition(.move(edge: .bottom).combined(with: .opacity)) }
             }
-            .animation(Motion.content, value: bar)
+        }
+        .animation(Motion.content, value: bar)
     }
 }
 
-private struct BottomFeedback<Toast: View>: ViewModifier {
-    let toast: Toast
-    @State private var height: CGFloat = 0
-
-    func body(content: Content) -> some View {
-        content
-            .padding(.bottom, height > 0 ? height + DS.Space.lg * 2 : 0)
-            .overlay(alignment: .bottom) {
-                ZStack { toast }
-                    .padding(.horizontal, DS.Space.lg)
-                    .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { next in
-                        withAnimation(Motion.content) { height = next }
-                    }
-                    .padding(.bottom, DS.Space.lg)
-            }
-    }
-}
-
-/// "Moved 3 items (1,2 GB) to the Trash · Undo" floating over the bottom of
-/// a pane after a move to the Trash.
+/// "Moved 3 items (1,2 GB) to the Trash · Undo", docked at the bottom of a
+/// pane after a move to the Trash. Undo sits beside the text, away from
+/// where the action bar's primary button was.
 struct DSUndoToast: View {
     let text: String
     let canUndo: Bool
@@ -787,14 +771,31 @@ struct DSUndoToast: View {
     let dismiss: () -> Void
 
     var body: some View {
-        HStack(spacing: DS.Space.md) {
-            Image(systemName: "trash").foregroundStyle(.secondary)
-            Text(text)
+        DSFeedbackBar(symbol: "trash", text: text, dismiss: dismiss) {
             if canUndo {
                 Button("Undo", action: undo)
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
             }
+        }
+    }
+}
+
+/// One line of feedback docked at an edge of a pane, in the action bar's
+/// chrome: its own actions follow the text and dismissing is at the far end.
+/// It takes its own room, so it never covers what is under it.
+struct DSFeedbackBar<Actions: View>: View {
+    let symbol: String
+    let text: String
+    let dismiss: () -> Void
+    @ViewBuilder var actions: Actions
+
+    var body: some View {
+        HStack(spacing: DS.Space.md) {
+            Image(systemName: symbol).foregroundStyle(.secondary)
+            Text(text).fixedSize(horizontal: false, vertical: true)
+            actions
+            Spacer(minLength: DS.Space.md)
             Button(action: dismiss) {
                 Image(systemName: "xmark").font(.caption)
             }
@@ -802,10 +803,11 @@ struct DSUndoToast: View {
             .help("Dismiss")
             .accessibilityLabel("Dismiss")
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
-        .background(.regularMaterial, in: .capsule)
-        .shadow(radius: 8, y: 2)
-        .transition(.move(edge: .bottom).combined(with: .opacity))
+        .padding(.horizontal, DS.Space.page)
+        .padding(.vertical, DS.Space.sm)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.bar)
+        .overlay(alignment: .top) { Divider() }
+        .transition(.opacity)
     }
 }

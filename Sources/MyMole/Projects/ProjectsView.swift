@@ -37,11 +37,7 @@ struct ProjectsView: View {
         } toast: {
             ProjectsNotice(model: model)
         }
-        .disabled(model.pendingRule != nil)
-        .allowsHitTesting(model.pendingRule == nil)
-        .overlay(alignment: .topTrailing) {
-            if let change = model.pendingRule { ProjectRuleConfirmation(model: model, change: change) }
-        }
+        .projectRuleConfirmation(model)
         .paneToolbar("Projects", subtitle: "\(subtitle)") { tools }
         .actionConfirmation(
             String(localized: "Move \(model.chosenEntries.count) items to the Trash?"),

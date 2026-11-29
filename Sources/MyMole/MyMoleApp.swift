@@ -321,6 +321,12 @@ struct RootView: View {
                     .safeAreaInset(edge: .top, spacing: 0) {
                         if askMenuBar { MenuBarQuestion(asking: $askMenuBar) }
                     }
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        WindowFeedback(trash: app.trash) {
+                            app.settingsQuery = String(localized: "Confirmations")
+                            app.pane = .settings
+                        }
+                    }
             }
         }
         .tint(palette.accent.color)
@@ -336,15 +342,7 @@ struct RootView: View {
         .environment(app)
         .sheet(isPresented: $app.showPalette) { CommandPalette(app: app).environment(\.palette, palette) }
         .emptyTrashFlow(app.trash)
-        .overlay(alignment: .topTrailing) {
-            if !app.apps.uninstalling, !app.deepClean.trashing, !app.installers.trashing,
-               !app.projects.trashing, !app.duplicates.trashing, !app.orphans.trashing {
-                ConfirmationToast {
-                    app.settingsQuery = String(localized: "Confirmations")
-                    app.pane = .settings
-                }
-            }
-        }
+        .onChange(of: app.pane) { ConfirmationSettings.shared.notice = nil }
         // The window's appearance, which its AppKit tables follow too.
         .preferredColorScheme((AppearanceMode(rawValue: mode) ?? .system).colorScheme)
         // The main window is AppKit's, so the scheme above doesn't reach it:

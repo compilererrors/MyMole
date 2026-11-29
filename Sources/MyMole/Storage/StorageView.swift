@@ -164,8 +164,9 @@ struct StorageView: View {
         }
         .animation(Motion.content, value: model.currentIsEmpty)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .overlay(alignment: .bottomLeading) {
-            if model.colorByKind { KindLegend().padding(Theme.pad) }
+        // Under the chart, never over it: boxes and bars fill their area.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if model.colorByKind { KindLegend() }
         }
         .contextMenu { ChartMenu(model: model) }
         // The chart is drawn, not built from views: VoiceOver gets its
@@ -353,7 +354,7 @@ struct OutsideTheMap: View {
 
 struct KindLegend: View {
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        DSFlow(spacing: DS.Space.md) {
             ForEach(FileKind.allCases, id: \.self) { k in
                 HStack(spacing: 6) {
                     RoundedRectangle(cornerRadius: 2).fill(ChartColors.kind(k)).frame(width: 10, height: 10)
@@ -361,8 +362,9 @@ struct KindLegend: View {
                 }
             }
         }
-        .padding(10)
-        .background(.regularMaterial, in: .rect(cornerRadius: 10))
+        .padding(.horizontal, Theme.pad)
+        .padding(.vertical, DS.Space.sm)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

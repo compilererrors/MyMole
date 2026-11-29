@@ -23,6 +23,12 @@ extension ProjectsModel {
                 String(localized: "This adds a cleanup suggestion on future scans. Nothing is removed now. Source control, protected locations and whitelist rules still take priority.")
             }
         }
+        /// The first few paths a rule covers; a long list ends with how many more.
+        var shortScope: String {
+            let lines = scope.split(separator: "\n", omittingEmptySubsequences: false)
+            guard lines.count > 4 else { return scope }
+            return (lines.prefix(4).map(String.init) + [String(localized: "… and \(lines.count - 4) more")]).joined(separator: "\n")
+        }
         var title: String { whitelist ? String(localized: "Whitelist — exclude from cleanup") : String(localized: "Blacklist — suggest for cleanup") }
         var scope: String {
             switch self {
@@ -66,36 +72,23 @@ extension ProjectsModel {
     }
 }
 
-/// An explicit decision stays visible until accepted or cancelled. It never
-/// starts a cleanup, and it has separate reminder settings for each rule kind.
-struct ProjectRuleConfirmation: View {
-    let model: ProjectsModel
-    let change: ProjectsModel.RuleChange
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: DS.Space.md) {
-            Label(change.title, systemImage: change.whitelist ? "checkmark.shield" : "trash")
-                .font(.headline)
-            Text(change.explanation)
-                .fixedSize(horizontal: false, vertical: true)
-            Text(change.scope).font(.caption).foregroundStyle(.secondary)
-                .lineLimit(4).help(change.scope)
-            DSActionGroup {
-                Text("Change reminders in Settings → Confirmations.").font(.caption).foregroundStyle(.secondary)
-            } trailing: {
-                Button("Cancel", role: .cancel) { model.pendingRule = nil }
-                    .keyboardShortcut(.cancelAction)
-                Button("OK, Don't Remind Me") { model.confirmRule(change, remind: false) }
-                Button("OK") { model.confirmRule(change, remind: true) }
-                    .keyboardShortcut(.defaultAction)
-                    .primaryAction()
-            }
+/// An explicit decision, asked the way macOS asks: the window's own alert,
+/// which covers nothing in the pane. It never starts a cleanup, and each rule
+/// kind has its own reminder setting.
+extension View {
+    func projectRuleConfirmation(_ model: ProjectsModel) -> some View {
+        alert(
+            model.pendingRule?.title ?? "",
+            isPresented: Binding(get: { model.pendingRule != nil }, set: { if !$0 { model.pendingRule = nil } }),
+            presenting: model.pendingRule
+        ) { change in
+            Button("OK") { model.confirmRule(change, remind: true) }
+                .keyboardShortcut(.defaultAction)
+            Button("OK, Don't Remind Me") { model.confirmRule(change, remind: false) }
+            Button("Cancel", role: .cancel) { model.pendingRule = nil }
+        } message: { change in
+            Text([change.explanation, change.shortScope, String(localized: "Change reminders in Settings → Confirmations.")]
+                .joined(separator: "\n\n"))
         }
-        .padding(DS.Space.lg)
-        .frame(maxWidth: 600, alignment: .leading)
-        .background(.regularMaterial, in: .rect(cornerRadius: DS.Radius.card))
-        .shadow(radius: 8, y: 2)
-        .padding(DS.Space.lg)
-        .accessibilityIdentifier("projects.rule.confirmation")
     }
 }

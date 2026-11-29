@@ -166,13 +166,5 @@ extension View {
         .onChange(of: trash.confirming, initial: true) { _, listing in
             if let listing, !asks(listing) { Task { await trash.empty(listing) } }
         }
-        .dsBottom(showing: false) {
-            EmptyView()
-        } toast: {
-            if let notice = trash.notice {
-                DSUndoToast(text: notice, canUndo: false, undo: {}) { trash.notice = nil }
-            }
-        }
-        .animation(Motion.snappy, value: trash.notice)
     }
 }

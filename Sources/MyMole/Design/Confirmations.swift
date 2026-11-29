@@ -164,29 +164,27 @@ extension View {
 }
 
 /// Global feedback survives the sheet that just accepted the user's choice.
-struct ConfirmationToast: View {
+/// Feedback that outlives the sheet or pane it came from, docked under the
+/// pane: a question just turned off, and what emptying the Trash did. It stays
+/// until dismissed or another pane opens, so nothing moves under the pointer.
+struct WindowFeedback: View {
     @State private var settings = ConfirmationSettings.shared
+    let trash: TrashModel
     let openSettings: () -> Void
 
     var body: some View {
-        if let action = settings.notice {
-            HStack(spacing: DS.Space.md) {
-                Image(systemName: "checkmark.circle")
-                Text("Confirmation turned off for \(action.title). Turn it on again in Settings → Confirmations.")
-                    .fixedSize(horizontal: false, vertical: true)
-                Button("Settings") { settings.notice = nil; openSettings() }
-                Button { settings.notice = nil } label: { Image(systemName: "xmark") }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("Dismiss")
+        VStack(spacing: 0) {
+            if let action = settings.notice {
+                DSFeedbackBar(
+                    symbol: "checkmark.circle",
+                    text: String(localized: "Confirmation turned off for \(action.title). Turn it on again in Settings → Confirmations."),
+                    dismiss: { settings.notice = nil }
+                ) {
+                    Button("Settings") { settings.notice = nil; openSettings() }.controlSize(.small)
+                }
             }
-            .padding(DS.Space.md)
-            .frame(maxWidth: 680)
-            .background(.regularMaterial, in: .rect(cornerRadius: DS.Radius.card))
-            .shadow(radius: 8, y: 2)
-            .padding(DS.Space.lg)
-            .task(id: action) {
-                try? await Task.sleep(for: .seconds(8))
-                if !Task.isCancelled, settings.notice == action { settings.notice = nil }
+            if let notice = trash.notice {
+                DSFeedbackBar(symbol: "trash", text: notice, dismiss: { trash.notice = nil }) {}
             }
         }
     }
