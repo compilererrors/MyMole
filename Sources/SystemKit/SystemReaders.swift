@@ -46,7 +46,8 @@ extension SystemReaders {
         // The App Sandbox hides other processes' counters, so `ps` shows
         // nothing there; the tile stays away instead of running it in vain.
         // Every process: the list is small, and the Processes sheet draws only the rows in view.
-        processes: { ProcessList.sandboxed ? [] : ProcessList.top(limit: .max) })
+        processes: { ProcessList.sandboxed ? [] : ProcessList.top(limit: .max) },
+        startupVolume: { Volumes.startup() })
     #endif
 
     #if DEBUG || SMOKE
@@ -158,21 +159,25 @@ public enum MemoryMath {
 }
 
 enum Volumes {
+    private static let keys: Set<URLResourceKey> = [
+        .volumeNameKey, .volumeTotalCapacityKey, .volumeAvailableCapacityForImportantUsageKey,
+        .volumeAvailableCapacityKey, .volumeIsInternalKey,
+    ]
+
+    static func startup() -> SystemSnapshot.Volume? { read(URL(fileURLWithPath: "/")) }
+
     static func mounted() -> [SystemSnapshot.Volume] {
-        let keys: [URLResourceKey] = [
-            .volumeNameKey, .volumeTotalCapacityKey, .volumeAvailableCapacityForImportantUsageKey,
-            .volumeAvailableCapacityKey, .volumeIsInternalKey,
-        ]
-        let urls = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: keys, options: [.skipHiddenVolumes]) ?? []
-        return urls.compactMap { url in
-            guard let v = try? url.resourceValues(forKeys: Set(keys)), let total = v.volumeTotalCapacity, total > 0 else {
-                return nil
-            }
-            let available = v.volumeAvailableCapacityForImportantUsage ?? Int64(v.volumeAvailableCapacity ?? 0)
-            return SystemSnapshot.Volume(
-                name: v.volumeName ?? url.lastPathComponent, mount: url.path, total: Int64(total), available: available,
-                isInternal: v.volumeIsInternal ?? false)
-        }
+        let urls = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: Array(keys), options: [.skipHiddenVolumes]) ?? []
+        return urls.compactMap(read)
+    }
+
+    private static func read(_ url: URL) -> SystemSnapshot.Volume? {
+        guard let v = try? url.resourceValues(forKeys: keys), let total = v.volumeTotalCapacity, total > 0,
+              let available = v.volumeAvailableCapacityForImportantUsage ?? v.volumeAvailableCapacity.map(Int64.init)
+        else { return nil }
+        return SystemSnapshot.Volume(
+            name: v.volumeName ?? url.lastPathComponent, mount: url.path, total: Int64(total), available: available,
+            isInternal: v.volumeIsInternal ?? false)
     }
 }
 

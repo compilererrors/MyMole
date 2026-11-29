@@ -130,11 +130,8 @@ struct StatusView: View {
             }
             quitTarget = nil
         }
-        .task {
-            while !Task.isCancelled {
-                await app.refreshStatus()
-                try? await Task.sleep(for: AppModel.paced(Self.interval))
-            }
+        .liveRefresh(every: AppModel.paced(Self.interval), events: .volumes) {
+            await app.refreshStatus()
         }
     }
 

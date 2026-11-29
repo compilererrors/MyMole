@@ -278,11 +278,12 @@ final class Watch {
     }
 
     var notifiesTrashedApps: Bool { defaults.bool(forKey: WatchSettings.trashedAppsKey) }
+    var notifiesBusyProcesses: Bool { defaults.bool(forKey: WatchSettings.busyKey) }
     private var busy = BusyProcesses()
 
     /// Names a process that has kept a core busy for long, when that's turned on.
     func observe(_ processes: [SystemSnapshot.Process], now: Date = Date()) async {
-        guard defaults.bool(forKey: WatchSettings.busyKey) else {
+        guard notifiesBusyProcesses else {
             busy = BusyProcesses()
             return
         }

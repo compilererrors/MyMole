@@ -33,8 +33,10 @@ import Testing
     @Test func stopLetsGoOfADiskThatDoesntAnswer() async throws {
         let box = try Box()
         let model = box.model()
+        model.scanBudget = ScanBudget(slots: 2)
         model.stopWait = .milliseconds(200)
         let held = DispatchSemaphore(value: 0)
+        defer { held.signal() }
         let reading = Atomic(false)
         model.scanFolder = { path, progress, workers, root, subtree, skip in
             reading.store(true, ordering: .relaxed)
@@ -43,24 +45,30 @@ import Testing
             return StorageScanner.scan(path: path, progress: progress, workers: workers, onRoot: root, onSubtree: subtree, skip: skip)
         }
         model.scan(path: box.home)
+        let stopped = try #require(model.scanJob)
         for _ in 0..<500 where !reading.load(ordering: .relaxed) { try await Task.sleep(for: .milliseconds(5)) }
+        let readStarted = reading.load(ordering: .relaxed)
+        try #require(readStarted)
         model.cancelScan()
         for _ in 0..<400 where model.scanning { try await Task.sleep(for: .milliseconds(5)) }
-        #expect(!model.scanning && model.root == nil)
+        try #require(!model.scanning && model.root == nil)
         #expect(model.notice?.text.contains("slow to answer") == true)
-        // The disk answers at last: what it read is never shown.
-        held.signal()
-        await model.scanJob?.value
-        try await Task.sleep(for: .milliseconds(100))
-        #expect(!model.scanning && model.root == nil)
-        // A new scan works as before.
+
+        // Start a different map while the stopped read is still blocked.
         model.scanFolder = { path, progress, workers, root, subtree, skip in
             StorageScanner.scan(path: path, progress: progress, workers: workers, onRoot: root, onSubtree: subtree, skip: skip)
         }
-        model.scan(path: box.home)
-        await model.scanJob?.value
-        for _ in 0..<400 where model.scanning { try await Task.sleep(for: .milliseconds(5)) }
-        #expect(model.root?.fileCount == 1)
+        let path = box.home + "/a"
+        model.scan(path: path)
+        let replacement = try #require(model.scanJob)
+        await replacement.value
+        let map = try #require(model.root)
+        #expect(map.path == path && map.fileCount == 1)
+
+        held.signal()
+        await stopped.value
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(!model.scanning && model.root === map && model.current === map)
     }
 
     /// Only a stop seen to end within the wait says something: a busy Mac can

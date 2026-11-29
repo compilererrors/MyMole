@@ -5,9 +5,11 @@ import Testing
 @Suite struct LoadingSettingsTests {
     private let dir = FileManager.default.temporaryDirectory.appending(path: "loading-\(UUID().uuidString)")
 
-    @Test func panesAreReadiedAtLaunchUnlessTurnedOff() {
+    @Test func panesAreReadiedAtLaunchOnlyWhenEnabled() {
         let d = testDefaults(in: dir)
         defer { try? FileManager.default.removeItem(at: dir) }
+        #expect(!LoadingSettings.prefetch(in: d))
+        d.set(true, forKey: LoadingSettings.prefetchKey)
         #expect(LoadingSettings.prefetch(in: d))
         d.set(false, forKey: LoadingSettings.prefetchKey)
         #expect(!LoadingSettings.prefetch(in: d))

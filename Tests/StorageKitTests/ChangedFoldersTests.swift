@@ -21,6 +21,23 @@ import Testing
         #expect(ChangedFolders.toRead([box.path + "/A/x", box.path + "/B"], in: map) == [box.path + "/A/x", box.path + "/B"])
     }
 
+    @Test func missingDescendantsUseTheirNearestKnownFolderWithinTheMap() {
+        let root = Folder(name: "Map", parent: nil, rootPath: "/synthetic/map")
+        let docs = Folder(name: "Docs", parent: root)
+        let drafts = Folder(name: "Drafts", parent: docs)
+        docs.subfolders = [drafts]
+        root.subfolders = [docs, Folder(name: "DocsArchive", parent: root)]
+
+        let paths = [
+            "/synthetic/map/Docs/Drafts/New/Inner",
+            "/synthetic/map/Docs/Drafts/Deleted",
+            "/synthetic/map/DocsArchive",
+            "/synthetic/map-copy/Docs",
+            "/synthetic",
+        ]
+        #expect(ChangedFolders.toRead(paths, in: root) == ["/synthetic/map/Docs/Drafts", "/synthetic/map/DocsArchive"])
+    }
+
     @Test func aMapPatchedFolderByFolderEqualsAFullScan() throws {
         let box = try Sandbox()
         try box.file("Docs/a/one.bin", bytes: 2 << 20)

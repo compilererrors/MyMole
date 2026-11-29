@@ -2,13 +2,45 @@
 import AppKit
 import CoreTransferable
 import SwiftUI
-import StorageKit
 import Testing
 
 @testable import MyMole
+@testable import StorageKit
 
 @MainActor @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["MYMOLE_UI_E2E"] == "1"))
 struct UIInteractionEndToEndTests {
+    @Test func diskMapBarKeepsItsPlaceAndOpensTheFolderAtItsRank() async throws {
+        let files = try EndToEndFixture()
+        let root = Folder(name: "Map", parent: nil, rootPath: "/synthetic/map")
+        let first = Folder(name: "First", parent: root)
+        let nested = Folder(name: "Nested", parent: first)
+        let second = Folder(name: "Second", parent: root)
+        nested.ownBytes[.other] = 4 << 20
+        second.ownBytes[.other] = 1 << 20
+        first.subfolders = [nested]
+        root.subfolders = [first, second]
+        root.finish()
+        let model = StorageModel()
+        model.present(root, rootPath: root.path, index: ScanIndex(root), large: [], opened: ("fixture", .distantPast))
+        let ui = UIInteractionWindow(BarsChart(model: model).defaultAppStorage(testDefaults(in: files.root)))
+        defer { ui.close() }
+        try await ui.settle()
+
+        let id = "disk-map.bar.0"
+        let firstBar = try ui.element(id)
+        let frame = firstBar.accessibilityFrame()
+        try #require(frame.width > 0 && frame.height > 0)
+        try #require(firstBar.accessibilityPerformPress())
+        try await files.wait { model.current === first }
+        try await ui.settle()
+
+        let nestedBar = try ui.element(id)
+        #expect(abs(nestedBar.accessibilityFrame().midY - frame.midY) <= 1)
+        try #require(nestedBar.accessibilityPerformPress())
+        try await files.wait { model.current === nested }
+        print("ui-e2e storage.bars.rank-navigation")
+    }
+
     @Test func resizeReturningToOriginDoesNotClickAndShortDragsDoNotLeakState() async throws {
         let files = try EndToEndFixture()
         let state = UIStatusPreferences(defaults: testDefaults(in: files.root))

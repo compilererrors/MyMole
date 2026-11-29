@@ -11,8 +11,7 @@ struct DashboardView: View {
     @Environment(\.palette) private var palette
     let app: AppModel
 
-    /// A reading every few seconds keeps the tiles live; it costs a few
-    /// milliseconds, so the dashboard never shows up as load itself.
+    /// A light reading every few seconds keeps the tiles live.
     static let interval: Duration = .seconds(5)
     static let ring: CGFloat = 170
     /// The disk card: the ring and the room around it, as wide as it is tall.
@@ -86,11 +85,11 @@ struct DashboardView: View {
             await app.refreshHistory()
             // Read afresh on arrival: files trashed in another pane a moment
             // ago are in the note at once, not after the Trash's next reading.
-            if app.fullDiskAccess { await app.trash.refresh(force: true) }
-            while !Task.isCancelled {
-                await app.refreshStatus()
-                try? await Task.sleep(for: AppModel.paced(Self.interval))
-            }
+            if !Task.isCancelled, app.fullDiskAccess { await app.trash.refresh(force: true) }
+        }
+        .liveRefresh(every: AppModel.paced(Self.interval), events: .volumes) {
+            await app.refreshOverview()
+            if !Task.isCancelled, app.fullDiskAccess { await app.trash.refresh() }
         }
     }
 
@@ -108,7 +107,7 @@ struct DashboardView: View {
     }
 
     private var disk: some View {
-        let volume = app.status?.startupVolume
+        let volume = app.startupVolume
         let fraction = (volume?.usedPercent ?? 0) / 100
         return Button {
             app.pane = .diskMap
@@ -144,16 +143,17 @@ struct DashboardView: View {
     private var stats: some View {
         DSTiles(minimum: Self.statMinimum, spacing: Theme.gap) {
             stat("Health", opens: .status) {
-                Metric(app.status?.health.scoreText ?? "—")
-                DSText(app.status?.health.summary ?? " ", .metadata)
+                let health = app.overviewHealth
+                Metric(health?.scoreText ?? "—")
+                DSText(health?.summary ?? " ", .metadata)
             }
             stat("CPU", opens: .status) {
-                let cpu = app.status?.cpu
+                let cpu = app.overview?.cpu
                 Metric(cpu.map { "\(Int($0.usage.rounded()))%" } ?? "—")
                 UsageBar(fraction: (cpu?.usage ?? 0) / 100)
             }
             stat("Memory", opens: .status) {
-                let memory = app.status?.memory
+                let memory = app.overview?.memory
                 Metric(memory.map { "\(Int($0.usedPercent))%" } ?? "—")
                 UsageBar(fraction: (memory?.usedPercent ?? 0) / 100)
             }

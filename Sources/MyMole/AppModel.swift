@@ -145,6 +145,13 @@ final class AppModel {
     /// Bumped by ⌘F; the pane's search field takes the focus.
     var findRequest = 0
     var showPalette = false
+    private(set) var startupVolume: SystemSnapshot.Volume?
+    private(set) var overview: SystemSampler.Overview?
+    var overviewHealth: Health? {
+        guard let overview else { return nil }
+        return Health.assess(memory: overview.memory, startup: startupVolume, cpu: overview.cpu,
+                             battery: overview.battery, diskHealth: status?.hardware.diskHealth)
+    }
     var status: SystemSnapshot? {
         didSet { if let status, status.date != oldValue?.date { statusHistory.add(status) } }
     }
@@ -302,40 +309,57 @@ final class AppModel {
         recheckDiskAccess()
     }
 
-    /// Keeps a slow reading going for as long as the app runs, for the menu
-    /// bar item. A reading costs a few milliseconds.
+    /// Keep the menu bar's disk reading current while the app runs. The
+    /// notification settings decide whether to read processes or the Trash.
     func startMonitoring() {
         guard monitor == nil, !leaving else { return }
         monitor = Task { [weak self] in
             while !Task.isCancelled {
-                await self?.refreshStatus()
+                await self?.refreshStartupVolume()
                 if let self {
+                    guard !Task.isCancelled, !leaving else { return }
                     // A change of the schedule in Settings is picked up here too.
                     watch.schedule { [weak self] in await self?.backgroundScan() }
-                    await watch.check(status?.startupVolume, finds: finds)
-                    await checkTrashedApps()
-                    await watch.observe(status?.topProcesses ?? [])
+                    await watch.check(startupVolume, finds: finds)
+                    if watch.notifiesTrashedApps, fullDiskAccess {
+                        await trash.refresh()
+                        await checkTrashedApps()
+                    }
+                    let processes = watch.notifiesBusyProcesses ? await processReading.value(maxAge: Self.statusFreshFor) : []
+                    await watch.observe(processes)
                 }
                 try? await Task.sleep(for: Self.paced(Self.monitorInterval))
             }
         }
     }
 
-    /// Takes a reading off the main thread. The Dashboard, Live Status, the
-    /// menu bar panel and the monitor all ask: a request while a reading
-    /// runs waits for that one, and one within `maxAge` of the last reading
-    /// uses it, so the number of readings doesn't grow with the number of
-    /// places showing them. An older reading never replaces a newer one.
-    func refreshStatus(maxAge: TimeInterval = AppModel.statusFreshFor) async {
-        let fresh = statusReading.count
-        let s = await statusReading.value(maxAge: maxAge)
-        if s.date > status?.date ?? .distantPast { status = s }
-        // The Trash is read along with a new reading, not with a shared one.
-        // It's closed to an app without Full Disk Access.
-        if statusReading.count > fresh, fullDiskAccess { await trash.refresh() }
+    /// The ring and menu label share one capacity reading of the startup disk.
+    func refreshStartupVolume() async {
+        await startupReading.value(maxAge: Self.statusFreshFor)
+        guard !Task.isCancelled, !leaving, let last = startupReading.last, startupVolume != last.value else { return }
+        startupVolume = last.value
     }
 
+    /// Publish capacity before waiting for the CPU and memory tiles.
+    func refreshOverview() async {
+        await refreshStartupVolume()
+        guard !Task.isCancelled, !leaving else { return }
+        await overviewReading.value(maxAge: Self.statusFreshFor)
+        guard !Task.isCancelled, !leaving, let last = overviewReading.last, overview != last.value else { return }
+        overview = last.value
+    }
+
+    /// A complete sample serves Live Status and its explicit refresh command.
+    func refreshStatus(maxAge: TimeInterval = AppModel.statusFreshFor) async {
+        await statusReading.value(maxAge: maxAge)
+        guard !Task.isCancelled, !leaving, let s = statusReading.last?.value else { return }
+        if s.date > status?.date ?? .distantPast { status = s }
+    }
+
+    @ObservationIgnored private lazy var startupReading = SharedReading { [sampler] in sampler.startupVolume() }
+    @ObservationIgnored private lazy var overviewReading = SharedReading { [sampler] in sampler.overview() }
     @ObservationIgnored private lazy var statusReading = SharedReading { [sampler] in sampler.sample() }
+    @ObservationIgnored private lazy var processReading = SharedReading { [sampler] in sampler.processes() }
     /// A reading this recent serves every place that asks.
     nonisolated static let statusFreshFor: TimeInterval = 1
 
@@ -393,7 +417,7 @@ final class AppModel {
                     }
                 },
                 { try? await Task.sleep(for: Self.diskMapDelay) },
-                { [self] in if Responsiveness.current().prewarmsDiskMap { storage.prewarm(path: Home.path) } },
+                { [self] in if Responsiveness.current().prewarmsDiskMap { await storage.prewarm(path: Home.path) } },
             ], while: allowed, waitingWhile: { [weak self] in self?.anyScanRunning ?? false })
         }
     }

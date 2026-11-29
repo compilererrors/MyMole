@@ -35,6 +35,25 @@ import Testing
         for _ in 0..<400 where m.scanning { try await Task.sleep(for: .milliseconds(5)) }
     }
 
+    @Test(arguments: [false, true])
+    func launchPreparationOnlyTrustsACompleteHistoryPoint(partial: Bool) async throws {
+        let box = try Box()
+        let model = box.model()
+        model.freshWindow = { _ in 60 }
+        let point = Snapshot(rootPath: box.mapped, date: .now, sizes: ["": 1], incomplete: partial)
+        let key = Volumes.historyKey(for: box.mapped)
+        try #require(SnapshotStore.save(point, key: key, base: model.snapshotBase) != nil)
+
+        await model.prewarm(path: box.mapped)
+        if partial {
+            let job = try #require(model.scanJob)
+            await job.value
+            #expect(model.root?.path == box.mapped && model.incomplete == false)
+        } else {
+            #expect(model.scanJob == nil && model.root == nil)
+        }
+    }
+
     @Test func aRescanKeepsTheMapTheFolderAndTheSelection() async throws {
         let box = try Box()
         let m = box.model()

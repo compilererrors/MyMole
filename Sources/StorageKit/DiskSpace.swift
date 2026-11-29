@@ -28,9 +28,15 @@ public struct DiskSpace: Sendable, Equatable {
 
     /// The disk `path` is on, or nil when it can't be read.
     public static func read(volumeOf path: String, runner: CommandRunner = .processes(timeLimit: 10)) -> DiskSpace? {
+        guard let space = capacity(volumeOf: path) else { return nil }
+        return DiskSpace(total: space.total, used: space.used, purgeable: space.purgeable, snapshots: snapshots(of: path, runner: runner))
+    }
+
+    /// Volume accounting only. Snapshot names require a separate command.
+    public static func capacity(volumeOf path: String) -> DiskSpace? {
         #if SMOKE
         guard (try? SyntheticRun.current()) != nil else { return nil }
-        return DiskSpace(total: 100 << 30, used: 40 << 30, purgeable: 0, snapshots: [])
+        return DiskSpace(total: 100 << 30, used: 40 << 30, purgeable: 0, snapshots: nil)
         #else
         let keys: Set<URLResourceKey> = [
             .volumeTotalCapacityKey, .volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey,
@@ -40,17 +46,20 @@ public struct DiskSpace: Sendable, Equatable {
         else { return nil }
         let available = v.volumeAvailableCapacityForImportantUsage ?? Int64(free)
         return DiskSpace(
-            total: Int64(total), used: max(0, Int64(total) - available), purgeable: max(0, available - Int64(free)),
-            snapshots: snapshots(of: path, runner: runner))
+            total: Int64(total), used: max(0, Int64(total) - available), purgeable: max(0, available - Int64(free)), snapshots: nil)
         #endif
     }
 
     /// "com.apple.TimeMachine.2026-11-06-010203.local", one a line.
-    static func snapshots(of path: String, runner: CommandRunner) -> [String]? {
+    public static func snapshots(of path: String, runner: CommandRunner = .processes(timeLimit: 10)) -> [String]? {
+        #if SMOKE
+        return (try? SyntheticRun.current()) != nil ? [] : nil
+        #else
         guard runner.exists(tmutil) else { return nil }
         let r = runner.run(tmutil, ["listlocalsnapshots", path])
         guard r.code == 0 else { return nil }
         return parseSnapshots(r.output)
+        #endif
     }
 
     static func parseSnapshots(_ output: String) -> [String] {

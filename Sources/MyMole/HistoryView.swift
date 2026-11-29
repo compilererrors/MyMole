@@ -64,7 +64,10 @@ struct HistoryView: View {
         .task {
             await app.refreshHistory()
             loaded = true
-            if app.fullDiskAccess { await app.trash.refresh() }
+            if !Task.isCancelled, app.fullDiskAccess {
+                await app.trash.refresh()
+                await app.trash.refreshOtherVolumes()
+            }
         }
     }
 

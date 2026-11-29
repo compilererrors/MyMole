@@ -7,10 +7,16 @@ struct TreemapChart: View {
     @Bindable var model: StorageModel
     @State private var drawing: Drawing?
 
-    private struct Drawing {
+    struct Drawing {
         let key: SunburstChart.LayoutKey
         let size: CGSize
         let cells: [Cell]
+
+        func segment(at point: CGPoint, in displaySize: CGSize, for layout: SunburstChart.LayoutKey) -> Segment? {
+            guard key == layout, displaySize.width > 0, displaySize.height > 0 else { return nil }
+            let local = CGPoint(x: point.x * size.width / displaySize.width, y: point.y * size.height / displaySize.height)
+            return cells.last { $0.rest == 0 && $0.rect.contains(local) }?.segment
+        }
     }
 
     struct Cell {
@@ -64,14 +70,14 @@ struct TreemapChart: View {
             .onContinuousHover { phase in
                 switch phase {
                 case .active(let p):
-                    let seg = hit(p, in: size, key: key)
+                    let seg = drawing?.segment(at: p, in: size, for: key)
                     if model.hovered != seg { model.hovered = seg }
                 case .ended:
                     if model.hovered != nil { model.hovered = nil }
                 }
             }
             .onTapGesture { p in
-                if case .folder(let f) = hit(p, in: size, key: key) { model.open(f) }
+                if case .folder(let f) = drawing?.segment(at: p, in: size, for: key) { model.open(f) }
             }
             .task(id: Key(layout: key, size: size)) {
                 guard size.width > 0, size.height > 0 else { return }
@@ -93,12 +99,6 @@ struct TreemapChart: View {
             }
         }
         .padding(16)
-    }
-
-    private func hit(_ point: CGPoint, in size: CGSize, key: SunburstChart.LayoutKey) -> Segment? {
-        guard let drawing, drawing.key == key, size.width > 0, size.height > 0 else { return nil }
-        let local = CGPoint(x: point.x * drawing.size.width / size.width, y: point.y * drawing.size.height / size.height)
-        return drawing.cells.last { $0.rest == 0 && $0.rect.contains(local) }?.segment
     }
 
     private func surface(_ cells: [Cell]) -> some View {

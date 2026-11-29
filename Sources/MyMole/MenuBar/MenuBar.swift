@@ -90,7 +90,7 @@ struct MenuBarLabel: View {
     let app: AppModel
     @AppStorage(MenuBarSettings.freeKey) private var showFree = false
     var body: some View {
-        let volume = app.status?.startupVolume
+        let volume = app.startupVolume
         HStack(spacing: 3) {
             Image(systemName: MenuBarText.symbol(usedPercent: volume?.usedPercent))
             if showFree, let volume { Text(MenuBarText.free(volume.available)) }
@@ -158,7 +158,8 @@ struct MenuBarPanel: View {
         .task(id: active) {
             guard active == .key else { return }
             while !Task.isCancelled {
-                await app.refreshStatus()
+                await app.refreshOverview()
+                if !Task.isCancelled, app.fullDiskAccess { await app.trash.refresh() }
                 try? await Task.sleep(for: AppModel.paced(Self.interval))
             }
         }
@@ -169,7 +170,7 @@ struct MenuBarPanel: View {
             AppIconImage(size: 22)
             Text("MyMole").font(.headline)
             Spacer(minLength: DS.Space.sm)
-            if let health = app.status?.health {
+            if let health = app.overviewHealth {
                 DSCapsule("Health \(health.scoreText)", tint: health.score >= 80 ? .secondary : health.score >= 60 ? palette.warning : palette.critical)
                     .help(health.summary)
             }
@@ -178,16 +179,16 @@ struct MenuBarPanel: View {
 
     private var meters: some View {
         VStack(spacing: DS.Space.sm) {
-            if let volume = app.status?.startupVolume {
+            if let volume = app.startupVolume {
                 meter(String(localized: "Disk"), volume.usedPercent, String(localized: "\(MenuBarText.free(volume.available)) free"))
             }
-            if let memory = app.status?.memory {
+            if let memory = app.overview?.memory {
                 meter(String(localized: "Memory"), memory.usedPercent, "\(Int(memory.usedPercent))%")
             }
-            if let cpu = app.status?.cpu {
+            if let cpu = app.overview?.cpu {
                 meter(String(localized: "CPU"), cpu.usage, "\(Int(cpu.usage.rounded()))%")
             }
-            if app.status == nil { DSText("Reading your Mac's status…", .metadata) }
+            if app.overview == nil { DSText("Reading your Mac's status…", .metadata) }
         }
     }
 

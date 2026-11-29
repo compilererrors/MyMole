@@ -48,14 +48,19 @@ final class TrashModel {
         guard !measuring, !emptying else { return }
         if !force, let measuredAt, Date().timeIntervalSince(measuredAt) < Self.freshFor { return }
         listing = await measure()
-        // The App Sandbox can't look at other disks' Trash.
-        #if SMOKE
-        return
-        #else
+    }
+
+    /// Only History shows the Trash on other volumes, which can be slow to read.
+    func refreshOtherVolumes() async {
+        #if !SMOKE
         guard !Edition.current.isSandboxed else { return }
-        let volumes = Volumes.mounted().map { (path: $0.path, name: $0.name) }
-        otherTrashes = await Task.detached(priority: .utility) { TrashEmptier.otherTrashes(on: volumes) }.value
+        let found = await otherTrashReading.value(maxAge: Self.freshFor)
+        if !Task.isCancelled, otherTrashes != found { otherTrashes = found }
         #endif
+    }
+
+    @ObservationIgnored private let otherTrashReading = SharedReading {
+        TrashEmptier.otherTrashes(on: Volumes.mounted().map { (path: $0.path, name: $0.name) })
     }
 
     /// Your Trash on other disks, only measured: Finder empties those.

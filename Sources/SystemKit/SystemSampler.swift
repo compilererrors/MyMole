@@ -61,6 +61,7 @@ public struct SystemReaders: Sendable {
     public var coreSplit: @Sendable () -> (performance: Int?, efficiency: Int?)
     public var memory: @Sendable () -> SystemSnapshot.Memory?
     public var volumes: @Sendable () -> [SystemSnapshot.Volume]
+    public var startupVolume: @Sendable () -> SystemSnapshot.Volume?
     public var disk: @Sendable () -> DiskCounters?
     public var interfaces: @Sendable () -> [InterfaceReading]
     public var battery: @Sendable () -> SystemSnapshot.Battery?
@@ -77,7 +78,8 @@ public struct SystemReaders: Sendable {
         disk: @escaping @Sendable () -> DiskCounters?,
         interfaces: @escaping @Sendable () -> [InterfaceReading],
         battery: @escaping @Sendable () -> SystemSnapshot.Battery?,
-        processes: @escaping @Sendable () -> [SystemSnapshot.Process]
+        processes: @escaping @Sendable () -> [SystemSnapshot.Process],
+        startupVolume: (@Sendable () -> SystemSnapshot.Volume?)? = nil
     ) {
         self.hardware = hardware
         self.uptime = uptime
@@ -86,6 +88,7 @@ public struct SystemReaders: Sendable {
         self.coreSplit = coreSplit
         self.memory = memory
         self.volumes = volumes
+        self.startupVolume = startupVolume ?? { volumes().first { $0.mount == "/" } }
         self.disk = disk
         self.interfaces = interfaces
         self.battery = battery
@@ -97,6 +100,12 @@ public struct SystemReaders: Sendable {
 /// the previous counters; the very first call takes a short baseline first.
 /// Calls are serialized, so two panes asking at once don't mix counters.
 public final class SystemSampler: Sendable {
+    public struct Overview: Sendable, Equatable {
+        public let cpu: SystemSnapshot.CPU?
+        public let memory: SystemSnapshot.Memory?
+        public let battery: SystemSnapshot.Battery?
+    }
+
     private struct Previous {
         var at: Date
         var cores: [CoreTicks]
@@ -115,6 +124,7 @@ public final class SystemSampler: Sendable {
     public static let hardwareFor: TimeInterval = 3_600
 
     private let state = Mutex(State())
+    private let overviewCores = Mutex<[CoreTicks]?>(nil)
     private let readers: SystemReaders
     private let warmup: Duration
 
@@ -123,12 +133,33 @@ public final class SystemSampler: Sendable {
         self.warmup = warmup
     }
 
+    /// A capacity reading of the startup volume alone, independent of the counters' warm-up.
+    public func startupVolume() -> SystemSnapshot.Volume? { readers.startupVolume() }
+
+    public func processes() -> [SystemSnapshot.Process] { readers.processes() }
+
+    /// The readings used by the dashboard and menu. Its own CPU baseline lets
+    /// the overview update even if a detailed reading is waiting for a disk.
+    public func overview() -> Overview {
+        let cpu = overviewCores.withLock { previous in
+            if previous == nil {
+                previous = readers.cores() ?? []
+                pauseForBaseline()
+            }
+            let next = readers.cores() ?? []
+            let reading = cpuReading(from: previous ?? [], to: next, includeTopology: false)
+            previous = next
+            return reading
+        }
+        return Overview(cpu: cpu, memory: readers.memory(), battery: readers.battery())
+    }
+
     /// Blocks for the warm-up on the first call; run it off the main thread.
     public func sample(clock: @Sendable () -> Date = { Date() }) -> SystemSnapshot {
         state.withLock { s in
             if s.previous == nil {
                 s.previous = counters(at: clock())
-                if warmup > .zero { Thread.sleep(forTimeInterval: warmup / .seconds(1)) }
+                pauseForBaseline()
             }
             let now = counters(at: clock())
             // The time of this reading, not a second look at the clock.
@@ -140,17 +171,7 @@ public final class SystemSampler: Sendable {
             s.previous = now
             let seconds = max(0.001, now.at.timeIntervalSince(prev.at))
 
-            var cpu: SystemSnapshot.CPU?
-            if !now.cores.isEmpty {
-                let perCore =
-                    now.cores.count == prev.cores.count
-                    ? zip(prev.cores, now.cores).map { CoreTicks.usage(from: $0, to: $1) }
-                    : now.cores.map { CoreTicks.usage(from: CoreTicks(user: 0, system: 0, idle: 0, nice: 0), to: $0) }
-                let split = readers.coreSplit()
-                cpu = SystemSnapshot.CPU(
-                    usage: perCore.reduce(0, +) / Double(perCore.count), perCore: perCore, load: readers.load(),
-                    performanceCores: split.performance, efficiencyCores: split.efficiency)
-            }
+            let cpu = cpuReading(from: prev.cores, to: now.cores, includeTopology: true)
 
             var disk: SystemSnapshot.Throughput?
             if let a = prev.disk, let b = now.disk {
@@ -174,8 +195,23 @@ public final class SystemSampler: Sendable {
             return SystemSnapshot(
                 date: now.at, hardware: hardware, uptime: readers.uptime(), cpu: cpu, memory: readers.memory(),
                 volumes: readers.volumes(), disk: disk, network: network, battery: readers.battery(),
-                topProcesses: readers.processes())
+                topProcesses: processes())
         }
+    }
+
+    private func pauseForBaseline() {
+        if warmup > .zero { Thread.sleep(forTimeInterval: warmup / .seconds(1)) }
+    }
+
+    private func cpuReading(from previous: [CoreTicks], to current: [CoreTicks], includeTopology: Bool) -> SystemSnapshot.CPU? {
+        guard !current.isEmpty else { return nil }
+        let perCore = current.count == previous.count
+            ? zip(previous, current).map { CoreTicks.usage(from: $0, to: $1) }
+            : current.map { CoreTicks.usage(from: CoreTicks(user: 0, system: 0, idle: 0, nice: 0), to: $0) }
+        let split = includeTopology ? readers.coreSplit() : (performance: nil, efficiency: nil)
+        return SystemSnapshot.CPU(
+            usage: perCore.reduce(0, +) / Double(perCore.count), perCore: perCore, load: readers.load(),
+            performanceCores: split.performance, efficiencyCores: split.efficiency)
     }
 
     private func counters(at date: Date) -> Previous {

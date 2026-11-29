@@ -211,6 +211,42 @@ import Testing
         #expect(reads.withLock { $0 } == [files.path("First"), files.path("Latest")])
     }
 
+    @Test func diskSnapshotsAreOnDemandAndCannotDelayOrUpdateAnotherMapsCapacity() async throws {
+        let files = try Files()
+        for name in ["First", "Latest"] { try files.add(name + "/file.bin") }
+        let model = files.storage()
+        let reads = Mutex<[String]>([])
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        model.readSpace = { path in
+            DiskSpace(total: 100, used: path.hasSuffix("Latest") ? 70 : 20, purgeable: 0, snapshots: nil)
+        }
+        model.readSnapshots = { path in
+            reads.withLock { $0.append(path) }
+            if path.hasSuffix("First") { release.wait() }
+            return [(path as NSString).lastPathComponent]
+        }
+
+        model.scan(path: files.path("First"))
+        await model.scanJob?.value
+        try await wait { model.diskSpace?.used == 20 }
+        #expect(reads.withLock { $0 }.isEmpty)
+        model.loadDiskSnapshots()
+        model.loadDiskSnapshots()
+        try await wait { reads.withLock { $0.count } == 1 }
+
+        model.scan(path: files.path("Latest"))
+        #expect(model.diskSpace == nil)
+        await model.scanJob?.value
+        try await wait { model.diskSpace?.used == 70 }
+        #expect(model.diskSpace?.snapshots == nil)
+        model.loadDiskSnapshots()
+        release.signal()
+        try await wait { model.diskSpace?.snapshots == ["Latest"] }
+        model.loadDiskSnapshots()
+        #expect(reads.withLock { $0 } == [files.path("First"), files.path("Latest")])
+    }
+
     private func project(_ files: Files, _ name: String) throws -> (ProjectFootprint, Folder) {
         try files.add(name + "/.build/Target/original.bin")
         try files.add(name + "/.build/Other/original.bin")

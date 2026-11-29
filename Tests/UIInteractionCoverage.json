@@ -818,6 +818,7 @@
     "statusWidthMouseKeyboardAndPersistence": "status.resize.mouse-keyboard-persistence",
     "statusEditorUsesRealControls": "status.editor.visibility-order-persistence",
     "diskMapDividerMouseDrag": "storage.divider.mouse-clamping",
+    "diskMapBarKeepsItsPlaceAndOpensTheFolderAtItsRank": "storage.bars.rank-navigation",
     "statusDropDecodingAndSessionIsolation": "status.drop.decoding-session-isolation",
     "everyStatusCardResizesAndNarrowWindowsDisableWidthEdits": "status.all-cards.resize-narrow-identity",
     "cancellingNativeResizeRestoresPreferences": "resize.escape-cancels-without-saving",

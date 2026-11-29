@@ -40,7 +40,9 @@ struct StorageView: View {
         }
         .sheet(isPresented: $model.showReview) { ReviewSheet(model: model) }
         .sheet(isPresented: $model.showReport) { ReportExportSheet(model: model) }
-        .sheet(isPresented: $model.showSystemData) { SystemDataSheet(space: model.diskSpace, open: open) }
+        .sheet(isPresented: $model.showSystemData) {
+            SystemDataSheet(space: model.diskSpace, open: open).onAppear { model.loadDiskSnapshots() }
+        }
         .task(id: model.removalHintKey) { await model.warmRemovalHints() }
         .liveRefresh(every: .seconds(2), events: [.applications, .protections]) { await model.warmRemovalHints() }
         .onReceive(NotificationCenter.default.publisher(for: KeepChanges.name)) { _ in model.invalidateRemovalHints() }
@@ -268,7 +270,7 @@ struct PathBar: View {
                 }
             }
             if let space = model.diskSpace, let root = model.root, !model.scanning {
-                OutsideTheMap(space: space, mapped: root.size) { model.showSystemData = true }
+                OutsideTheMap(space: space, mapped: root.size, showDetails: model.loadDiskSnapshots) { model.showSystemData = true }
                     .fixedSize()
             }
         }
@@ -295,12 +297,14 @@ struct PathBar: View {
 struct OutsideTheMap: View {
     let space: DiskSpace
     let mapped: Int64
+    var showDetails: () -> Void = {}
     var showSystemData: () -> Void = {}
     @State private var open = false
 
     var body: some View {
         Button {
             open = true
+            showDetails()
         } label: {
             Label("\(ByteSize.format(space.outside(mapped: mapped))) not in the map", systemImage: "questionmark.circle")
                 .labelStyle(.titleAndIcon)

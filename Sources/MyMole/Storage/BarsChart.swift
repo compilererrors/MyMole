@@ -22,6 +22,7 @@ struct BarsChart: View {
                         let p = parts[i]
                         bar(p, color: ChartColors.color(for: p, branch: i, depth: 1, byKind: model.colorByKind),
                             fraction: Double(p.size) / biggest, share: Double(p.size) / total)
+                            .accessibilityIdentifier("disk-map.bar.\(i)")
                     }
                     if parts.count > Self.limit {
                         DSText("\(parts.count - Self.limit) smaller items not shown — see the list on the right.", .metadata)

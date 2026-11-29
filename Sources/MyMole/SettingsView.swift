@@ -25,7 +25,7 @@ struct SettingsView: View {
     @State private var notificationsRefused = false
     @State private var loginItem = LoginItem.state
     @State private var loginItemProblem: String?
-    @AppStorage(LoadingSettings.prefetchKey) private var prefetch = true
+    @AppStorage(LoadingSettings.prefetchKey) private var prefetch = LoadingSettings.prefetchStandard
     @AppStorage(LoadingSettings.historyKey) private var history = LoadingSettings.historyStandard
     @State private var savedBytes: Int64?
     @State private var savedScanBytes: Int64?

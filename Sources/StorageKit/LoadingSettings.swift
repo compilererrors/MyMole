@@ -4,6 +4,7 @@ import Foundation
 /// launch, and how many disk-map scans each folder's history holds.
 public enum LoadingSettings {
     public static let prefetchKey = "loading.prefetch"
+    public static let prefetchStandard = false
     public static let historyKey = "loading.history"
 
     /// Scans kept per folder for the disk map's changes.
@@ -13,7 +14,7 @@ public enum LoadingSettings {
     /// Whether the panes are scanned in the background at launch, so each
     /// opens with a fresh result.
     public static func prefetch(in defaults: UserDefaults = .standard) -> Bool {
-        defaults.object(forKey: prefetchKey) as? Bool ?? true
+        defaults.object(forKey: prefetchKey) as? Bool ?? prefetchStandard
     }
 
     public static func history(in defaults: UserDefaults = .standard) -> Int {

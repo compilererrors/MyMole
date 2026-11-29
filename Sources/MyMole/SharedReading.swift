@@ -1,4 +1,5 @@
 import Foundation
+import StorageKit
 
 /// One reading shared by every place that asks for it: a request while a
 /// reading runs waits for that one, and one within `maxAge` of the last
@@ -18,16 +19,21 @@ final class SharedReading<Value: Sendable> {
         self.now = now
     }
 
-    func value(maxAge: TimeInterval) async -> Value {
-        if let last, now().timeIntervalSince(last.at) < maxAge { return last.value }
+    @discardableResult func value(maxAge: TimeInterval) async -> Value {
         if let running { return await running.value }
+        if let last {
+            let age = now().timeIntervalSince(last.at)
+            if age >= 0, age < maxAge { return last.value }
+        }
         let read = read
-        let job = Task.detached(priority: .utility) { read() }
+        let job = Task(priority: .utility) { [self] in
+            let value = await ScanBudget.onOwnThread(read)
+            last = (value, now())
+            count += 1
+            running = nil
+            return value
+        }
         running = job
-        let v = await job.value
-        running = nil
-        count += 1
-        last = (v, now())
-        return v
+        return await job.value
     }
 }

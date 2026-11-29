@@ -216,7 +216,7 @@ final class StorageModel {
         skipped = []
         history = []
         compare(from: nil, to: nil)
-        diskSpace = nil
+        diskCapacity = nil
         self.rootPath = rootPath
         root = tree
         current = tree
@@ -467,17 +467,24 @@ final class StorageModel {
 
     /// At launch: walks `path` with fewer threads and low priority, unless a
     /// recent scan is saved or the map is already loaded.
-    func prewarm(path: String) {
+    func prewarm(path: String) async {
         guard root == nil, !scanning else { return }
+        let run = epoch
         // The saved scans are read off the main actor; reading may also
-        // migrate an older format.
-        let base = snapshotBase
-        Task { [weak self] in
-            let last = await Task.detached(priority: .utility) { SnapshotStore.history(for: Volumes.historyKey(for: path), base: base).first }.value
-            guard let self, root == nil, !scanning else { return }
-            if let window = freshWindow(Self.freshFor), let last, Date().timeIntervalSince(last.date) < window { return }
-            scan(path: path, background: true)
+        // migrate an older format. History is not a restorable browse tree.
+        if let window = freshWindow(Self.freshFor) {
+            let base = snapshotBase
+            let excluded = DiskMapSkips.under(path).relative
+            let fresh = await Task.detached(priority: .utility) {
+                guard let last = SnapshotStore.history(for: Volumes.historyKey(for: path), base: base).first else { return false }
+                let age = Date().timeIntervalSince(last.date)
+                guard age >= 0, age < window, let saved = SnapshotStore.load(last) else { return false }
+                return saved.rootPath == path && !saved.incomplete && saved.excluded == excluded
+            }.value
+            if fresh { return }
         }
+        guard !Task.isCancelled, run == epoch, root == nil, !scanning else { return }
+        scan(path: path, background: true)
     }
 
     func scan(path: String, background: Bool = false) {
@@ -515,6 +522,7 @@ final class StorageModel {
         rootPath = path
         if !keepsMap {
             incomplete = false
+            diskCapacity = nil
             index = nil
             root = nil
             current = nil
@@ -996,6 +1004,7 @@ final class StorageModel {
         ChartLayouts.removeAll()
         root = nil
         current = nil
+        diskCapacity = nil
         hovered = nil
         index = nil
         installLargeFiles([], spill: nil)
@@ -1005,8 +1014,14 @@ final class StorageModel {
 
     /// How the disk the map was made of is used beyond the map, read off the
     /// main thread once a scan is in.
-    private(set) var diskSpace: DiskSpace?
-    @ObservationIgnored var readSpace: @Sendable (String) -> DiskSpace? = { DiskSpace.read(volumeOf: $0) }
+    var diskSpace: DiskSpace? {
+        guard let diskCapacity else { return nil }
+        guard let diskSnapshots, diskSnapshots.run == epoch else { return diskCapacity }
+        return DiskSpace(total: diskCapacity.total, used: diskCapacity.used, purgeable: diskCapacity.purgeable, snapshots: diskSnapshots.names)
+    }
+    private var diskCapacity: DiskSpace?
+    private var diskSnapshots: (run: Int, names: [String]?)?
+    @ObservationIgnored var readSpace: @Sendable (String) -> DiskSpace? = { DiskSpace.capacity(volumeOf: $0) }
     @ObservationIgnored private var pendingDiskRead: (path: String, run: Int)?
     @ObservationIgnored private var diskReadRunning = false
     private static let diskReads = DispatchQueue(label: "mymole.disk-space", qos: .utility)
@@ -1019,17 +1034,45 @@ final class StorageModel {
     private func startDiskRead() {
         guard !diskReadRunning, let request = pendingDiskRead else { return }
         pendingDiskRead = nil
+        guard request.run == epoch else { return }
         diskReadRunning = true
         let read = readSpace
-        // DiskSpace may wait for tmutil. Keep that blocking wait outside
-        // Swift's cooperative executor, with only the latest request pending.
+        // An external volume may be slow. Keep only the latest pending request.
         Self.diskReads.async { [weak self] in
             let space = read(request.path)
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 diskReadRunning = false
-                if request.run == epoch { diskSpace = space }
+                if request.run == epoch, root?.path == request.path, diskCapacity != space { diskCapacity = space }
                 startDiskRead()
+            }
+        }
+    }
+
+    @ObservationIgnored var readSnapshots: @Sendable (String) -> [String]? = { DiskSpace.snapshots(of: $0) }
+    @ObservationIgnored private var snapshotReadRequested: Int?
+    @ObservationIgnored private var snapshotReadRunning = false
+
+    /// Only the popover and System Data ask for snapshot names. They share
+    /// the answer for this scan, even when the disk cannot list them.
+    func loadDiskSnapshots() {
+        guard !scanning, opened == nil, root != nil, snapshotReadRequested != epoch else { return }
+        snapshotReadRequested = epoch
+        startSnapshotRead()
+    }
+
+    private func startSnapshotRead() {
+        guard !snapshotReadRunning, snapshotReadRequested == epoch, !scanning, let root else { return }
+        snapshotReadRunning = true
+        let (run, path, read) = (epoch, root.path, readSnapshots)
+        Task { [weak self] in
+            let names = await ScanBudget.onOwnThread { read(path) }
+            guard let self else { return }
+            snapshotReadRunning = false
+            if run == epoch, self.root?.path == path {
+                diskSnapshots = (run, names)
+            } else {
+                startSnapshotRead()
             }
         }
     }

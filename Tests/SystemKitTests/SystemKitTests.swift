@@ -125,6 +125,35 @@ import Testing
         }
     }
 
+    @Test func startupCapacityAndOverviewUseOnlyTheirReaders() {
+        let fake = Fake()
+        var readers = fake.readers()
+        let detailed = Mutex<[String]>([])
+        let cores = Atomic<Int>(0)
+        readers.startupVolume = { .init(name: "Test Disk", mount: "/", total: 200, available: 50, isInternal: true) }
+        readers.cores = {
+            let n = UInt32(cores.add(1, ordering: .relaxed).newValue)
+            return [CoreTicks(user: n * 20, system: 0, idle: n * 80, nice: 0)]
+        }
+        readers.volumes = { detailed.withLock { $0.append("volumes") }; return [] }
+        readers.hardware = {
+            detailed.withLock { $0.append("hardware") }
+            return .init(model: nil, chip: nil, memoryBytes: nil, osVersion: "Test")
+        }
+        readers.coreSplit = { detailed.withLock { $0.append("topology") }; return (nil, nil) }
+        readers.disk = { detailed.withLock { $0.append("disk") }; return nil }
+        readers.interfaces = { detailed.withLock { $0.append("network") }; return [] }
+        readers.processes = { detailed.withLock { $0.append("processes") }; return [] }
+
+        let sampler = SystemSampler(readers: readers, warmup: .zero)
+        #expect(sampler.startupVolume()?.usedPercent == 75)
+        let before = cores.load(ordering: .relaxed)
+        #expect(before == 0)
+        let cards = sampler.overview()
+        #expect(cards.cpu?.usage == 20 && cards.memory?.used == 1)
+        #expect(detailed.withLock { $0 }.isEmpty)
+    }
+
     @Test func ratesComeFromTheLastTwoReadings() {
         let fake = Fake()
         let sampler = SystemSampler(readers: fake.readers(), warmup: .zero)
