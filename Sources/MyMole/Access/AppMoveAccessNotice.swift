@@ -57,13 +57,13 @@ struct AppManagementGuide: View {
     private var appName: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "MyMole" }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DS.Space.lg) {
-            Text("App Management").font(.title2.bold())
-            Text("Allow this copy to uninstall apps. macOS keeps this permission separate from Full Disk Access.")
-                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        DSDialog(
+            "App Management",
+            message: "Allow this copy to uninstall apps. macOS keeps this permission separate from Full Disk Access.",
+            symbol: "hand.raised", width: 600
+        ) {
             if Edition.current.isSandboxed {
-                Text("If an ordinary app move is denied, MyMole asks permission to control Finder. Finder can then ask for administrator approval for the app you already chose. You do not need to select the app again.")
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                DSNotice(.info, "If an ordinary app move is denied, MyMole asks permission to control Finder. Finder can then ask for administrator approval for the app you already chose. You do not need to select the app again.")
             }
             HStack(spacing: DS.Space.md) {
                 Image(nsImage: NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath))
@@ -88,25 +88,17 @@ struct AppManagementGuide: View {
                 Button("Show This Copy in Finder") { FileActions.reveal([Bundle.main.bundlePath]) }
                 Button("Copy App Path") { FileActions.copy([Bundle.main.bundlePath], as: .absolutePath) }
             }
-            Text("If file permissions still block the move, use Show App in Finder in the review. Finder can request an administrator's approval.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Divider()
-            DSActionGroup {
-                EmptyView()
-            } trailing: {
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Open App Management") { AppManagementAccess.openSettings() }.primaryAction()
-            }.controlSize(.large)
+            DSText("If file permissions still block the move, use Show App in Finder in the review. Finder can request an administrator's approval.", .metadata)
+        } actions: {
+            Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+            Button("Open App Management") { AppManagementAccess.openSettings() }.primaryAction()
         }
-        .padding(DS.Space.xl)
-        .frame(width: 600)
-        .dialogControls()
-        .dialogKeyboard()
     }
 
     private func step(_ number: String, _ text: String) -> some View {
         HStack(alignment: .top, spacing: DS.Space.md) {
-            Text(number).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).frame(width: 18)
+            Text(number).font(.callout.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary)
+                .frame(width: 22, height: 22).background(.quaternary, in: .circle)
             Text(verbatim: text).fixedSize(horizontal: false, vertical: true)
         }
     }

@@ -2,6 +2,7 @@
 import AppKit
 import CoreTransferable
 import SwiftUI
+import Synchronization
 import Testing
 
 @testable import MyMole
@@ -9,6 +10,88 @@ import Testing
 
 @MainActor @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["MYMOLE_UI_E2E"] == "1"))
 struct UIInteractionEndToEndTests {
+    @Test func dialogWindowControlsCloseTheSheetOnlyWhenAllowed() async throws {
+        let files = try EndToEndFixture()
+        let geometry = DialogActionGeometry()
+        let ui = UIInteractionWindow(DialogControlFixture(geometry: geometry))
+        defer { ui.close() }
+        try await ui.settle()
+        try #require(try ui.element("synthetic.dialog.open").accessibilityPerformPress())
+        try await files.wait { ui.window.attachedSheet != nil }
+        try await ui.settle()
+
+        let close = try #require(try ui.element("dialog.close").object as? NSButton)
+        let sheet = try #require(ui.window.attachedSheet)
+        #expect(close.window === sheet)
+        #expect(close.frame.width > 0 && close.frame.height > 0)
+        let buttons = try #require(close.superview?.subviews.compactMap { $0 as? NSButton })
+        #expect(buttons.count == 3 && buttons.allSatisfy { !$0.isEnabled })
+        let title = try ui.element("dialog.title").accessibilityFrame()
+        let message = try ui.element("dialog.message").accessibilityFrame()
+        let accessory = try ui.element("synthetic.dialog.accessory").accessibilityFrame()
+        #expect(abs(title.union(message).midY - accessory.midY) <= 1.5)
+        try await files.wait { geometry.frames.count == 4 }
+        for action in ["secondary", "primary"] {
+            let button = try #require(geometry.frames[action])
+            let label = try #require(geometry.frames[action + ".label"])
+            #expect(label.width > 0 && label.height > 0)
+            #expect(abs(label.midX - button.midX) <= 1.5 && abs(label.midY - button.midY) <= 1.5)
+        }
+        close.performClick(nil)
+        #expect(ui.window.attachedSheet === sheet)
+
+        try #require(try ui.element("synthetic.dialog.allowClose").accessibilityPerformPress())
+        try await files.wait { close.isEnabled }
+        #expect(buttons.filter(\.isEnabled) == [close])
+        close.performClick(nil)
+        try await files.wait { ui.window.attachedSheet == nil }
+        #expect(ui.window.isVisible)
+        print("ui-e2e dialog.window-controls-close-and-busy-state")
+    }
+
+    private final class DialogActionGeometry {
+        var frames: [String: CGRect] = [:]
+    }
+
+    private struct DialogControlFixture: View {
+        let geometry: DialogActionGeometry
+        @State private var presenting = false
+        @State private var canClose = false
+
+        var body: some View {
+            Button("Open test dialog") { presenting = true }
+                .accessibilityIdentifier("synthetic.dialog.open")
+                .sheet(isPresented: $presenting) {
+                    DSDialog("Example review", message: "Review these changes.\nUse the actions below.",
+                             symbol: "checkmark", width: 440, canClose: canClose) {
+                        Text("Example content")
+                    } actions: {
+                        measure("secondary") {
+                            Button {} label: { measure("secondary.label") { Text("Review") } }
+                        }
+                        measure("primary") {
+                            Button { canClose = true } label: { measure("primary.label") { Text("Allow Closing") } }
+                                .primaryAction()
+                                .accessibilityIdentifier("synthetic.dialog.allowClose")
+                        }
+                    }
+                    .accessory {
+                        Button("Options") {}
+                            .accessibilityIdentifier("synthetic.dialog.accessory")
+                    }
+                    .coordinateSpace(name: "synthetic.dialog.geometry")
+                }
+        }
+
+        private func measure<Content: View>(_ key: String, @ViewBuilder _ content: () -> Content) -> some View {
+            content().onGeometryChange(for: CGRect.self) { proxy in
+                proxy.frame(in: .named("synthetic.dialog.geometry"))
+            } action: { frame in
+                geometry.frames[key] = frame
+            }
+        }
+    }
+
     @Test func diskMapBarKeepsItsPlaceAndOpensTheFolderAtItsRank() async throws {
         let files = try EndToEndFixture()
         let root = Folder(name: "Map", parent: nil, rootPath: "/synthetic/map")
@@ -189,6 +272,250 @@ struct UIInteractionEndToEndTests {
         #expect(try files.contents() == contentBefore)
         print("ui-e2e table.header-mouse-reorder-menu-selection-keyboard")
     }
+
+    @Test func developerToolsShowsBlockedReasonsAndLetsEligibleRowsBeChosen() async throws {
+        let files = try EndToEndFixture()
+        _ = try files.file(".android/avd/Example.ini", data: Data())
+        _ = try files.file(".android/avd/Example.avd/config.ini", data: Data("avd.ini.displayname=Example Device".utf8))
+        let model = developerToolsModel(home: files.home)
+        let ui = UIInteractionWindow(DevToolsSheet(model: model).defaultAppStorage(testDefaults(in: files.root)))
+        defer { ui.close() }
+        try await files.wait { model.listing != nil && ui.views(FileTableView.self).first != nil }
+        let table = try #require(ui.views(FileTableView.self).first)
+        let coordinator = try #require(table.coordinator)
+        coordinator.setPresentationActive(true)
+        try await ui.settle()
+
+        func select(_ row: Int) { table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false) }
+        func checkbox(_ row: Int) throws -> NSButton {
+            let column = table.column(withIdentifier: .init("name"))
+            let cell = try #require(table.view(atColumn: column, row: row, makeIfNecessary: true) as? FileNameCell)
+            return try #require(cell.subviews.compactMap { $0 as? NSButton }.first)
+        }
+        func invoke(_ title: String, on row: Int) throws {
+            let rect = table.rect(ofRow: row)
+            let point = table.convert(NSPoint(x: rect.minX + 80, y: rect.midY), to: nil)
+            let menu = try #require(table.menu(for: try ui.event(.rightMouseDown, at: point)))
+            menu.delegate?.menuNeedsUpdate?(menu)
+            menu.update()
+            let item = try #require(menu.items.first { $0.title == title }, "Missing \(title) in \(menu.items.map(\.title))")
+            menu.performActionForItem(at: menu.index(of: item))
+        }
+        let protected = try #require(coordinator.shown.firstIndex { $0.name == "iOS 91.0 runtime" })
+        select(protected)
+        try await ui.settle()
+        #expect(try !checkbox(protected).isEnabled)
+        let details = try ui.element("devtools.rowReason").object as AnyObject
+        let reason = String(localized: "Shut down the simulators using this runtime, then refresh.")
+        let value: String? = details.accessibilityValue?()
+        let reasonText = value ?? details.accessibilityLabel?() ?? details.accessibilityTitle?()
+        #expect(reasonText?.contains(reason) == true)
+        let nameFrame = try ui.element("devtools.rowName").accessibilityFrame()
+        let reasonFrame = try ui.element("devtools.rowReason").accessibilityFrame()
+        let detailsAction = try ui.element("devtools.details").accessibilityFrame()
+        #expect(abs(nameFrame.union(reasonFrame).midY - detailsAction.midY) <= 1.5)
+        #expect(!coordinator.keyboardMenu().items.contains { $0.title == String(localized: "Choose for Removal") })
+        #expect(model.chosen.isEmpty)
+        try invoke(String(localized: "Details"), on: protected)
+        try await files.wait { ui.window.attachedSheet != nil }
+        try await ui.settle()
+        let name = try ui.element("devtools.details.name").object as AnyObject
+        let detailName: String? = name.accessibilityValue?()
+        #expect((name.accessibilityLabel?() ?? detailName) == "iOS 91.0 runtime")
+        let close = try #require(ui.elements().filter { $0.accessibilityIdentifier() == "dialog.close" }
+            .compactMap { $0.object as? NSButton }.first { $0.window === ui.window.attachedSheet })
+        close.performClick(nil)
+        try await files.wait { ui.window.attachedSheet == nil }
+        #expect(table.selectedRow == protected)
+
+        let eligible = try #require(coordinator.shown.firstIndex { $0.name == "iOS 92.0 runtime" })
+        let eligibleID = coordinator.shown[eligible].id
+        let check = try checkbox(eligible)
+        try #require(check.isEnabled)
+        check.performClick(nil)
+        try await ui.settle()
+        #expect(model.chosen == [eligibleID])
+        select(eligible)
+        try invoke(String(localized: "Uncheck All Listed"), on: eligible)
+        try await ui.settle()
+        #expect(model.chosen.isEmpty)
+        try invoke(String(localized: "Choose for Removal"), on: eligible)
+        try await ui.settle()
+        #expect(model.chosen == [eligibleID])
+        try invoke(String(localized: "Unchoose"), on: eligible)
+        try await ui.settle()
+        #expect(model.chosen.isEmpty && check.state == .off)
+        ui.window.makeFirstResponder(table)
+        try ui.key(51, characters: "\u{7f}")
+        try await ui.settle()
+        #expect(model.chosen == [eligibleID])
+
+        let android = try #require(coordinator.shown.firstIndex { $0.name == "Example Device" })
+        select(android)
+        try await ui.settle()
+        #expect(coordinator.selectedPaths == [files.home + "/.android/avd/Example.avd"])
+        #expect(coordinator.keyboardMenu().items.contains { $0.title == String(localized: "Show in Finder") })
+        #expect(!ui.elements().contains { $0.accessibilityIdentifier() == "devtools.rowChoice" })
+
+        let orphan = try #require(coordinator.shown.firstIndex { $0.name == "Example Tablet" })
+        let orphanID = coordinator.shown[orphan].id
+        select(orphan)
+        try await ui.settle()
+        try #require(try ui.element("devtools.rowChoice").accessibilityPerformPress())
+        try await ui.settle()
+        #expect(model.chosen.contains(orphanID))
+        try #require(try ui.element("devtools.rowChoice").accessibilityPerformPress())
+        try await ui.settle()
+        #expect(!model.chosen.contains(orphanID))
+        select(android)
+        try await ui.settle()
+        let orphanCheck = try checkbox(orphan)
+        try #require(orphanCheck.isEnabled)
+        let center = NSPoint(x: orphanCheck.bounds.midX, y: orphanCheck.bounds.midY)
+        let point = orphanCheck.convert(center, to: nil)
+        let hit = ui.host.superview?.convert(point, from: nil) ?? point
+        let target = ui.host.hitTest(hit)
+        try #require(target === orphanCheck, "Checkbox click was routed to \(String(describing: target.map { type(of: $0) }))")
+        try ui.trackMouse(in: orphanCheck, from: center, through: [center])
+        ui.settleTracking()
+        #expect(model.chosen.contains(orphanID))
+        #expect(table.tableColumn(withIdentifier: .init("name"))!.width > table.visibleRect.width / 2)
+        #expect(model.report == nil)
+        print("ui-e2e devtools.disabled-reason-checkbox-menu-keyboard")
+    }
+
+    @Test func simulatorRuntimeRemovalShowsTheConsequenceAndCanBeCancelled() async throws {
+        let files = try EndToEndFixture()
+        let model = developerToolsModel(home: files.home)
+        let ui = UIInteractionWindow(DevToolsSheet(model: model).defaultAppStorage(testDefaults(in: files.root)))
+        defer { ui.close() }
+        try await files.wait { model.listing != nil && model.canChangeChoices }
+        let runtime = try #require(model.listing?.items.first { $0.hasDependentSimulators })
+        model.toggle(runtime.id)
+        try await ui.settle()
+        try #require(try ui.element("devtools.remove").accessibilityPerformPress())
+        try await files.wait { ui.window.attachedSheet != nil }
+        try await ui.settle()
+        let label = try ui.element("devtools.confirmation.reason").object as AnyObject
+        let value: String? = label.accessibilityValue?()
+        let warning = String(localized: "Simulator devices use this runtime. They won't start until you reinstall it in Xcode.")
+        #expect((value ?? label.accessibilityLabel?())?.contains(warning) == true)
+        try #require(try ui.element("confirmation.cancel").accessibilityPerformPress())
+        try await files.wait { ui.window.attachedSheet == nil }
+        #expect(model.report == nil && model.chosen == [runtime.id])
+        print("ui-e2e devtools.runtime-confirmation-cancel")
+    }
+
+    @Test func developerToolsConfirmationRemovesTheReviewedDevice() async throws {
+        let files = try EndToEndFixture()
+        let model = developerToolsModel(home: files.home)
+        let ui = UIInteractionWindow(DevToolsSheet(model: model).defaultAppStorage(testDefaults(in: files.root)))
+        defer { ui.close() }
+        try await files.wait { model.listing != nil && model.canChangeChoices }
+        let device = try #require(model.listing?.items.first { $0.name == "Example Tablet" })
+        model.toggle(device.id)
+        try await ui.settle()
+
+        try #require(try ui.element("devtools.remove").accessibilityPerformPress())
+        try await ui.settle()
+        try #require(try ui.element("confirmation.accept").accessibilityPerformPress())
+
+        try await files.wait { model.report != nil && model.canChangeChoices }
+        #expect(model.report?.removed == [device.id])
+        print("ui-e2e devtools.confirm-reviewed-device")
+    }
+
+    @Test func developerToolsKeepsItsFrameAndChecksAllAvailableItems() async throws {
+        let files = try EndToEndFixture()
+        _ = try files.file(".android/avd/Example.ini", data: Data("path.rel=avd/Example.avd\n".utf8))
+        _ = try files.file(".android/avd/Example.avd/config.ini", data: Data())
+        let releaseScan = DispatchSemaphore(value: 0)
+        defer { releaseScan.signal() }
+        let model = developerToolsModel(home: files.home) { _ = releaseScan.wait(timeout: .now() + 10) }
+        let density: Density = Edition.current.isSandboxed ? .compact : .spacious
+        let ui = UIInteractionWindow(DeveloperToolsFixture(model: model)
+            .environment(\.layoutDensity, density)
+            .defaultAppStorage(testDefaults(in: files.root)))
+        defer { ui.close() }
+        try await ui.settle()
+        try #require(try ui.element("synthetic.devtools.open").accessibilityPerformPress())
+        try await files.wait { ui.window.attachedSheet != nil && model.loading }
+        try await ui.settle()
+        let sheet = try #require(ui.window.attachedSheet)
+        let frame = sheet.frame
+        let content = try #require(sheet.contentView)
+        let table = try #require(ui.views(FileTableView.self, in: content).first)
+        let resizes = Mutex(0)
+        let observer = NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: sheet, queue: nil) { _ in
+            resizes.withLock { $0 += 1 }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        releaseScan.signal()
+        try await files.wait { model.listing != nil && !model.loading }
+        try await ui.settle()
+
+        #expect(sheet.frame == frame)
+        #expect(resizes.withLock { $0 } == 0)
+        #expect(ui.views(FileTableView.self, in: content).first === table)
+
+        let eligible = try #require(model.listing).items.filter(\.canRemove)
+        #expect(eligible.contains { $0.hasDependentSimulators })
+        #expect(eligible.contains { $0.source == .android } == DevToolsModel.allowsTrashRemoval)
+        let coordinator = try #require(table.coordinator)
+        // The isolated test host can be occluded. Resume its queued native table snapshot.
+        coordinator.setPresentationActive(true)
+        let header = try #require(table.headerView as? TableChoiceHeader)
+        try await files.wait { header.check.isEnabled }
+        header.check.performClick(nil)
+        try await ui.settle()
+        #expect(model.chosen == Set(eligible.map(\.id)), "Checked \(model.chosen.count) of \(eligible.count) eligible items")
+        try #require(try ui.element("devtools.checkAll").accessibilityPerformPress())
+        try await ui.settle()
+        #expect(model.chosen.isEmpty && sheet.frame == frame)
+        try #require(try ui.element("devtools.checkAll").accessibilityPerformPress())
+        try await ui.settle()
+        #expect(model.chosen == Set(eligible.map(\.id)))
+        let actions = try ["devtools.refresh", "devtools.remove", "devtools.close", "devtools.checkAll"].map {
+            try ui.element($0).accessibilityFrame()
+        }
+        let height = try #require(actions.first?.height)
+        #expect(height > 0 && actions.allSatisfy { abs($0.height - height) < 1 }, "Action heights: \(actions.map(\.height))")
+        print("ui-e2e devtools.steady-sheet-and-check-all")
+    }
+
+    private struct DeveloperToolsFixture: View {
+        let model: DevToolsModel
+        @State private var presenting = false
+
+        var body: some View {
+            Button("Open Developer Tools") { presenting = true }
+                .accessibilityIdentifier("synthetic.devtools.open")
+                .sheet(isPresented: $presenting) { DevToolsSheet(model: model) }
+        }
+    }
+
+    private func developerToolsModel(home: String, beforeDevices: @escaping @Sendable () -> Void = {}) -> DevToolsModel {
+        let runner = CommandRunner(run: { _, arguments in
+            switch arguments {
+            case ["simctl", "list", "-j", "devices"]:
+                beforeDevices()
+                return (0, """
+                {"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-91-0":[{"isAvailable":true,"state":"Booted","udid":"AAAAAAAA-2222-3333-4444-555555555555"}],
+                "com.apple.CoreSimulator.SimRuntime.iOS-92-0":[{"isAvailable":true,"state":"Shutdown","udid":"BBBBBBBB-2222-3333-4444-555555555555"}],
+                "com.apple.CoreSimulator.SimRuntime.iOS-90-0":[{"isAvailable":false,"state":"Shutdown","udid":"CCCCCCCC-2222-3333-4444-555555555555","name":"Example Tablet","dataPathSize":18300000}]}}
+                """)
+            case ["simctl", "runtime", "list", "-j"]:
+                return (0, """
+                {"a":{"identifier":"11111111-2222-3333-4444-555555555555","runtimeIdentifier":"com.apple.CoreSimulator.SimRuntime.iOS-91-0","version":"91.0","sizeBytes":8000000000,"deletable":true},
+                "b":{"identifier":"11111111-2222-3333-4444-666666666666","runtimeIdentifier":"com.apple.CoreSimulator.SimRuntime.iOS-92-0","version":"92.0","sizeBytes":7000000000,"deletable":true}}
+                """)
+            case ["simctl", "delete", "CCCCCCCC-2222-3333-4444-555555555555"]: return (0, "")
+            default: return (1, "")
+            }
+        }, exists: { $0 == DevTools.xcrunPath })
+        return DevToolsModel(home: home, runner: runner, running: { [] })
+    }
+
     @Test func statusWidthMouseKeyboardAndPersistence() async throws {
         let files = try EndToEndFixture()
         let defaults = testDefaults(in: files.root)

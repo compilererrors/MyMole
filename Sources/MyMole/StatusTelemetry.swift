@@ -231,7 +231,7 @@ struct StatusTelemetry: View {
                 ViewThatFits(in: .vertical) {
                     details.fixedSize(horizontal: false, vertical: true)
                     ScrollView { details }
-                }.frame(width: 340).frame(maxHeight: 380).padding(DS.Space.lg).dialogKeyboard()
+                }.frame(width: 340).frame(maxHeight: 380).padding(DS.Space.lg).dialogKeyboard(windowControls: false)
             }
     }
 

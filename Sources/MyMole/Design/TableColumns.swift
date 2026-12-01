@@ -72,8 +72,6 @@ struct TableColumnsButton: NSViewRepresentable {
         button.bezelStyle = .rounded
         button.autoenablesItems = false
         button.altersStateOfSelectedItem = false
-        button.controlSize = .small
-        button.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         button.toolTip = String(localized: "Show or hide columns. You can also right-click a column heading.")
         button.setAccessibilityLabel(String(localized: "Show or Hide Columns"))
         button.setAccessibilityIdentifier("columns." + scope)
@@ -83,11 +81,17 @@ struct TableColumnsButton: NSViewRepresentable {
         menu.delegate = context.coordinator
         button.menu = menu
         context.coordinator.setTitle(in: menu)
+        updateNSView(button, context: context)
         return button
     }
     func updateNSView(_ button: NSPopUpButton, context: Context) {
         context.coordinator.scope = scope
-        button.setAccessibilityIdentifier("columns." + scope)
+        let identifier = "columns." + scope
+        if button.accessibilityIdentifier() != identifier { button.setAccessibilityIdentifier(identifier) }
+        let size = context.environment.controlSize.appKitSize
+        let font = NSFont.systemFont(ofSize: NSFont.systemFontSize(for: size))
+        if button.controlSize != size { button.controlSize = size }
+        if button.font != font { button.font = font }
     }
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSPopUpButton, context: Context) -> CGSize? { nsView.fittingSize }
 

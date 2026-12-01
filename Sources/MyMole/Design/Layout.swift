@@ -187,7 +187,7 @@ struct DSNotice<Actions: View>: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         } trailing: {
-            actions.controlSize(.small)
+            actions.compactControls()
         }
         .padding(.horizontal, DS.Space.md)
         .padding(.vertical, DS.Space.sm + 2)
@@ -774,8 +774,7 @@ struct DSUndoToast: View {
         DSFeedbackBar(symbol: "trash", text: text, dismiss: dismiss) {
             if canUndo {
                 Button("Undo", action: undo)
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
+                    .primaryAction()
             }
         }
     }
@@ -803,6 +802,7 @@ struct DSFeedbackBar<Actions: View>: View {
             .help("Dismiss")
             .accessibilityLabel("Dismiss")
         }
+        .compactControls()
         .padding(.horizontal, DS.Space.page)
         .padding(.vertical, DS.Space.sm)
         .frame(maxWidth: .infinity, alignment: .leading)

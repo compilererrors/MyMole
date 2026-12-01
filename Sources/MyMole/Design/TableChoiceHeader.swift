@@ -7,14 +7,20 @@ struct ListedChoices: Sendable {
     let clearable: Set<String>
 
     nonisolated init(_ rows: [FileRow]) {
-        let editable = rows.filter { $0.size != nil && $0.canChoose }
-        checkable = Set(editable.filter { $0.bulkCheckable && !$0.reviewBeforeChoosing }.map(\.id))
+        let editable = rows.filter(\.isChoiceEditable)
+        checkable = Set(editable.filter { ($0.bulkCheckable ?? ($0.size != nil)) && !$0.reviewBeforeChoosing }.map(\.id))
         clearable = Set(editable.map(\.id))
     }
 
     nonisolated func state(_ marks: Set<String>) -> State {
-        if !checkable.isEmpty, checkable.isSubset(of: marks) { return .on }
-        return clearable.isDisjoint(with: marks) ? .off : .mixed
+        availability(marks).state
+    }
+
+    nonisolated func availability(_ marks: Set<String>) -> (state: State, canCheck: Bool, canUncheck: Bool) {
+        let canCheck = !checkable.isSubset(of: marks)
+        let canUncheck = !clearable.isDisjoint(with: marks)
+        let state: State = !checkable.isEmpty && !canCheck ? .on : canUncheck ? .mixed : .off
+        return (state, canCheck, canUncheck)
     }
 }
 
@@ -45,10 +51,11 @@ final class TableChoiceHeader: NSTableHeaderView {
         }
     }
 
-    func update(state: ListedChoices.State, visible: Bool, enabled: Bool, help: String?, action: @escaping () -> Void) {
+    func update(state: ListedChoices.State, visible: Bool, enabled: Bool, help: String?,
+                checksOnClick: Bool? = nil, action: @escaping () -> Void) {
         onChange = action
         let value: NSControl.StateValue = switch state { case .off: .off; case .mixed: .mixed; case .on: .on }
-        let label = state == .on ? String(localized: "Uncheck All Listed") : String(localized: "Check All Listed")
+        let label = (checksOnClick ?? (state != .on)) ? String(localized: "Check All Listed") : String(localized: "Uncheck All Listed")
         let tip = help ?? String(localized: "Check or uncheck eligible items in this list, including rows below the screen. Filters limit this choice. Highlighting rows is separate; nothing is removed here.")
         // Only what changed: each change lays the header out and draws it again.
         var changed = false

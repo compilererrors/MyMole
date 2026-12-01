@@ -34,13 +34,30 @@ import Testing
         let listing = try #require(model.listing)
         #expect(listing.items.count == 3)
         #expect(model.chosen == ["docker.image.sha256:aaa1"])
-        #expect(model.canChoose(try #require(listing.items.first { $0.name == "web:1.0" })))
-        #expect(!model.canChoose(try #require(listing.items.first { $0.name == "pgdata" })))
+        let taggedImage = try #require(listing.items.first { $0.name == "web:1.0" })
+        let volume = try #require(listing.items.first { $0.name == "pgdata" })
+        #expect(taggedImage.canRemove)
+        #expect(!volume.canRemove)
         model.toggle("docker.volume.pgdata")
         #expect(model.chosen == ["docker.image.sha256:aaa1"])
-        await model.removeChosen()
+        await model.remove(model.chosenItems)
         let removals = fake.calls.withLock { $0 }.filter { $0.dropFirst().first != "system" }
         #expect(removals == [["/usr/local/bin/docker", "image", "rm", "sha256:aaa1"]])
         #expect(model.report?.removed == ["docker.image.sha256:aaa1"])
+    }
+
+    @Test func aReviewForAnEarlierChoiceDoesNotRunAModifiedSelection() async {
+        let fake = Fake(Self.df)
+        let model = DevToolsModel(home: "/var/empty", runner: fake.runner, running: { [] })
+        await model.load()
+        let reviewed = model.chosenItems
+        let callsBeforeReview = fake.calls.withLock { $0 }
+
+        model.toggle("docker.image.sha256:bbb2")
+        #expect(model.chosen == ["docker.image.sha256:aaa1", "docker.image.sha256:bbb2"])
+        await model.remove(reviewed)
+
+        #expect(model.report?.refused == ["docker.image.sha256:aaa1"])
+        #expect(fake.calls.withLock { $0 } == callsBeforeReview)
     }
 }

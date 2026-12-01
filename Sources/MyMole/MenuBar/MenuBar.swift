@@ -47,7 +47,7 @@ struct MenuBarQuestion: View {
                 Button("Remove") { answer(keep: false) }
                     .help("Take MyMole out of the menu bar; closing its window quits it")
                 Button("Keep") { answer(keep: true) }
-                    .buttonStyle(.borderedProminent)
+                    .primaryAction()
                 Button { answer(keep: show) } label: { Image(systemName: "xmark") }
                     .buttonStyle(.borderless)
                     .help("Close; MyMole stays in the menu bar")
@@ -106,6 +106,7 @@ struct MenuBarLabel: View {
 struct MenuBarPanel: View {
     let app: AppModel
     @AppStorage(ThemeFamily.key) private var theme = ThemeFamily.standard.rawValue
+    @AppStorage(Density.key) private var density = Density.standard.rawValue
     @Environment(\.controlActiveState) private var active
 
     /// A reading this often while the panel is open.
@@ -136,23 +137,23 @@ struct MenuBarPanel: View {
                 }
             }
             Divider()
-            HStack(spacing: DS.Space.sm) {
+            DSFlow(spacing: DS.Space.sm) {
                 Button {
                     app.scanAll()
                     app.showWindow(on: .clean)
                 } label: {
                     Label("Scan", systemImage: "sparkles")
                 }
-                .buttonStyle(.borderedProminent)
+                .primaryAction()
                 Button("Open MyMole") { app.showWindow() }
-                Spacer(minLength: 0)
                 Button("Quit") { NSApp.terminate(nil) }
             }
             .fixedSize(horizontal: false, vertical: true)
         }
         .padding(DS.Space.lg)
         .frame(width: Self.width)
-        .tint(palette.accent.color)
+        .dsControls()
+        .environment(\.layoutDensity, Density(rawValue: density) ?? .standard)
         .environment(\.palette, palette)
         // Live only while the panel is the window in front.
         .task(id: active) {

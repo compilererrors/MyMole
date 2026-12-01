@@ -43,91 +43,87 @@ struct OrphansSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: DS.Space.md) {
-                    VStack(alignment: .leading, spacing: DS.Space.xxs) {
-                        Text("Left by Removed Apps").font(.title2.bold())
-                        DSText(
-                            "Caches, settings and data in your Library named after apps that aren't on this Mac any more. Anything an installed app, a running one or another app of the same developer could still use stays.",
-                            .metadata)
-                    }
-                    if let why = model.keep.blocker { DSNotice(.critical, why) }
-                    if let why = model.searchProblem { DSNotice(.warning, why) }
-                    if let why = chooseProblem { DSNotice(.warning, why) }
-                    if model.stopped && model.loadedAt != nil {
-                        DSNotice(.info, "Search stopped. Results from the last completed search are still shown.")
-                    }
-                    if !model.unreadable.isEmpty {
-                        DSNotice(
-                            .warning,
-                            "\(model.unreadable.count) folders in your Library couldn't be read, so what's in them isn't listed: \(model.unreadable.map { ($0 as NSString).abbreviatingWithTildeInPath }.joined(separator: ", "))."
-                        )
-                    }
-                    VStack(alignment: .leading, spacing: DS.Space.sm) {
-                        HStack(spacing: DS.Space.sm) {
-                            DSFilterField(String(localized: "App ID, name or folder"), text: $query).frame(minWidth: 160, maxWidth: .infinity)
-                            DSFilterButton("Filter leftover files", detail: "Narrow the leftovers listed below by category. This does not run another search or change your removal choices.",
-                                           count: (query.isEmpty ? 0 : 1) + (kind == -1 ? 0 : 1), clear: { query = ""; kind = -1 }) {
-                                DSControlField("Leftover category") {
-                                    Picker("Leftover category", selection: $kind) {
-                                        Text("All Categories").tag(-1)
-                                        Text("Caches and logs").tag(Leftover.Kind.rebuildable.rawValue)
-                                        Text("App components").tag(Leftover.Kind.appPart.rawValue)
-                                        Text("Settings").tag(Leftover.Kind.settings.rawValue)
-                                        Text("App data").tag(Leftover.Kind.data.rawValue)
-                                    }.labelsHidden().frame(maxWidth: .infinity, alignment: .leading)
-                                }
-                            }
-                            TableColumnsButton(scope: "uninstall.orphans").fixedSize()
-                            if model.loading { Button("Stop") { model.stop() } }
-                            else { Button("Scan Again") { model.load() }.disabled(model.trashing) }
-                        }
-                        if kind != -1 {
-                            DSFilterChip(title: String(localized: "Category: \(Leftover.Kind(rawValue: kind)?.title ?? String(localized: "All types"))")) { kind = -1 }
+        DSDialog(
+            "Left by Removed Apps",
+            message: "Caches, settings and data in your Library named after apps that aren't on this Mac any more. Anything an installed app, a running one or another app of the same developer could still use stays.",
+            symbol: "folder.badge.questionmark", scrollHeight: 540, canClose: !model.trashing && !apps.uninstalling
+        ) {
+            if let why = model.keep.blocker { DSNotice(.critical, why) }
+            if let why = model.searchProblem { DSNotice(.warning, why) }
+            if let why = chooseProblem { DSNotice(.warning, why) }
+            if model.stopped && model.loadedAt != nil {
+                DSNotice(.info, "Search stopped. Results from the last completed search are still shown.")
+            }
+            if !model.unreadable.isEmpty {
+                DSNotice(
+                    .warning,
+                    "\(model.unreadable.count) folders in your Library couldn't be read, so what's in them isn't listed: \(model.unreadable.map { ($0 as NSString).abbreviatingWithTildeInPath }.joined(separator: ", "))."
+                )
+            }
+            VStack(alignment: .leading, spacing: DS.Space.sm) {
+                HStack(spacing: DS.Space.sm) {
+                    DSFilterField(String(localized: "App ID, name or folder"), text: $query).frame(minWidth: 160, maxWidth: .infinity)
+                    DSFilterButton("Filter leftover files", detail: "Narrow the leftovers listed below by category. This does not run another search or change your removal choices.",
+                                   count: (query.isEmpty ? 0 : 1) + (kind == -1 ? 0 : 1), clear: { query = ""; kind = -1 }) {
+                        DSControlField("Leftover category") {
+                            Picker("Leftover category", selection: $kind) {
+                                Text("All Categories").tag(-1)
+                                Text("Caches and logs").tag(Leftover.Kind.rebuildable.rawValue)
+                                Text("App components").tag(Leftover.Kind.appPart.rawValue)
+                                Text("Settings").tag(Leftover.Kind.settings.rawValue)
+                                Text("App data").tag(Leftover.Kind.data.rawValue)
+                            }.labelsHidden().frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
-                    HStack {
-                        DSText("\(visible.count) of \(model.items.count) found · choices include hidden results", .metadata)
-                        Spacer()
-                        if let at = model.loadedAt {
-                            DSCapsule("Scanned \(at.formatted(.relative(presentation: .named)))", symbol: "clock")
-                        }
-                        if model.loading || choosing || filtered.working { ProgressView().controlSize(.small) }
-                    }
-                    content
-                    HStack(alignment: .top, spacing: DS.Space.md) {
-                        VStack(alignment: .leading, spacing: DS.Space.xxs) {
-                            Text("Deleted an app in Finder?").font(.subheadline.bold())
-                            DSText("Choose its copy in your Trash to verify its own files, helpers and app groups. This can find more when you still use other apps from the same developer. If the Trash was emptied, only the conservative search above is available.", .metadata)
-                        }
-                        Button("Choose App in Trash…") { chooseRemovedApp() }
-                            .disabled(choosing || model.trashing || apps.uninstalling)
+                    TableColumnsButton(scope: "uninstall.orphans").fixedSize()
+                }
+                if kind != -1 {
+                    DSFilterChip(title: String(localized: "Category: \(Leftover.Kind(rawValue: kind)?.title ?? String(localized: "All types"))")) { kind = -1 }
+                }
+            }
+            VStack(alignment: .leading, spacing: DS.Space.xs) {
+                HStack {
+                    DSText("\(visible.count) of \(model.items.count) found · choices include hidden results", .metadata)
+                    Spacer()
+                    if model.loading || choosing || filtered.working { ProgressView().controlSize(.small) }
+                    if let at = model.loadedAt {
+                        DSCapsule("Scanned \(at.formatted(.relative(presentation: .named)))", symbol: "clock")
                     }
                 }
-                .padding(DS.Space.xl)
+                content
             }
-            .frame(maxHeight: DS.Size.reviewBodyMaxHeight)
-            DSActionGroup {
-                DSText(
-                    String(localized: "\(model.chosen.count.formatted()) chosen · \(ByteSize.format(model.chosenBytes)) to the Trash"),
-                    .lead)
-            } trailing: {
-                Button("Close") { dismiss() }
-                    .controlSize(.large)
-                    .keyboardShortcut(.cancelAction)
-                    .disabled(model.trashing || apps.uninstalling)
-                Button(model.trashing ? String(localized: "Moving…") : String(localized: "Move to Trash…")) { confirm = true }
-                    .primaryAction()
-                    .disabled(model.trashBlocker != nil)
-                    .help(model.trashBlocker ?? String(localized: "Move the chosen leftovers to the Trash"))
+            HStack(alignment: .center, spacing: DS.Space.md) {
+                Image(systemName: "trash").font(.title3).foregroundStyle(.secondary).frame(width: DS.Size.iconColumn)
+                VStack(alignment: .leading, spacing: DS.Space.xxs) {
+                    Text("Deleted an app in Finder?").font(.subheadline.bold())
+                    DSText("Choose its copy in your Trash to verify its own files, helpers and app groups. This can find more when you still use other apps from the same developer. If the Trash was emptied, only the conservative search above is available.", .metadata)
+                }
+                Button("Choose App in Trash…") { chooseRemovedApp() }
+                    .disabled(choosing || model.trashing || apps.uninstalling)
             }
-            .padding(.horizontal, DS.Space.xl)
-            .padding(.bottom, DS.Space.xl)
+            .padding(DS.Space.md)
+            .dsCard()
+        } actions: {
+            Button("Close") { dismiss() }
+                .keyboardShortcut(.cancelAction)
+                .disabled(model.trashing || apps.uninstalling)
+            Button(model.trashing ? String(localized: "Moving…") : String(localized: "Move to Trash…")) { confirm = true }
+                .primaryAction()
+                .disabled(model.trashBlocker != nil)
+                .help(model.trashBlocker ?? String(localized: "Move the chosen leftovers to the Trash"))
         }
-        .frame(width: DS.Size.reviewWidth)
-        .dialogControls()
-        .dialogKeyboard(canClose: !model.trashing && !apps.uninstalling)
+        .accessory {
+            Group {
+                if model.loading { Button("Stop") { model.stop() } }
+                else { Button("Scan Again") { model.load() }.disabled(model.trashing) }
+            }
+            .fixedSize()
+        }
+        .status {
+            DSText(
+                String(localized: "\(model.chosen.count.formatted()) chosen · \(ByteSize.format(model.chosenBytes)) to the Trash"),
+                .lead)
+        }
         .dsBottom(showing: false) {
             EmptyView()
         } toast: {
@@ -194,24 +190,22 @@ struct OrphansSheet: View {
             },
             bulkChoicesEnabled: !model.trashing && !apps.uninstalling,
             menu: { ids in menu(ids) })
-            .frame(height: 300)
-            .dsEmptyOverlay(showing: visible.isEmpty) { emptyState.allowsHitTesting(false) }
+            .dsEmptyOverlay(showing: visible.isEmpty) { emptyState.background(.background.secondary).allowsHitTesting(false) }
+            .dialogWell(height: 300)
     }
 
     @ViewBuilder private var emptyState: some View {
         if model.loading && model.items.isEmpty {
-            DSLoading("Looking through your Library…").frame(height: 300)
+            DSLoading("Looking through your Library…")
         } else if (model.loadedAt != nil || model.stopped) && model.items.isEmpty {
-            ContentUnavailableView(
-                model.stopped ? String(localized: "Search Stopped") : String(localized: "No Unclaimed Leftovers Found"), systemImage: "folder.badge.questionmark",
-                description: Text("Only the searched Library folders are covered. Shared developer files stay protected. Choose an app in the Trash below for a more specific search."))
-                .frame(height: 300)
+            DSDialogEmpty(
+                model.stopped ? String(localized: "Search Stopped") : String(localized: "No Unclaimed Leftovers Found"), symbol: "folder.badge.questionmark",
+                detail: "Only the searched Library folders are covered. Shared developer files stay protected. Choose an app in the Trash below for a more specific search.")
         } else if visible.isEmpty && !model.items.isEmpty && presentedSearch != search {
-            DSLoading("Preparing the list…").frame(height: 300)
+            DSLoading("Preparing the list…")
         } else if visible.isEmpty && !model.items.isEmpty && !filtered.working {
-            ContentUnavailableView("No Matching Items", systemImage: "line.3.horizontal.decrease",
-                description: Text("Adjust or clear the filters above to see more files and folders."))
-                .frame(height: 300)
+            DSDialogEmpty("No Matching Items", symbol: "line.3.horizontal.decrease",
+                          detail: "Adjust or clear the filters above to see more files and folders.")
         }
     }
 

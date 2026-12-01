@@ -10,6 +10,7 @@ struct DeepCleanView: View {
     var openSystemClean: () -> Void = {}
     @State private var confirming = false
     @State private var showDevTools = false
+    @State private var developerTools = DevToolsModel()
     @State private var showCloud = false
     @State private var explaining: CleanCandidate?
     /// Kept between panes and launches.
@@ -48,7 +49,7 @@ struct DeepCleanView: View {
         .onAppear { model.scanIfNeeded() }
         .liveRefresh(every: .seconds(5)) { await model.refreshActivity() }
         .onChange(of: model.chosen) { _, _ in confirming = false }
-        .sheet(isPresented: $showDevTools) { DevToolsSheet() }
+        .sheet(isPresented: $showDevTools) { DevToolsSheet(model: developerTools) }
         .sheet(isPresented: $showCloud) { CloudDownloadsSheet() }
     }
 
@@ -314,8 +315,7 @@ struct DeepCleanView: View {
                         + DSFilterField.hiddenNote(chosen: model.chosen, shown: Set(shown.map(\.path))), .lead)
                         .keepWhole()
                     Button(DS.clearChoice) { model.chosen = [] }
-                .accessibilityLabel("Clear the choice")
-                        .controlSize(.small)
+                        .accessibilityLabel("Clear the choice")
                 }
                 Label("Chosen items go to the Trash, and you can undo.", systemImage: "trash")
                     .font(.caption)

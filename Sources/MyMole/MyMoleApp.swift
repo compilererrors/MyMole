@@ -329,18 +329,21 @@ struct RootView: View {
                     }
             }
         }
-        .tint(palette.accent.color)
+        .dsControls()
         // A theme reaches every view through the environment: they redraw,
         // nothing is made again and no scan restarts.
         .environment(\.palette, palette)
         .environment(\.tableLines, TableLines(rawValue: lines) ?? .standard)
         .environment(\.layoutDensity, Density(rawValue: density) ?? .standard)
-        .controlSize((Density(rawValue: density) ?? .standard) == .compact ? .small : .regular)
         .onChange(of: density) { _, value in Density.current = Density(rawValue: value) ?? .standard }
         .environment(\.findRequest, app.findRequest)
         // For Back and Forward in every pane's toolbar (`paneToolbar`).
         .environment(app)
-        .sheet(isPresented: $app.showPalette) { CommandPalette(app: app).environment(\.palette, palette) }
+        .sheet(isPresented: $app.showPalette) {
+            CommandPalette(app: app)
+                .environment(\.palette, palette)
+                .environment(\.layoutDensity, Density(rawValue: density) ?? .standard)
+        }
         .emptyTrashFlow(app.trash)
         .onChange(of: app.pane) { ConfirmationSettings.shared.notice = nil }
         // The window's appearance, which its AppKit tables follow too.
@@ -465,18 +468,17 @@ struct FullDiskAccessGate: View {
                 Button { FullDiskAccess.openSettings() } label: {
                     Text("Open System Settings").frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
+                .primaryAction(expanding: true)
                 DSControlGrid(minimum: 200, spacing: DS.Space.sm) {
                     Button {
                         NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
-                    } label: { Text("Show This Copy in Finder").foregroundStyle(.primary).frame(maxWidth: .infinity, minHeight: 24) }
-                    Button { app.recheckDiskAccess() } label: { Text("Check Now").foregroundStyle(.primary).frame(maxWidth: .infinity, minHeight: 24) }
+                    } label: { Text("Show This Copy in Finder").frame(maxWidth: .infinity) }
+                    Button { app.recheckDiskAccess() } label: { Text("Check Now").frame(maxWidth: .infinity) }
                         .disabled(app.diskAccess.checking)
                 }
                 if app.pane == .diskMap {
                     Button { app.mapOneFolder() } label: {
-                        Text("Map One Folder Without It…").foregroundStyle(.primary).frame(maxWidth: .infinity, minHeight: 24)
+                        Text("Map One Folder Without It…").frame(maxWidth: .infinity)
                     }
                     .help("Map a folder you choose now. Folders macOS protects inside it stay closed and are listed as skipped; nothing else scans.")
                 }

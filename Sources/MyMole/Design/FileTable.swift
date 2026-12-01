@@ -31,12 +31,18 @@ struct FileRow: Identifiable, Equatable, Sendable {
     var locked = false
     /// A measured item may still be protected or required in this review.
     var canChoose = true
+    /// Some tools identify an item for removal without reporting its size.
+    var canChooseWithoutSize = false
     var reviewBeforeChoosing = false
     /// A retained duplicate can still be chosen individually, but bulk choice keeps it.
-    var bulkCheckable = true
+    /// By default, bulk choice waits for a size. Some tools can identify removable items without one.
+    var bulkCheckable: Bool?
+    var showsChoiceControl = true
     var choiceHelp: String?
     var sizePlaceholder: String?
     var pinned = false
+
+    var isChoiceEditable: Bool { canChoose && (size != nil || canChooseWithoutSize) }
 }
 
 enum FileColumn: String, CaseIterable, Sendable {
@@ -107,7 +113,7 @@ struct FileTable: NSViewRepresentable {
     var marks: Set<String>?
     var onToggleMark: (String) -> Void = { _ in }
     var onOpen: ([String]) -> Void = { _ in }
-    var onMark: ([String]) -> Void = { _ in }
+    var onMark: (([String]) -> Void)?
     /// Explicit add/remove semantics; nil hides the bulk checkbox.
     var onSetMarks: (([String], Bool) -> Void)?
     var bulkChoiceHelp: String?
@@ -251,14 +257,20 @@ struct FileTable: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
         var parent: FileTable
-        var enabled = true
+        var enabled = true {
+            didSet {
+                if enabled != oldValue, let table { refreshChoices(table) }
+            }
+        }
         weak var table: FileTableView?
         weak var rowMenu: NSMenu?
         weak var headerMenu: NSMenu?
         var fitting: [NSObjectProtocol] = []
         private var source: [FileRow] = []
         private(set) var shown: [FileRow] = []
-        private var marks: Set<String>?
+        private var marks: Set<String>? {
+            didSet { listedChoice = choices.availability(marks ?? []) }
+        }
         private struct Prepared: Sendable {
             let source: [FileRow]
             let rows: [FileRow]
@@ -278,7 +290,10 @@ struct FileTable: NSViewRepresentable {
         private var appliedColumn: FileColumn?
         private var appliedAscending = false
         private var rowIndex: [String: Int] = [:]
-        private var choices = ListedChoices([])
+        private var choices = ListedChoices([]) {
+            didSet { listedChoice = choices.availability(marks ?? []) }
+        }
+        private var listedChoice = (state: ListedChoices.State.off, canCheck: false, canUncheck: false)
         private var requestedSelection: Set<String>?
         private var pendingDisplay: (Prepared, Int)?
         private var resume: DispatchWorkItem?
@@ -332,7 +347,7 @@ struct FileTable: NSViewRepresentable {
             }
             if marks != self.marks {
                 self.marks = marks
-                if presentationActive { refreshMarks(table) }
+                if presentationActive { refreshChoices(table) }
             }
             if requestedSelection != selection { select(selection) }
             refreshChoiceHeader()
@@ -340,25 +355,31 @@ struct FileTable: NSViewRepresentable {
 
         private func refreshChoiceHeader() {
             guard let header = table?.headerView as? TableChoiceHeader else { return }
-            let state = choices.state(marks ?? [])
+            let state = listedChoice.state
             header.update(state: state, visible: marks != nil && parent.onSetMarks != nil,
-                          enabled: enabled && parent.bulkChoicesEnabled && installedGeneration == sortGeneration && sortJob == nil && pendingDisplay == nil && presentationActive && (!choices.checkable.isEmpty || !choices.clearable.isDisjoint(with: marks ?? [])),
-                          help: parent.bulkChoiceHelp) { [weak self] in self?.setListedMarks() }
+                          enabled: canSetListedMarks && (listedChoice.canCheck || listedChoice.canUncheck),
+                          help: parent.bulkChoiceHelp,
+                          checksOnClick: state != .on && (state != .mixed || !choices.checkable.isEmpty)) { [weak self] in self?.setListedMarks() }
+        }
+
+        private var canSetListedMarks: Bool {
+            enabled && parent.bulkChoicesEnabled && presentationActive && installedGeneration == sortGeneration
+                && sortJob == nil && pendingDisplay == nil
         }
 
         func setListedMarks(_ checked: Bool? = nil) {
-            guard table != nil, enabled, parent.bulkChoicesEnabled, presentationActive, installedGeneration == sortGeneration, sortJob == nil, pendingDisplay == nil,
-                  let marks, let action = parent.onSetMarks else { return }
-            let checked = checked ?? (choices.state(marks) != .on)
+            guard table != nil, canSetListedMarks, marks != nil, let action = parent.onSetMarks else { return }
+            let checked = checked ?? listedChoice.canCheck
             let ids = checked ? choices.checkable : choices.clearable
             if !ids.isEmpty { action(Array(ids), checked) }
         }
 
-        private func refreshMarks(_ table: NSTableView) {
+        private func refreshChoices(_ table: NSTableView) {
             let col = table.column(withIdentifier: NSUserInterfaceItemIdentifier(FileColumn.name.rawValue))
             guard col >= 0 else { return }
             table.enumerateAvailableRowViews { rowView, row in
                 guard row < self.shown.count, let cell = rowView.view(atColumn: col) as? FileNameCell else { return }
+                cell.setChoosingEnabled(self.enabled)
                 cell.setMarked(self.marks.map { $0.contains(self.shown[row].id) })
             }
         }
@@ -483,7 +504,7 @@ struct FileTable: NSViewRepresentable {
                 for (index, column) in table.tableColumns.enumerated() where !column.isHidden {
                     guard let field = FileColumn(rawValue: column.identifier.rawValue) else { continue }
                     if let cell = rowView.view(atColumn: index) as? FileNameCell {
-                        cell.configure(value, marked: self.marks.map { $0.contains(value.id) }, dimUnmeasured: self.parent.columns.contains(.size)) { [weak self] in self?.parent.onToggleMark(value.id) }
+                        self.configure(cell, for: value)
                     } else if let cell = rowView.view(atColumn: index) as? FileTextCell { cell.configure(value, column: field) }
                 }
             }
@@ -512,7 +533,10 @@ struct FileTable: NSViewRepresentable {
             guard presentationActive != active else { return }
             presentationActive = active
             resume?.cancel()
-            guard active else { return }
+            guard active else {
+                refreshChoiceHeader()
+                return
+            }
             // Preserve the last displayed rows for window restoration. Apply a
             // single latest snapshot on the next main-queue turn.
             let item = DispatchWorkItem { [weak self] in
@@ -520,8 +544,10 @@ struct FileTable: NSViewRepresentable {
                 if let (prepared, generation) = self.pendingDisplay {
                     self.pendingDisplay = nil
                     self.install(prepared, generation: generation)
+                } else {
+                    self.refreshChoiceHeader()
                 }
-                if let table = self.table { self.refreshMarks(table) }
+                if let table = self.table { self.refreshChoices(table) }
             }
             resume = item
             DispatchQueue.main.async(execute: item)
@@ -550,12 +576,20 @@ struct FileTable: NSViewRepresentable {
 
         func numberOfRows(in tableView: NSTableView) -> Int { shown.count }
 
+        private func configure(_ cell: FileNameCell, for row: FileRow) {
+            cell.configure(row, marked: marks.map { $0.contains(row.id) }, dimUnmeasured: parent.columns.contains(.size)) { [weak self] in
+                guard let self, enabled else { return }
+                parent.onToggleMark(row.id)
+            }
+            cell.setChoosingEnabled(enabled)
+        }
+
         func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
             guard let id = tableColumn?.identifier, let col = FileColumn(rawValue: id.rawValue), row < shown.count else { return nil }
             let r = shown[row]
             if col == .name {
                 let cell = tableView.makeView(withIdentifier: id, owner: nil) as? FileNameCell ?? FileNameCell(identifier: id)
-                cell.configure(r, marked: marks.map { $0.contains(r.id) }, dimUnmeasured: parent.columns.contains(.size)) { [weak self] in self?.parent.onToggleMark(r.id) }
+                configure(cell, for: r)
                 return cell
             }
             let cell = tableView.makeView(withIdentifier: id, owner: nil) as? FileTextCell ?? FileTextCell(identifier: id)
@@ -598,7 +632,23 @@ struct FileTable: NSViewRepresentable {
         }
 
         func open(clicked: Int = -1) { let ids = targetIDs(clicked: clicked); if !ids.isEmpty { parent.onOpen(ids) } }
-        func mark() { let ids = targetIDs(clicked: -1); if !ids.isEmpty { parent.onMark(ids) } }
+        func mark() {
+            let ids = targetIDs(clicked: -1)
+            guard enabled, !ids.isEmpty else { return }
+            if let action = parent.onMark {
+                action(ids)
+                return
+            }
+            guard canSetListedMarks, let marks, let action = parent.onSetMarks else { return }
+            let editable = ids.compactMap { rowIndex[$0].map { shown[$0] } }.filter(\.isChoiceEditable)
+            let unchosen = editable.filter { !$0.reviewBeforeChoosing && !marks.contains($0.id) }.map(\.id)
+            if !unchosen.isEmpty {
+                action(unchosen, true)
+            } else {
+                let chosen = editable.map(\.id).filter { marks.contains($0) }
+                if !chosen.isEmpty { action(chosen, false) }
+            }
+        }
         func hover(row: Int) { parent.onHover(row >= 0 && row < shown.count ? shown[row].id : nil) }
 
         // MARK: Menus
@@ -639,10 +689,12 @@ struct FileTable: NSViewRepresentable {
         }
 
         private func addListedChoices(to menu: NSMenu) {
-            guard marks != nil, parent.onSetMarks != nil else { return }
+            guard canSetListedMarks, marks != nil, parent.onSetMarks != nil else { return }
+            let (_, canCheck, canUncheck) = listedChoice
+            guard canCheck || canUncheck else { return }
             if !menu.items.isEmpty { menu.addItem(.separator()) }
-            if !choices.checkable.isEmpty { menu.addItem(ClosureMenuItem(String(localized: "Check All Listed")) { [weak self] in self?.setListedMarks(true) }) }
-            if !choices.clearable.isEmpty { menu.addItem(ClosureMenuItem(String(localized: "Uncheck All Listed")) { [weak self] in self?.setListedMarks(false) }) }
+            if canCheck { menu.addItem(ClosureMenuItem(String(localized: "Check All Listed")) { [weak self] in self?.setListedMarks(true) }) }
+            if canUncheck { menu.addItem(ClosureMenuItem(String(localized: "Uncheck All Listed")) { [weak self] in self?.setListedMarks(false) }) }
         }
 
         private func add(_ entries: [TableMenuEntry], to menu: NSMenu, clickedRow: Int? = nil) {
@@ -690,6 +742,24 @@ final class FileTableView: NSTableView, LinedTable, UserColumnTable {
     override func drawBackground(inClipRect clipRect: NSRect) {
         super.drawBackground(inClipRect: clipRect)
         drawColumnLinesAboveRows(in: clipRect)
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        guard hit != nil, let superview else { return hit }
+        if let event = window?.currentEvent,
+           event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control)) {
+            return hit
+        }
+        let location = convert(point, from: superview)
+        guard visibleRect.contains(location) else { return hit }
+        let column = column(at: location)
+        guard column >= 0, tableColumns[column].identifier.rawValue == FileColumn.name.rawValue else { return hit }
+        let row = row(at: location)
+        guard row >= 0, let cell = view(atColumn: column, row: row, makeIfNecessary: false) as? FileNameCell else { return hit }
+        // AppKit can route the first click through the table for row selection.
+        // An enabled checkbox handles its own click even on an unselected row.
+        return cell.choosingControl(at: cell.convert(location, from: self)) ?? hit
     }
 
     override func keyDown(with event: NSEvent) {
@@ -840,6 +910,7 @@ final class FileNameCell: NSTableCellView, ColumnWidthProviding {
     private var normalBadgeTint = NSColor.systemGreen
     private var choiceIsEditable = true
     private var choiceHelp: String?
+    private var showsChoiceControl = true
     private var reviewBeforeChoosing = false
     private var markedState: NSControl.StateValue = .off
 
@@ -877,12 +948,13 @@ final class FileNameCell: NSTableCellView, ColumnWidthProviding {
 
     func configure(_ r: FileRow, marked: Bool?, dimUnmeasured: Bool = true, onToggle: @escaping () -> Void) {
         showsCheck = marked != nil
-        check.isHidden = marked == nil
+        check.isHidden = marked == nil || !r.showsChoiceControl
         markedState = marked == true ? .on : .off
         check.state = markedState
         reviewBeforeChoosing = r.reviewBeforeChoosing
-        choiceIsEditable = r.size != nil && r.canChoose
+        choiceIsEditable = r.isChoiceEditable
         choiceHelp = r.choiceHelp
+        showsChoiceControl = r.showsChoiceControl
         check.isEnabled = choiceIsEditable
         if marked != nil {
             check.setAccessibilityLabel(String(localized: "Choose \(r.name) for removal"))
@@ -906,7 +978,7 @@ final class FileNameCell: NSTableCellView, ColumnWidthProviding {
         sizeText = r.size.map { FileCellResources.byteCount.string(fromByteCount: $0) }
         showSubtitle()
         measuredTextSize = nil
-        label.textColor = dimUnmeasured && r.size == nil ? .secondaryLabelColor : .labelColor
+        label.textColor = dimUnmeasured && r.size == nil && !r.canChooseWithoutSize ? .secondaryLabelColor : .labelColor
         label.hoverHelp = r.name
         badge.isHidden = r.badge == nil
         badge.stringValue = r.badge ?? ""
@@ -969,9 +1041,9 @@ final class FileNameCell: NSTableCellView, ColumnWidthProviding {
         let visible = marked != nil
         if showsCheck != visible {
             showsCheck = visible
-            check.isHidden = !visible
             needsLayout = true
         }
+        check.isHidden = !visible || !showsChoiceControl
         if visible {
             check.setAccessibilityLabel(String(localized: "Choose \(name) for removal"))
             check.hoverHelp = choiceHelp ?? String(localized: "Choose for removal. ⌫ chooses or unchooses the selected rows.")
@@ -982,8 +1054,14 @@ final class FileNameCell: NSTableCellView, ColumnWidthProviding {
     }
 
     func setChoosingEnabled(_ enabled: Bool, help: String? = nil) {
-        check.isEnabled = enabled && choiceIsEditable
+        let isEnabled = enabled && choiceIsEditable
+        if check.isEnabled != isEnabled { check.isEnabled = isEnabled }
         if let help { check.hoverHelp = help }
+    }
+
+    func choosingControl(at point: NSPoint) -> NSButton? {
+        guard check.isEnabled, !check.isHidden, check.frame.contains(point) else { return nil }
+        return check
     }
 
     override func layout() {

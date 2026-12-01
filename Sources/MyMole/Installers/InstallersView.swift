@@ -225,8 +225,7 @@ struct InstallersView: View {
                         + DSFilterField.hiddenNote(chosen: model.chosen, shown: Set(shown.map(\.path))), .lead)
                         .keepWhole()
                     Button(DS.clearChoice) { model.chosen = [] }
-                .accessibilityLabel("Clear the choice")
-                        .controlSize(.small)
+                        .accessibilityLabel("Clear the choice")
                 }
                 Label("Chosen items go to the Trash, and you can undo.", systemImage: "trash")
                     .font(.caption)

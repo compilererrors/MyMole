@@ -545,204 +545,185 @@ struct UninstallSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: DS.Space.md) {
-                    HStack(spacing: 14) {
-                        InstalledAppIcon(path: app.path, side: 64)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(app.name).font(.title2.bold())
-                            DSPath(app.path, .mono)
-                            Text(
-                                [
-                                    app.bundleID, app.version.map { String(localized: "version \($0)") },
-                                    app.fromAppStore ? String(localized: "App Store") : nil,
-                                ]
-                                .compactMap { $0 }.joined(separator: " · ")
-                            )
-                            .font(.caption).foregroundStyle(.tertiary)
-                        }
-                        Spacer(minLength: DS.Space.md)
-                        Button { refreshReview() } label: { Label("Refresh", systemImage: "arrow.clockwise") }
-                            .buttonStyle(.bordered)
-                            .keyboardShortcut("r", modifiers: .command)
-                            .disabled(checking != nil || model.uninstalling)
-                            .help("Refresh running status, app details and leftovers")
-                    }
-                    if macOS {
-                        DSNotice(
-                            .info,
-                            "\(app.name) is part of macOS, so it stays. Its caches and settings can be reset; its data is never offered."
-                        )
-                    }
-                    if removed != nil {
-                        DSNotice(.info, "This app is already in the Trash. Only the chosen leftovers move; shared identities still used by installed apps stay. What certainly belongs to the app starts chosen.")
-                    }
-                    if running {
-                        DSNotice(
-                            .warning, macOS ? "\(app.name) is open. Quit it before resetting." : "\(app.name) is open. Quit it before uninstalling."
-                        ) {
-                            Button("Quit App") {
-                                model.quit(app)
-                                runState.refresh()
-                            }
-                            .help("Quit \(app.name) before continuing")
-                        }
-                    }
-                    if let uninstaller {
-                        DSNotice(.warning, "\(app.name) comes with its own uninstaller, which also removes parts MyMole can't see. Use it instead.")
-                        {
-                            Button("Show Uninstaller") { FileActions.reveal([uninstaller]) }
-                        }
-                    }
-                    if !mentions.isEmpty {
-                        DSNotice(.info, mentionText) {
-                            Button("Show") { FileActions.reveal(Array(Set(mentions.map(\.file))).sorted()) }
-                        }
-                    }
-                    if model.authorizingApp == app.path {
-                        Label("Waiting for macOS approval…", systemImage: "lock")
-                            .font(.callout).foregroundStyle(.secondary)
-                    }
-                    if let problem {
-                        if model.appMoveNeedsAutomation.contains(app.path) {
-                            DSNotice(.warning, problem) {
-                                Button("Automation…") { FinderAppTrash.openSettings() }
-                                CopyErrorCodeButton(model.appMoveFailures[app.path]?.code)
-                            }
-                        } else if let info = model.appMoveFailures[app.path], info.permissionDenied {
-                            AppMoveAccessNotice(paths: [app.path], code: info.code,
-                                                administratorMayBeNeeded: model.appMoveNeedsAdministrator.contains(app.path))
-                        } else {
-                            DSNotice(.critical, problem) {
-                                CopyErrorCodeButton(model.appMoveFailures[app.path]?.code)
-                            }
-                        }
-                    }
-                    if searchUnreadable > 0 {
-                        DSNotice(.warning, "\(searchUnreadable) app-data locations couldn't be fully inspected or were linked. Their contents aren't offered; this isn't a complete search.")
-                    }
-                    if searchLimited {
-                        DSNotice(.warning, "The search reached its time or entry limit. Results are incomplete; only completely measured candidates are offered.")
-                    }
-                    if keepsUnreadable {
-                        DSNotice(
-                            .critical,
-                            "Your keep lists couldn't be read, so nothing is uninstalled until they can be. Look at the lists in Settings and your rules in Projects."
-                        )
-                    } else if kept.contains(app.path) {
-                        DSNotice(.warning, "\(app.name) is on one of your keep lists, or holds something that is, so it stays.")
-                    }
-                    do {
-                        let listed = leftovers ?? preview
-                        if checking != nil || leftovers == nil {
-                            HStack(spacing: DS.Space.sm) {
-                                ProgressView().controlSize(.small)
-                                Text("Finding related files…").font(.caption).foregroundStyle(.secondary)
-                            }
-                            if !macOS, removed == nil, chosen.isEmpty {
-                                DSText("Uninstall now moves only the app. Related files can be chosen when the search finishes.", .metadata)
-                            }
-                        }
-                        DSText("Each folder row includes its contents.", .metadata)
-                        if RelatedComponents.isChrome(app) {
-                            DSText("Chrome profile folders can contain bookmarks, history and extensions. Custom profile locations outside the searched folders aren't discovered automatically.", .metadata)
-                        }
-                        if !unchecked, leftovers != nil {
-                            DSText(
-                                listed.isEmpty
-                                    ? String(localized: "No verified leftovers in the inspected locations.")
-                                    : String(
-                                        localized:
-                                            "Each leftover shows how it's tied to the app. What certainly belongs to it starts chosen. Name matches, what the maker's other apps may use, temporary data and folders that look like documents or projects are marked Review and stay unless you choose them."
-                                    ), .metadata)
-                        }
-                        FileTable(
-                            rows: displayRows(listed),
-                            columns: [.name, .size, .kind, .location],
-                            titles: [.kind: String(localized: "What")],
-                            autosave: "uninstall.leftovers",
-                            selection: $selection,
-                            marks: macOS || removed != nil ? chosen : chosen.union([app.path]),
-                            onToggleMark: { id in
-                                guard id != app.path, checking == nil, !model.uninstalling, !reviewUnavailable,
-                                      let item = leftovers?.first(where: { $0.path == id }) else { return }
-                                guard canChoose(item) else { return }
-                                if chosen.contains(id) { chosen.remove(id) } else { chosen.insert(id) }
-                                if !item.canRemove { selection = [id] }
-                                if hasManualSelection { systemChosen = [] }
-                            },
-                            onOpen: { FileActions.reveal($0) },
-                            onSetMarks: { ids, checked in
-                                guard checking == nil, !model.uninstalling, !reviewUnavailable else { return }
-                                let paths = Set(ids)
-                                let eligible = (leftovers ?? []).filter { paths.contains($0.path) && canChoose($0) }.map(\.path)
-                                choiceCommitted = true
-                                if checked { chosen.formUnion(eligible) } else { chosen.subtract(eligible) }
-                                if hasManualSelection { systemChosen = [] }
-                            }
-                        )
-                        .frame(height: system.isEmpty ? 240 : 170)
-                        UninstallRowDetails(item: inspectedLeftover, canChoose: inspectedLeftover.map(canChoose) ?? false)
-                        DisclosureGroup("Search details") {
-                            DSText("Hidden settings and deeper name matches are searched automatically. The direct edition also checks exact app IDs in per-user temporary/cache folders. Name matches and temporary data start unchosen; temporary data may contain unsaved work.", .metadata)
-                        }.font(.caption).foregroundStyle(.secondary)
-                        if !system.isEmpty { systemSection }
-                        relatedSection
-                    }
-                }
-                .padding(DS.Space.xl)
+        DSDialog(
+            phrase: Phrase(verbatim: app.name),
+            message: Phrase(verbatim: [
+                app.bundleID, app.version.map { String(localized: "version \($0)") },
+                app.fromAppStore ? String(localized: "App Store") : nil,
+            ].compactMap { $0 }.joined(separator: " · ")),
+            scrollHeight: 560, canClose: !model.uninstalling
+        ) {
+            DSPath(app.path, .mono)
+            if macOS {
+                DSNotice(
+                    .info,
+                    "\(app.name) is part of macOS, so it stays. Its caches and settings can be reset; its data is never offered."
+                )
             }
-            .frame(maxHeight: DS.Size.reviewBodyMaxHeight)
-            .accessibilityIdentifier("uninstall.review")
-            DSActionGroup {
-                DSFlow(spacing: DS.Space.md) {
-                    DSText(
-                        String(localized: "\(fmt(total)) to the Trash")
-                            + (systemBytes > 0 ? String(localized: " · \(fmt(systemBytes)) deleted for good") : ""), .lead)
-                    AppManagementButton()
+            if removed != nil {
+                DSNotice(.info, "This app is already in the Trash. Only the chosen leftovers move; shared identities still used by installed apps stay. What certainly belongs to the app starts chosen.")
+            }
+            if running {
+                DSNotice(
+                    .warning, macOS ? "\(app.name) is open. Quit it before resetting." : "\(app.name) is open. Quit it before uninstalling."
+                ) {
+                    Button("Quit App") {
+                        model.quit(app)
+                        runState.refresh()
+                    }
+                    .help("Quit \(app.name) before continuing")
                 }
-            } trailing: {
-                Button("Cancel") { dismiss() }
-                    .controlSize(.large)
-                    .keyboardShortcut(.cancelAction)
-                    .disabled(model.uninstalling)
-                if removed != nil {
-                    Button("Move to Trash…") { confirmReset = true }
-                        .primaryAction()
-                        .disabled(leftovers == nil || checking != nil || chosen.isEmpty || running || model.uninstalling || keepsUnreadable || reviewUnavailable || (unchecked && !hasManualSelection))
-                } else if macOS {
-                    Button("Reset…") { confirmReset = true }
-                        .primaryAction()
-                        .help("Move the chosen caches and settings of \(app.name) to the Trash, so it starts over with them")
-                        .disabled(leftovers == nil || checking != nil || chosen.isEmpty || running || model.uninstalling || keepsUnreadable || reviewUnavailable)
+            }
+            if let uninstaller {
+                DSNotice(.warning, "\(app.name) comes with its own uninstaller, which also removes parts MyMole can't see. Use it instead.")
+                {
+                    Button("Show Uninstaller") { FileActions.reveal([uninstaller]) }
+                }
+            }
+            if !mentions.isEmpty {
+                DSNotice(.info, mentionText) {
+                    Button("Show") { FileActions.reveal(Array(Set(mentions.map(\.file))).sorted()) }
+                }
+            }
+            if model.authorizingApp == app.path {
+                Label("Waiting for macOS approval…", systemImage: "lock")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            if let problem {
+                if model.appMoveNeedsAutomation.contains(app.path) {
+                    DSNotice(.warning, problem) {
+                        Button("Automation…") { FinderAppTrash.openSettings() }
+                        CopyErrorCodeButton(model.appMoveFailures[app.path]?.code)
+                    }
+                } else if let info = model.appMoveFailures[app.path], info.permissionDenied {
+                    AppMoveAccessNotice(paths: [app.path], code: info.code,
+                                        administratorMayBeNeeded: model.appMoveNeedsAdministrator.contains(app.path))
                 } else {
-                    Button("Reset…") { confirmReset = true }
-                        .controlSize(.large)
-                        .help("Keep \(app.name) and move only the chosen leftovers to the Trash, so it starts over as on its first launch")
-                        .disabled(leftovers == nil || checking != nil || chosen.isEmpty || running || model.uninstalling || keepsUnreadable || reviewUnavailable)
-                    Button(model.uninstalling || submitted ? String(localized: "Uninstalling…") : String(localized: "Uninstall"), role: .destructive) {
-                        choiceCommitted = true
-                        pendingUninstall = UninstallIntent(app: app, leftovers: (leftovers ?? []).filter { chosen.contains($0.path) },
-                                                          system: system.filter { systemChosen.contains($0.path) }, manualReview: hasManualSelection ? manualReview : nil)
-                        pendingMessage = confirmText
-                        confirm = true
+                    DSNotice(.critical, problem) {
+                        CopyErrorCodeButton(model.appMoveFailures[app.path]?.code)
                     }
-                    .primaryAction()
-                    .tint(.red)
-                    .accessibilityIdentifier("uninstall.submit")
-                    .disabled(
-                        running || uninstaller != nil || model.uninstalling || submitted || keepsUnreadable || reviewUnavailable
-                            || kept.contains(app.path))
                 }
             }
-            .controlSize(.large)
-            .padding(.horizontal, DS.Space.xl)
-            .padding(.bottom, DS.Space.xl)
+            if searchUnreadable > 0 {
+                DSNotice(.warning, "\(searchUnreadable) app-data locations couldn't be fully inspected or were linked. Their contents aren't offered; this isn't a complete search.")
+            }
+            if searchLimited {
+                DSNotice(.warning, "The search reached its time or entry limit. Results are incomplete; only completely measured candidates are offered.")
+            }
+            if keepsUnreadable {
+                DSNotice(
+                    .critical,
+                    "Your keep lists couldn't be read, so nothing is uninstalled until they can be. Look at the lists in Settings and your rules in Projects."
+                )
+            } else if kept.contains(app.path) {
+                DSNotice(.warning, "\(app.name) is on one of your keep lists, or holds something that is, so it stays.")
+            }
+            do {
+                let listed = leftovers ?? preview
+                if checking != nil || leftovers == nil {
+                    HStack(spacing: DS.Space.sm) {
+                        ProgressView().controlSize(.small)
+                        Text("Finding related files…").font(.caption).foregroundStyle(.secondary)
+                    }
+                    if !macOS, removed == nil, chosen.isEmpty {
+                        DSText("Uninstall now moves only the app. Related files can be chosen when the search finishes.", .metadata)
+                    }
+                }
+                DSText("Each folder row includes its contents.", .metadata)
+                if RelatedComponents.isChrome(app) {
+                    DSText("Chrome profile folders can contain bookmarks, history and extensions. Custom profile locations outside the searched folders aren't discovered automatically.", .metadata)
+                }
+                if !unchecked, leftovers != nil {
+                    DSText(
+                        listed.isEmpty
+                            ? String(localized: "No verified leftovers in the inspected locations.")
+                            : String(
+                                localized:
+                                    "Each leftover shows how it's tied to the app. What certainly belongs to it starts chosen. Name matches, what the maker's other apps may use, temporary data and folders that look like documents or projects are marked Review and stay unless you choose them."
+                            ), .metadata)
+                }
+                FileTable(
+                    rows: displayRows(listed),
+                    columns: [.name, .size, .kind, .location],
+                    titles: [.kind: String(localized: "What")],
+                    autosave: "uninstall.leftovers",
+                    selection: $selection,
+                    marks: macOS || removed != nil ? chosen : chosen.union([app.path]),
+                    onToggleMark: { id in
+                        guard id != app.path, checking == nil, !model.uninstalling, !reviewUnavailable,
+                              let item = leftovers?.first(where: { $0.path == id }) else { return }
+                        guard canChoose(item) else { return }
+                        if chosen.contains(id) { chosen.remove(id) } else { chosen.insert(id) }
+                        if !item.canRemove { selection = [id] }
+                        if hasManualSelection { systemChosen = [] }
+                    },
+                    onOpen: { FileActions.reveal($0) },
+                    onSetMarks: { ids, checked in
+                        guard checking == nil, !model.uninstalling, !reviewUnavailable else { return }
+                        let paths = Set(ids)
+                        let eligible = (leftovers ?? []).filter { paths.contains($0.path) && canChoose($0) }.map(\.path)
+                        choiceCommitted = true
+                        if checked { chosen.formUnion(eligible) } else { chosen.subtract(eligible) }
+                        if hasManualSelection { systemChosen = [] }
+                    }
+                )
+                .dialogWell(height: system.isEmpty ? 260 : 190)
+                UninstallRowDetails(item: inspectedLeftover, canChoose: inspectedLeftover.map(canChoose) ?? false)
+                DisclosureGroup("Search details") {
+                    DSText("Hidden settings and deeper name matches are searched automatically. The direct edition also checks exact app IDs in per-user temporary/cache folders. Name matches and temporary data start unchosen; temporary data may contain unsaved work.", .metadata)
+                }.font(.caption).foregroundStyle(.secondary)
+                if !system.isEmpty { systemSection }
+                relatedSection
+            }
+        } actions: {
+            Button("Cancel") { dismiss() }
+                .keyboardShortcut(.cancelAction)
+                .disabled(model.uninstalling)
+            if removed != nil {
+                Button("Move to Trash…") { confirmReset = true }
+                    .primaryAction()
+                    .disabled(leftovers == nil || checking != nil || chosen.isEmpty || running || model.uninstalling || keepsUnreadable || reviewUnavailable || (unchecked && !hasManualSelection))
+            } else if macOS {
+                Button("Reset…") { confirmReset = true }
+                    .primaryAction()
+                    .help("Move the chosen caches and settings of \(app.name) to the Trash, so it starts over with them")
+                    .disabled(leftovers == nil || checking != nil || chosen.isEmpty || running || model.uninstalling || keepsUnreadable || reviewUnavailable)
+            } else {
+                Button("Reset…") { confirmReset = true }
+                    .help("Keep \(app.name) and move only the chosen leftovers to the Trash, so it starts over as on its first launch")
+                    .disabled(leftovers == nil || checking != nil || chosen.isEmpty || running || model.uninstalling || keepsUnreadable || reviewUnavailable)
+                Button(model.uninstalling || submitted ? String(localized: "Uninstalling…") : String(localized: "Uninstall"), role: .destructive) {
+                    choiceCommitted = true
+                    pendingUninstall = UninstallIntent(app: app, leftovers: (leftovers ?? []).filter { chosen.contains($0.path) },
+                                                      system: system.filter { systemChosen.contains($0.path) }, manualReview: hasManualSelection ? manualReview : nil)
+                    pendingMessage = confirmText
+                    confirm = true
+                }
+                .primaryAction()
+                .tint(.red)
+                .accessibilityIdentifier("uninstall.submit")
+                .disabled(
+                    running || uninstaller != nil || model.uninstalling || submitted || keepsUnreadable || reviewUnavailable
+                        || kept.contains(app.path))
+            }
         }
-        .frame(width: DS.Size.reviewWidth)
-        .dialogControls()
-        .dialogKeyboard(canClose: !model.uninstalling)
+        .icon { InstalledAppIcon(path: app.path, side: DSDialogSymbol.side) }
+        .accessory {
+            Button { refreshReview() } label: { Label("Refresh", systemImage: "arrow.clockwise") }
+                .keyboardShortcut("r", modifiers: .command)
+                .disabled(checking != nil || model.uninstalling)
+                .help("Refresh running status, app details and leftovers")
+                .fixedSize()
+        }
+        .status {
+            DSFlow(spacing: DS.Space.md) {
+                DSText(
+                    String(localized: "\(fmt(total)) to the Trash")
+                        + (systemBytes > 0 ? String(localized: " · \(fmt(systemBytes)) deleted for good") : ""), .lead)
+                AppManagementButton()
+            }
+        }
+        .contentID("uninstall.review")
         .liveRefresh { runState.refresh() }
         .liveRefresh(every: .seconds(3), events: []) { await followFinderMove() }
         .onChange(of: running) { _, running in

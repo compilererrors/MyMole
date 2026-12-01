@@ -328,7 +328,6 @@ struct ProjectsView: View {
                 .keepWhole()
             Button(DS.clearChoice) { model.chosen = [] }
                 .accessibilityLabel("Clear the choice")
-                .controlSize(.small)
         } trailing: {
             Button("Move to Trash…") { confirming = true }
                 .primaryAction()
@@ -407,7 +406,7 @@ struct ProjectsOverview: View {
                                     DSText("In every project", .metadata)
                                 }
                             } trailing: {
-                                Button("Remove") { model.remove(rule) }.controlSize(.small)
+                                Button("Remove") { model.remove(rule) }.compactControls()
                             }
                         }
                     }

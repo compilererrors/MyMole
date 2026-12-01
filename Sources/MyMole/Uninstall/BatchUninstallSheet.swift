@@ -81,11 +81,11 @@ struct BatchUninstallSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DS.Space.md) {
-            Text("Uninstall \(apps.count) Apps").font(.title2.bold())
-            DSText(
-                "Each app goes to the Trash with the leftovers you choose. What certainly belongs to an app starts chosen. Name matches, what the maker's other apps may use, temporary data and folders that look like documents or projects are marked Review and stay unless you choose them.",
-                .metadata)
+        DSDialog(
+            "Uninstall \(apps.count) Apps",
+            message: "Each app goes to the Trash with the leftovers you choose. What certainly belongs to an app starts chosen. Name matches, what the maker's other apps may use, temporary data and folders that look like documents or projects are marked Review and stay unless you choose them.",
+            symbol: "square.stack.3d.up", scrollHeight: 460, canClose: !model.uninstalling
+        ) {
             if !problems.isEmpty {
                 DSNotice(.warning, problems.map { "\($0.name): \($0.reason)" }.joined(separator: "\n"))
                 let denied = chosenApps.filter { model.appMoveFailures[$0.path]?.permissionDenied == true }
@@ -132,37 +132,32 @@ struct BatchUninstallSheet: View {
                 onOpen: { FileActions.reveal($0) },
                 onSetMarks: setListedMarks
             )
-            .frame(height: 320)
-            DSActionGroup {
-                DSText(
-                    String(
-                        localized: "\(chosenApps.count) apps · \(ByteSize.format(total)) to the Trash"),
-                    .lead)
-            } trailing: {
-                Button(ran ? "Done" : "Cancel") { dismiss() }
-                    .controlSize(.large)
-                    .keyboardShortcut(.cancelAction)
-                    .disabled(model.uninstalling)
-                if !ran {
-                    Button(
-                        model.uninstalling ? String(localized: "Uninstalling…") : String(localized: "Uninstall \(chosenApps.count)"),
-                        role: .destructive
-                    ) {
-                        choiceCommitted = true
-                        pendingItems = chosenApps.map { AppsModel.BatchItem(app: $0, leftovers: chosenLeftovers(of: $0)) }
-                        pendingMessage = confirmText
-                        confirm = true
-                    }
-                    .primaryAction()
-                    .tint(.red)
-                    .disabled(chosenApps.isEmpty || model.uninstalling || submitted || keepsUnreadable)
+            .dialogWell(height: 320)
+        } actions: {
+            Button(ran ? "Done" : "Cancel") { dismiss() }
+                .keyboardShortcut(.cancelAction)
+                .disabled(model.uninstalling)
+            if !ran {
+                Button(
+                    model.uninstalling ? String(localized: "Uninstalling…") : String(localized: "Uninstall \(chosenApps.count)"),
+                    role: .destructive
+                ) {
+                    choiceCommitted = true
+                    pendingItems = chosenApps.map { AppsModel.BatchItem(app: $0, leftovers: chosenLeftovers(of: $0)) }
+                    pendingMessage = confirmText
+                    confirm = true
                 }
+                .primaryAction()
+                .tint(.red)
+                .disabled(chosenApps.isEmpty || model.uninstalling || submitted || keepsUnreadable)
             }
         }
-        .padding(DS.Space.xl)
-        .frame(width: DS.Size.reviewWidth)
-        .dialogControls()
-        .dialogKeyboard(canClose: !model.uninstalling)
+        .status {
+            DSText(
+                String(
+                    localized: "\(chosenApps.count) apps · \(ByteSize.format(total)) to the Trash"),
+                .lead)
+        }
         .task(id: searchRequest) { if !submitted { await load() } }
         .liveRefresh { refreshRunning() }
         .liveRefresh(every: .seconds(10), events: .protections) { await refreshProtections() }
@@ -360,14 +355,8 @@ struct DiskImageSheet: View {
     @State private var problem: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DS.Space.md) {
-            HStack(spacing: 14) {
-                InstalledAppIcon(path: item.app.path, side: 64)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(item.app.name).font(.title2.bold())
-                    DSPath(item.app.path, .mono)
-                }
-            }
+        DSDialog(phrase: Phrase(verbatim: item.app.name), width: 560, canClose: !model.uninstalling) {
+            DSPath(item.app.path, .mono)
             if let image = item.image {
                 DSNotice(
                     .info,
@@ -389,28 +378,21 @@ struct DiskImageSheet: View {
                 }
             }
             if let problem { DSNotice(.critical, problem) }
-            DSActionGroup {
-                EmptyView()
-            } trailing: {
-                Button("Cancel") { dismiss() }
-                    .controlSize(.large)
-                    .keyboardShortcut(.cancelAction)
-                    .disabled(model.uninstalling)
-                if item.image != nil {
-                    Button("Eject and Move to Trash…", role: .destructive) { confirm = true }
-                        .primaryAction()
-                        .tint(.red)
-                        .disabled(running || model.uninstalling)
-                } else {
-                    Button("Show in Finder") { FileActions.reveal([item.mountPoint]) }
-                        .primaryAction()
-                }
+        } actions: {
+            Button("Cancel") { dismiss() }
+                .keyboardShortcut(.cancelAction)
+                .disabled(model.uninstalling)
+            if item.image != nil {
+                Button("Eject and Move to Trash…", role: .destructive) { confirm = true }
+                    .primaryAction()
+                    .tint(.red)
+                    .disabled(running || model.uninstalling)
+            } else {
+                Button("Show in Finder") { FileActions.reveal([item.mountPoint]) }
+                    .primaryAction()
             }
         }
-        .padding(DS.Space.xl)
-        .frame(width: 560)
-        .dialogControls()
-        .dialogKeyboard(canClose: !model.uninstalling)
+        .icon { InstalledAppIcon(path: item.app.path, side: DSDialogSymbol.side) }
         .liveRefresh {
             let current = model.running(item.app)
             if current != running {

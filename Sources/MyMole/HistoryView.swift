@@ -85,7 +85,7 @@ struct HistoryView: View {
             }
             if let undo = app.undo(for: r) {
                 Button("Undo") { Task { await undo() } }
-                    .controlSize(.small)
+                    .compactControls()
                     .fixedSize()
                     .help("Put back what this run moved to the Trash")
             }

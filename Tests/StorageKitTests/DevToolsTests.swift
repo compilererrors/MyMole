@@ -98,8 +98,8 @@ import Testing
     @Test func simulatorRuntimesAndUnavailableDevicesAreOfferedThroughSimctl() throws {
         let items = try #require(DevTools.simulators(devices: Self.devices, runtimes: Self.runtimes))
         func item(_ name: String) throws -> DevTools.Item { try #require(items.first { $0.name == name }) }
-        // A runtime a simulator still uses is only shown; an unused one is offered.
-        #expect(try item("iOS 26.4 runtime").handling == .show)
+        let assigned = try item("iOS 26.4 runtime")
+        #expect(assigned.handling == .offer && assigned.hasDependentSimulators)
         let unused = try item("iOS 26.5 runtime")
         #expect(unused.handling == .offer && unused.bytes == 9_000_000_000)
         #expect(unused.removal == .xcrun(["simctl", "runtime", "delete", "11111111-AAAA-4000-8000-000000000002"]))
@@ -111,6 +111,36 @@ import Testing
         #expect(try item("Old Booted").handling == .show)
         // Available simulators are Deep Clean's.
         #expect(!items.contains { $0.name == "Phone A" })
+    }
+
+    @Test func simulatorRuntimeRemovalRechecksTheReviewedDevices() throws {
+        let items = try #require(DevTools.simulators(devices: Self.devices, runtimes: Self.runtimes))
+        let item = try #require(items.first { $0.hasDependentSimulators })
+        let command = try #require(item.removal)
+        let xcrun = DevTools.xcrunPath
+        let tools = DevTools.Tools(xcrun: xcrun)
+        let currentRuntimes = [xcrun] + DevTools.simctlRuntimes
+        let currentDevices = [xcrun] + DevTools.simctlDevices
+        func remove(devices: String) -> (DevTools.Report, [[String]]) {
+            let fake = Fake([currentRuntimes.joined(separator: " "): (0, Self.runtimes),
+                             currentDevices.joined(separator: " "): (0, devices)], present: [xcrun])
+            let result = DevTools.remove([item], tools: tools, home: "/var/empty", runner: fake.runner)
+            return (result, fake.calls.withLock { $0 })
+        }
+
+        let (done, calls) = remove(devices: Self.devices)
+        #expect(done.removed == [item.id])
+        guard case .xcrun(let arguments) = command else { Issue.record("Expected an Xcode command"); return }
+        #expect(calls == [currentRuntimes, currentDevices, [xcrun] + arguments])
+
+        let booted = Self.devices.replacingOccurrences(of: #""Phone A","state":"Shutdown""#, with: #""Phone A","state":"Booted""#)
+        let unknown = Self.devices.replacingOccurrences(of: #""Phone A","state":"Shutdown""#, with: #""Phone A""#)
+        let replaced = Self.devices.replacingOccurrences(of: "11111111-2222-3333-4444-555555555555", with: "11111111-2222-3333-4444-AAAAAAAAAAAA")
+        for devices in [booted, unknown, replaced] {
+            let (refused, calls) = remove(devices: devices)
+            #expect(refused.refused == [item.id] && refused.removed.isEmpty)
+            #expect(calls == [currentRuntimes, currentDevices])
+        }
     }
 
     private func write(_ box: Sandbox, _ rel: String, _ text: String) throws {
@@ -126,7 +156,7 @@ import Testing
         try write(box, ".android/avd/Pixel_8.avd/config.ini", "avd.ini.displayname=Pixel 8\nimage.sysdir.1=system-images/android-35/google_apis/arm64-v8a/\n")
         try box.file(".android/avd/Pixel_8.avd/userdata-qemu.img", bytes: 40_000)
         try write(box, ".android/avd/Tablet.ini", "path=\(box.path)/.android/avd/Tablet.avd\n")
-        try write(box, ".android/avd/Tablet.avd/config.ini", "image.sysdir.1=system-images/android-34/google_apis/arm64-v8a/\n")
+        try write(box, ".android/avd/Tablet.avd/config.ini", "image.sysdir.1=\(sdk)/system-images/android-34/google_apis/arm64-v8a/\n")
         try box.file(".android/avd/Tablet.avd/multiinstance.lock", bytes: 10)
         try box.file("Library/Android/sdk/system-images/android-35/google_apis/arm64-v8a/system.img", bytes: 50_000)
         try box.file("Library/Android/sdk/system-images/android-34/google_apis/arm64-v8a/system.img", bytes: 50_000)
@@ -151,6 +181,76 @@ import Testing
         // Without the tools, everything is only shown.
         let without = DevTools.android(home: box.path, toolExists: { _ in false })
         #expect(without.allSatisfy { $0.handling == .show && $0.removal == nil })
+    }
+
+    @Test func androidFindsNumberedToolsAndChecksTheRegisteredDeviceFolder() throws {
+        let box = try Sandbox()
+        let avd = ".android/avd"
+        let sdk = "Library/Android/sdk/cmdline-tools"
+        for version in ["9.0", "12.0"] {
+            try box.file("\(sdk)/\(version)/bin/avdmanager", bytes: 1)
+        }
+        try write(box, "\(avd)/Example.ini", "path.rel=avd/Example.avd\n")
+        try write(box, "\(avd)/Example.avd/config.ini", "avd.ini.displayname=Example\n")
+        let tools = Set(["9.0", "12.0"].map { "\(box.path)/\(sdk)/\($0)/bin/avdmanager" })
+        let available = try #require(DevTools.android(home: box.path, toolExists: tools.contains).first)
+        #expect(available.removal == .tool("\(box.path)/\(sdk)/12.0/bin/avdmanager", ["delete", "avd", "-n", "Example"]))
+
+        try write(box, "\(avd)/Example.ini", "path=\(box.path)/another-device.avd\npath.rel=avd/Example.avd\n")
+        let changed = try #require(DevTools.android(home: box.path, toolExists: tools.contains).first)
+        #expect(changed.handling == .show && changed.removal == nil)
+    }
+
+    @Test func registeredAndroidDeviceUsesTrashWithoutCommandLineTools() throws {
+        let box = try Sandbox()
+        let entry = ".android/avd/Example.ini"
+        let data = ".android/avd/Example.avd"
+        try write(box, entry, "path.rel=avd/Example.avd\n")
+        try box.file(data + "/userdata.img", bytes: 10_000)
+        let image = try box.file("Library/Android/sdk/system-images/android-35/default/arm64-v8a/system.img", bytes: 10_000)
+        try box.folder("Trash")
+        let fake = Fake(present: [])
+        let item = try #require(DevTools.android(home: box.path, toolExists: fake.runner.exists, trash: true)
+            .first { $0.id == "android.avd.Example" })
+        #expect(item.canRemove && item.removal?.movesToTrash == true)
+
+        let kept = DevTools.remove([item], tools: .init(), home: box.path, runner: fake.runner, trash: true,
+                                   backend: .folder(box.path + "/Trash"), protections: { { $0.hasSuffix("/userdata.img") || $0.hasSuffix(".avd") } })
+        #expect(kept.removed.isEmpty)
+        #expect(FileManager.default.fileExists(atPath: box.path + "/" + entry))
+
+        let trash = TrashBackend.folder(box.path + "/Trash")
+        let failsOnData = TrashBackend { path in
+            if path.hasSuffix(".avd") { return (nil, "Synthetic move failure") }
+            return trash.moveOne(path)
+        }
+        let failed = DevTools.remove([item], tools: .init(), home: box.path, runner: fake.runner, trash: true,
+                                     backend: failsOnData, protections: TrashGate.keepsNothing)
+        #expect(failed.failed[item.id] == "Synthetic move failure")
+        #expect(FileManager.default.fileExists(atPath: box.path + "/" + entry))
+
+        let removed = DevTools.remove([item], tools: .init(), home: box.path, runner: fake.runner, trash: true,
+                                      backend: trash, protections: TrashGate.keepsNothing)
+        #expect(removed.removed == [item.id])
+        #expect(!FileManager.default.fileExists(atPath: box.path + "/" + entry))
+        #expect(!FileManager.default.fileExists(atPath: box.path + "/" + data))
+        #expect(FileManager.default.fileExists(atPath: image.path))
+        #expect(fake.calls.withLock { $0 }.isEmpty)
+    }
+
+    @Test func anAndroidDeviceThatStartedAfterReviewStaysInPlace() throws {
+        let box = try Sandbox()
+        try write(box, ".android/avd/Example.ini", "path.rel=avd/Example.avd\n")
+        try box.folder(".android/avd/Example.avd")
+        let fake = Fake(present: [])
+        let item = try #require(DevTools.android(home: box.path, toolExists: fake.runner.exists, trash: true).first)
+        #expect(item.canRemove)
+        try box.file(".android/avd/Example.avd/multiinstance.lock", bytes: 1)
+        try box.folder("Trash")
+        let result = DevTools.remove([item], tools: .init(), home: box.path, runner: fake.runner, trash: true,
+                                     backend: .folder(box.path + "/Trash"), protections: TrashGate.keepsNothing)
+        #expect(result.refused == [item.id])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: box.path + "/Trash").isEmpty)
     }
 
     @Test func virtualMachinesAreOnlyShownWithTheirSizes() throws {

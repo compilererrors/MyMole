@@ -47,6 +47,14 @@ public enum DevTools {
         case tool(String, [String])
         /// These files and folders, to the Trash, each checked again right before it moves.
         case trash([String])
+        case androidDevice(AndroidDevice)
+
+        public var movesToTrash: Bool {
+            switch self {
+            case .trash, .androidDevice: true
+            case .command, .xcrun, .tool: false
+            }
+        }
     }
 
     public struct Item: Identifiable, Equatable, Sendable {
@@ -60,6 +68,10 @@ public enum DevTools {
         public let reason: String
         public let removal: Removal?
         public let path: String?
+        var dependentSimulatorIDs: Set<UUID> = []
+
+        public var canRemove: Bool { handling != .show && removal != nil }
+        public var hasDependentSimulators: Bool { !dependentSimulatorIDs.isEmpty }
     }
 
     public struct Tools: Sendable, Equatable {
@@ -97,13 +109,13 @@ public enum DevTools {
 
     // MARK: Everything
 
-    /// `trash` is whether this edition may move models to the Trash.
+    /// `trash` enables choices for items we can move to the Trash.
     public static func inventory(home: String, tools: Tools, runner: CommandRunner, running: Set<String>?, trash: Bool = false) -> Listing {
         var out = Listing()
         if let docker = tools.docker {
             let r = runner.run(docker, dockerList)
             if r.code == 0, let items = DevTools.docker(json: r.output) { out.items += items } else {
-                out.notes.append(String(localized: "Docker didn't answer, so its images, containers and volumes aren't listed. Start Docker and look again."))
+                out.notes.append(String(localized: "Docker items are unavailable. Check that Docker is running, then refresh."))
             }
         }
         if let xcrun = tools.xcrun {
@@ -112,7 +124,7 @@ public enum DevTools {
                 out.notes.append(String(localized: "Xcode's simulator tool didn't list everything, so some runtimes or simulators may be missing."))
             }
         }
-        out.items += android(home: home, toolExists: runner.exists)
+        out.items += android(home: home, toolExists: runner.exists, trash: trash)
         out.items += virtualMachines(home: home, running: running ?? [])
         out.items += aiModels(homes: ModelHomes(home: home), running: running, trash: trash)
         out.items.sort { ($0.source.rawValue, $0.handling, -($0.bytes ?? 0), $0.name) < ($1.source.rawValue, $1.handling, -($1.bytes ?? 0), $1.name) }
@@ -131,10 +143,20 @@ public enum DevTools {
     ) -> Report {
         var report = Report()
         for item in items {
-            guard item.handling != .show, let removal = item.removal,
-                  let fresh = current(item.source, tools: tools, home: home, runner: runner, running: running, trash: trash),
-                  let now = fresh.first(where: { $0.id == item.id }), now.handling != .show, now.removal == removal
-            else {
+            guard item.canRemove, let removal = item.removal else {
+                report.refused.append(item.id)
+                continue
+            }
+            if case .androidDevice(let device) = removal {
+                guard trash, item.source == .android, device.isCurrent(in: home) else {
+                    report.refused.append(item.id)
+                    continue
+                }
+            } else if current(item.source, tools: tools, home: home, runner: runner, running: running, trash: trash)?
+                .contains(where: { now in
+                    now.id == item.id && now.canRemove && now.removal == removal
+                        && now.dependentSimulatorIDs.isSubset(of: item.dependentSimulatorIDs)
+                }) != true {
                 report.refused.append(item.id)
                 continue
             }
@@ -148,6 +170,8 @@ public enum DevTools {
                 r = runner.run(xcrun, args)
             case .tool(let path, let args):
                 r = runner.run(path, args)
+            case .androidDevice(let device):
+                r = device.moveToTrash(backend: backend, protections: protections).map { (1, $0) } ?? (0, "")
             case .trash(let paths):
                 let homes = ModelHomes(home: home)
                 let bases = [homes.ollama, homes.huggingFace] + homes.lmStudio
@@ -178,7 +202,7 @@ public enum DevTools {
             return r.code == 0 ? DevTools.docker(json: r.output) : nil
         case .simulator:
             guard let xcrun = tools.xcrun else { return nil }
-            let d = runner.run(xcrun, simctlDevices), rt = runner.run(xcrun, simctlRuntimes)
+            let rt = runner.run(xcrun, simctlRuntimes), d = runner.run(xcrun, simctlDevices)
             return d.code == 0 && rt.code == 0 ? simulators(devices: d.output, runtimes: rt.output) : nil
         case .android: return android(home: home, toolExists: runner.exists)
         case .virtualMachine: return nil
@@ -265,118 +289,6 @@ public enum DevTools {
                             bytes: unused.compactMap { dockerBytes(str($0, "Size")) }.reduce(0, +), handling: .recommend,
                             reason: String(localized: "Build steps no image uses now. The next build that needs one runs it again."),
                             removal: .command(["builder", "prune", "--force"]), path: nil))
-        }
-        return out
-    }
-
-    // MARK: Xcode's simulators
-
-    static let simctlDevices = ["simctl", "list", "-j", "devices"]
-    static let simctlRuntimes = ["simctl", "runtime", "list", "-j"]
-
-    static func isUUID(_ s: String) -> Bool {
-        s.count == 36 && s.allSatisfy { $0.isHexDigit || $0 == "-" }
-    }
-
-    /// "iOS" of "com.apple.CoreSimulator.SimRuntime.iOS-26-4".
-    static func platform(_ runtime: String) -> String {
-        let last = runtime.split(separator: ".").last.map(String.init) ?? runtime
-        return String(last.prefix { $0 != "-" })
-    }
-
-    static func simulators(devices: String, runtimes: String) -> [Item]? {
-        guard let d = ((try? JSONSerialization.jsonObject(with: Data(devices.utf8))) as? [String: Any])?["devices"] as? [String: [[String: Any]]],
-              let r = (try? JSONSerialization.jsonObject(with: Data(runtimes.utf8))) as? [String: [String: Any]] else { return nil }
-        var used = Set<String>()
-        var out: [Item] = []
-        for (runtime, list) in d {
-            for dev in list {
-                let available = dev["isAvailable"] as? Bool ?? true
-                if available { used.insert(runtime.lowercased()); continue }
-                guard let udid = dev["udid"] as? String, isUUID(udid) else { continue }
-                let shutDown = (dev["state"] as? String) == "Shutdown"
-                out.append(Item(id: "simulator.device." + udid, source: .simulator, name: dev["name"] as? String ?? udid,
-                                detail: String(localized: "Simulator · \(platform(runtime)) runtime not installed"),
-                                bytes: (dev["dataPathSize"] as? NSNumber)?.int64Value, handling: shutDown ? .offer : .show,
-                                reason: shutDown ? String(localized: "Its runtime is gone, so it can't start. Its apps and data go with it.")
-                                    : String(localized: "Still running. Shut it down first."),
-                                removal: shutDown ? .xcrun(["simctl", "delete", udid]) : nil, path: nil))
-            }
-        }
-        for (_, rt) in r {
-            guard let identifier = rt["identifier"] as? String, isUUID(identifier), let runtime = rt["runtimeIdentifier"] as? String else { continue }
-            let version = rt["version"] as? String ?? ""
-            let deletable = rt["deletable"] as? Bool ?? false
-            let inUse = used.contains(runtime.lowercased())
-            let handling: Handling = deletable && !inUse ? .offer : .show
-            let reason = !deletable ? String(localized: "macOS keeps this runtime; remove it in Xcode's Components settings.")
-                : inUse ? String(localized: "Simulators use it. Remove them first, or keep it.")
-                : String(localized: "No simulator uses it. Xcode downloads it again when one needs it.")
-            out.append(Item(id: "simulator.runtime." + identifier, source: .simulator, name: String(localized: "\(platform(runtime)) \(version) runtime"),
-                            detail: String(localized: "Simulator runtime"), bytes: (rt["sizeBytes"] as? NSNumber)?.int64Value, handling: handling,
-                            reason: reason, removal: handling == .offer ? .xcrun(["simctl", "runtime", "delete", identifier]) : nil, path: nil))
-        }
-        return out
-    }
-
-    // MARK: Android
-
-    static func isPlainName(_ s: String) -> Bool {
-        !s.isEmpty && !s.hasPrefix("-") && !s.hasPrefix(".") && s.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "._-".contains($0)) }
-    }
-
-    static func ini(_ path: String) -> [String: String] {
-        guard let data = FileManager.default.contents(atPath: path), data.count <= 1 << 20 else { return [:] }
-        var out: [String: String] = [:]
-        for line in String(decoding: data, as: UTF8.self).split(separator: "\n") {
-            let parts = line.split(separator: "=", maxSplits: 1)
-            if parts.count == 2 { out[parts[0].trimmingCharacters(in: .whitespaces)] = parts[1].trimmingCharacters(in: .whitespaces) }
-        }
-        return out
-    }
-
-    static func android(home: String, toolExists: (String) -> Bool) -> [Item] {
-        let avd = home + "/.android/avd"
-        let sdk = home + "/Library/Android/sdk"
-        let bin = sdk + "/cmdline-tools/latest/bin"
-        let avdmanager = toolExists(bin + "/avdmanager") ? bin + "/avdmanager" : nil
-        let sdkmanager = toolExists(bin + "/sdkmanager") ? bin + "/sdkmanager" : nil
-        var used = Set<String>()
-        var out: [Item] = []
-        for file in (DirectoryListing.names(avd) ?? []).sorted() where file.hasSuffix(".ini") {
-            let name = String(file.dropLast(4))
-            guard isPlainName(name) else { continue }
-            let folder = avd + "/" + name + ".avd"
-            guard isFolder(folder) else { continue }
-            let config = ini(folder + "/config.ini")
-            if let sysdir = config["image.sysdir.1"] { used.insert(sysdir.trimmingCharacters(in: CharacterSet(charactersIn: "/"))) }
-            // A folder that can't be read counts as one the emulator is using.
-            let running = DirectoryListing.names(folder).map { $0.contains { $0.hasSuffix(".lock") } } ?? true
-            let handling: Handling = running || avdmanager == nil ? .show : .offer
-            let reason = running ? String(localized: "The emulator is running it. Close the emulator first.")
-                : avdmanager == nil ? String(localized: "Delete it in Android Studio's Device Manager.")
-                : String(localized: "A virtual device with its apps and data. Android Studio can make a new one.")
-            out.append(Item(id: "android.avd." + name, source: .android, name: config["avd.ini.displayname"] ?? name,
-                            detail: String(localized: "Virtual device"), bytes: AppLeftovers.measure(folder), handling: handling, reason: reason,
-                            removal: handling == .offer ? .tool(avdmanager!, ["delete", "avd", "-n", name]) : nil, path: folder))
-        }
-        let images = sdk + "/system-images"
-        for api in (DirectoryListing.names(images) ?? []).sorted() where isPlainName(api) {
-            for tag in (DirectoryListing.names(images + "/" + api) ?? []).sorted() where isPlainName(tag) {
-                for abi in (DirectoryListing.names(images + "/" + api + "/" + tag) ?? []).sorted() where isPlainName(abi) {
-                    let path = [images, api, tag, abi].joined(separator: "/")
-                    guard isFolder(path) else { continue }
-                    let inUse = used.contains("system-images/\(api)/\(tag)/\(abi)")
-                    let handling: Handling = inUse || sdkmanager == nil ? .show : .offer
-                    let reason = inUse ? String(localized: "A virtual device uses it.")
-                        : sdkmanager == nil ? String(localized: "Remove it in Android Studio's SDK Manager.")
-                        : String(localized: "No virtual device uses it. The SDK Manager downloads it again when one needs it.")
-                    out.append(Item(id: "android.image.\(api).\(tag).\(abi)", source: .android, name: "\(api) · \(tag) · \(abi)",
-                                    detail: String(localized: "System image"), bytes: AppLeftovers.measure(path), handling: handling, reason: reason,
-                                    removal: handling == .offer ? .tool(sdkmanager!, ["--uninstall", "system-images;\(api);\(tag);\(abi)"]) : nil,
-                                    path: path))
-                }
-            }
         }
         return out
     }

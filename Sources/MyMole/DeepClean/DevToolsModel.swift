@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import StorageKit
 import SwiftUI
@@ -9,11 +10,27 @@ import SwiftUI
 @MainActor
 @Observable
 final class DevToolsModel {
-    private(set) var listing: DevTools.Listing?
+    private struct Inventory {
+        let listing: DevTools.Listing
+        let rows: [FileRow]
+        let itemsByID: [String: DevTools.Item]
+        let removableIDs: Set<String>
+
+        init(_ listing: DevTools.Listing) {
+            self.listing = listing
+            rows = listing.items.map(FileRow.init(developerItem:))
+            itemsByID = Dictionary(listing.items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            removableIDs = Set(listing.items.filter(\.canRemove).map(\.id))
+        }
+    }
+
+    private var inventory: Inventory?
     private(set) var loading = false
     private(set) var removing = false
     private(set) var report: DevTools.Report?
-    var chosen = Set<String>()
+    private(set) var chosen = Set<String>()
+    var listing: DevTools.Listing? { inventory?.listing }
+    var rows: [FileRow] { inventory?.rows ?? [] }
 
     let home: String
     private let runner: CommandRunner
@@ -34,10 +51,8 @@ final class DevToolsModel {
         #endif
     }
 
-    var tools: DevTools.Tools { DevTools.Tools.find(home: home, exists: runner.exists) }
-
-    /// Whether this edition moves AI models to the Trash; the App Store edition only lists them.
-    nonisolated static var movesModels: Bool {
+    /// The App Store edition can inspect tool-managed files.
+    nonisolated static var allowsTrashRemoval: Bool {
         #if APPSTORE
         false
         #else
@@ -49,35 +64,82 @@ final class DevToolsModel {
         guard !loading, !removing else { return }
         loading = true
         defer { loading = false }
-        let (home, runner, running, tools) = (home, runner, running, tools)
+        let earlier = inventory
+        let (home, runner, running) = (home, runner, running)
         let fresh = await Task.detached(priority: .userInitiated) {
-            DevTools.inventory(home: home, tools: tools, runner: runner, running: running(), trash: Self.movesModels)
+            let tools = DevTools.Tools.find(home: home, exists: runner.exists)
+            return DevTools.inventory(home: home, tools: tools, runner: runner, running: running(), trash: Self.allowsTrashRemoval)
         }.value
-        listing = fresh
-        chosen = Set(fresh.items.filter { $0.handling == .recommend }.map(\.id))
+        let updated = Inventory(fresh)
+        if let earlier {
+            chosen = Set(chosen.filter { id in
+                updated.removableIDs.contains(id) && updated.itemsByID[id]?.removal == earlier.itemsByID[id]?.removal
+            })
+        } else {
+            chosen = Set(fresh.items.filter { $0.handling == .recommend && $0.bytes != nil && $0.canRemove }.map(\.id))
+        }
+        inventory = updated
     }
 
-    func canChoose(_ item: DevTools.Item) -> Bool { item.handling != .show && item.removal != nil && !removing }
+    var canChangeChoices: Bool { !loading && !removing }
+    var hasRemovableItems: Bool { !(inventory?.removableIDs.isEmpty ?? true) }
+    var allRemovableChosen: Bool { hasRemovableItems && inventory?.removableIDs == chosen }
 
-    func toggle(_ id: String) {
-        guard let item = listing?.items.first(where: { $0.id == id }), canChoose(item) else { return }
-        if chosen.contains(id) { chosen.remove(id) } else { chosen.insert(id) }
+    func toggleAllChoices() {
+        guard canChangeChoices, let inventory else { return }
+        chosen = allRemovableChosen ? [] : inventory.removableIDs
     }
 
-    var chosenItems: [DevTools.Item] { (listing?.items ?? []).filter { chosen.contains($0.id) && canChoose($0) } }
-    var chosenBytes: Int64 { chosenItems.compactMap(\.bytes).reduce(0, +) }
-    /// How many of the chosen go to the Trash rather than through a tool's command.
-    var chosenToTrash: Int { chosenItems.filter { if case .trash = $0.removal { true } else { false } }.count }
+    func item(_ id: String) -> DevTools.Item? { inventory?.itemsByID[id] }
 
-    func removeChosen() async {
-        let items = chosenItems
-        guard !items.isEmpty, !removing else { return }
+    func items(withIDs ids: [String]) -> [DevTools.Item] { ids.compactMap(item) }
+
+    func toggle(_ id: String) { setChosen([id], checked: !chosen.contains(id)) }
+
+    func setChosen(_ ids: [String], checked: Bool) {
+        guard canChangeChoices else { return }
+        let eligible = items(withIDs: ids).filter(\.canRemove).map(\.id)
+        if checked { chosen.formUnion(eligible) } else { chosen.subtract(eligible) }
+    }
+
+    var chosenItems: [DevTools.Item] {
+        guard !chosen.isEmpty, let listing else { return [] }
+        return listing.items.filter { chosen.contains($0.id) && $0.canRemove }
+    }
+
+    func remove(_ items: [DevTools.Item]) async {
+        guard canChangeChoices, !items.isEmpty else { return }
+        guard items == chosenItems else {
+            var stale = DevTools.Report()
+            stale.refused = items.map(\.id)
+            report = stale
+            return
+        }
         removing = true
-        let (home, runner, tools, running) = (home, runner, tools, running)
+        let (home, runner, running) = (home, runner, running)
         report = await Task.detached(priority: .userInitiated) {
-            DevTools.remove(items, tools: tools, home: home, runner: runner, running: running, trash: Self.movesModels)
+            let tools = DevTools.Tools.find(home: home, exists: runner.exists)
+            return DevTools.remove(items, tools: tools, home: home, runner: runner, running: running, trash: Self.allowsTrashRemoval)
         }.value
+        chosen.subtract(report?.removed ?? [])
         removing = false
         await load()
+    }
+}
+
+private extension FileRow {
+    init(developerItem item: DevTools.Item) {
+        let symbol = switch item.source {
+        case .docker: "shippingbox"
+        case .simulator: "iphone"
+        case .android: "apps.iphone"
+        case .virtualMachine: "desktopcomputer"
+        case .aiModels: "cpu"
+        }
+        self.init(id: item.id, name: item.name, size: item.bytes, kind: item.source.title,
+                  symbol: symbol, badge: item.canRemove ? nil : String(localized: "Shown only"),
+                  badgeHelp: item.canRemove ? nil : item.reason, badgeTint: .secondaryLabelColor,
+                  canChoose: item.canRemove, canChooseWithoutSize: true, bulkCheckable: true,
+                  showsChoiceControl: item.canRemove, sizePlaceholder: "—")
     }
 }

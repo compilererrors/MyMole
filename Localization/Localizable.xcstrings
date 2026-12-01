@@ -15397,6 +15397,82 @@
         }
       }
     },
+    "%lld chosen" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ausgewählt: %lld"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selección: %lld"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sélection : %lld"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "चुने गए: %lld"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scelti: %lld"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "対象: %lld"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "선택됨: %lld"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld gekozen"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolhidos: %lld"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Valt: %lld"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已选%1$lld"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已選擇%lld個"
+          }
+        }
+      }
+    },
     "%lld chosen · %@" : {
       "localizations" : {
         "de" : {
@@ -48340,6 +48416,7 @@
       }
     },
     "As each tool lists them. Only what the tool builds or downloads again starts chosen. What may hold your work is chosen only by you, and what's in use or holds data is only shown. Each item goes through the tool's own command and is deleted for good; AI models go to the Trash." : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -73458,6 +73535,7 @@
       }
     },
     "Docker didn't answer, so its images, containers and volumes aren't listed. Start Docker and look again." : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -73529,6 +73607,82 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Docker沒有回應，因此未列出其映像檔、容器和卷宗。請啟動Docker並再次查看。"
+          }
+        }
+      }
+    },
+    "Docker items are unavailable. Check that Docker is running, then refresh." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Docker-Elemente sind nicht verfügbar. Prüfe, ob Docker läuft, und aktualisiere die Liste."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los elementos de Docker no están disponibles. Comprueba que Docker esté en ejecución y actualiza la lista."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les éléments Docker sont indisponibles. Vérifiez que Docker est en cours d’exécution, puis actualisez la liste."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Docker के आइटम उपलब्ध नहीं हैं। देखें कि Docker चल रहा है, फिर सूची रीफ़्रेश करें।"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gli elementi di Docker non sono disponibili. Verifica che Docker sia in esecuzione e aggiorna l’elenco."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dockerの項目を表示できません。Dockerが実行中か確認し、一覧を更新してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Docker 항목을 볼 수 없습니다. Docker가 실행 중인지 확인한 다음 새로 고치세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Docker-onderdelen zijn niet beschikbaar. Controleer of Docker draait en vernieuw de lijst."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Os itens do Docker estão indisponíveis. Confira se o Docker está em execução e atualize a lista."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Docker-objekten är otillgängliga. Kontrollera att Docker körs och uppdatera listan."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Docker 项目不可用。请确认 Docker 正在运行，然后刷新列表。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Docker 項目無法使用。請確認 Docker 正在執行，然後重新整理列表。"
           }
         }
       }
@@ -98286,6 +98440,82 @@
         }
       }
     },
+    "Items that go to the Trash can be restored in Finder. The others are removed permanently by their tools. Each item is checked again before removal." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Objekte im Papierkorb lassen sich im Finder wiederherstellen. Die übrigen werden von ihren Tools endgültig entfernt. Jedes Objekt wird vor dem Entfernen erneut geprüft."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los elementos de la papelera se pueden restaurar en Finder. Sus herramientas eliminan los demás de forma permanente. Cada elemento se comprueba de nuevo antes de eliminarlo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les éléments placés dans la corbeille peuvent être restaurés dans le Finder. Les outils suppriment définitivement les autres. Chaque élément est vérifié de nouveau avant sa suppression."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ट्रैश में भेजे गए आइटम Finder में वापस रखे जा सकते हैं। बाकी आइटम उनके टूल हमेशा के लिए हटा देते हैं। हटाने से पहले हर आइटम की फिर जाँच होती है।"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gli elementi nel Cestino si possono ripristinare nel Finder. Gli altri vengono rimossi definitivamente dai rispettivi strumenti. Ogni elemento viene verificato di nuovo prima della rimozione."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゴミ箱に入る項目はFinderで元に戻せます。その他の項目は各ツールで完全に削除されます。削除前に各項目を再確認します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "휴지통으로 이동한 항목은 Finder에서 복원할 수 있습니다. 나머지 항목은 해당 도구에서 영구적으로 제거됩니다. 제거 전에 각 항목을 다시 확인합니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Onderdelen in de prullenmand kun je terugzetten in Finder. De andere worden definitief verwijderd door hun hulpprogramma’s. Elk onderdeel wordt vóór verwijdering opnieuw gecontroleerd."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Os itens movidos para o Lixo podem ser restaurados no Finder. Os demais são removidos permanentemente pelas ferramentas correspondentes. Cada item é verificado novamente antes da remoção."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Objekt som hamnar i papperskorgen kan återställas i Finder. Övriga tas bort permanent av respektive verktyg. Varje objekt kontrolleras igen före borttagningen."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移到废纸篓的项目可以在 Finder 中恢复。其他项目由各自的工具永久移除。移除前会重新检查每个项目。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移到垃圾桶的項目可在 Finder 中還原。其他項目會由各自的工具永久移除。移除前會重新檢查每個項目。"
+          }
+        }
+      }
+    },
     "Its Git folder couldn't be read, so it wasn't checked." : {
       "localizations" : {
         "de" : {
@@ -106881,6 +107111,7 @@
       }
     },
     "Look Again" : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -150366,7 +150597,84 @@
         }
       }
     },
+    "Remove %lld items?" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld Objekte entfernen?"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Eliminar %lld elementos?"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Supprimer %lld éléments ?"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld आइटम हटाएँ?"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rimuovere %lld elementi?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld項目を削除しますか？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "항목 %lld개를 제거하시겠습니까?"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld onderdelen verwijderen?"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remover %lld itens?"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ta bort %lld objekt?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要移除 %lld 个项目吗？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要移除 %lld 個項目嗎？"
+          }
+        }
+      }
+    },
     "Remove %lld…" : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -152440,6 +152748,82 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已移除的App"
+          }
+        }
+      }
+    },
+    "Remove…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Entfernen…"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eliminar…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Supprimer…"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "हटाएँ…"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rimuovi…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "削除…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "제거…"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verwijder…"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remover…"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ta bort…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除…"
           }
         }
       }
@@ -164902,6 +165286,82 @@
         }
       }
     },
+    "Select a row for details. Use its checkbox to choose it for removal." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wähle eine Zeile aus, um Details zu sehen. Setze das Häkchen, um sie zum Entfernen auszuwählen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selecciona una fila para ver sus detalles. Marca su casilla para elegirla para eliminarla."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sélectionnez une ligne pour voir ses détails. Cochez sa case pour choisir de la supprimer."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "जानकारी देखने के लिए कोई पंक्ति चुनें। हटाने के लिए उसका चेकबॉक्स चुनें।"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seleziona una riga per vedere i dettagli. Spunta la casella per scegliere di rimuoverla."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "行を選択すると詳細が表示されます。削除する項目はチェックボックスで選択します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "행을 선택하면 세부사항을 볼 수 있습니다. 제거할 항목은 체크상자로 선택하세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selecteer een rij voor details. Vink deze aan om de rij te kiezen voor verwijdering."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selecione uma linha para ver os detalhes. Marque a caixa para escolhê-la para remoção."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Markera en rad för att se detaljer. Kryssa i rutan för att välja objektet för borttagning."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择一行可查看详细信息。勾选复选框可将该项目选为待移除。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選取一列可查看詳細資訊。勾選註記框可將該項目選為待移除。"
+          }
+        }
+      }
+    },
     "Select by Date" : {
       "localizations" : {
         "de" : {
@@ -170394,6 +170854,159 @@
         }
       }
     },
+    "Shut down the simulators using this runtime, then look again." : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fahre die Simulatoren herunter, die diese Laufzeit verwenden, und prüfe erneut."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apaga los simuladores que usan este entorno de ejecución y vuelve a comprobar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Éteignez les simulateurs qui utilisent cet environnement d’exécution, puis vérifiez à nouveau."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "इस रनटाइम का इस्तेमाल करने वाले सिम्युलेटर बंद करें, फिर दोबारा जाँचें।"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spegni i simulatori che usano questo runtime, poi controlla di nuovo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このランタイムを使用しているシミュレータをシャットダウンし、もう一度確認してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 런타임을 사용하는 시뮬레이터를 종료한 다음 다시 확인하세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sluit de simulators die deze runtime gebruiken af en controleer opnieuw."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desligue os simuladores que usam este runtime e verifique novamente."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stäng av simulatorerna som använder den här runtimen och sök sedan igen."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭使用此运行时的模拟器，然后重新检查。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "關閉使用此執行環境的模擬器，然後重新檢查。"
+          }
+        }
+      }
+    },
+    "Shut down the simulators using this runtime, then refresh." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fahre die Simulatoren herunter, die diese Laufzeit verwenden, und aktualisiere die Liste."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apaga los simuladores que usan este entorno de ejecución y actualiza la lista."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Éteignez les simulateurs qui utilisent cet environnement d’exécution, puis actualisez la liste."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "इस रनटाइम का इस्तेमाल करने वाले सिम्युलेटर बंद करें, फिर सूची रीफ़्रेश करें।"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spegni i simulatori che usano questo runtime e aggiorna l’elenco."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このランタイムを使用しているシミュレータをシャットダウンし、一覧を更新してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 런타임을 사용하는 시뮬레이터를 종료한 다음 새로 고치세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sluit de simulators die deze runtime gebruiken af en vernieuw de lijst."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desligue os simuladores que usam este runtime e atualize a lista."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stäng av simulatorerna som använder den här runtimen och uppdatera listan."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭使用此运行时的模拟器，然后刷新列表。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "關閉使用此執行環境的模擬器，然後重新整理列表。"
+          }
+        }
+      }
+    },
     "Sidebar" : {
       "localizations" : {
         "de" : {
@@ -171002,6 +171615,82 @@
         }
       }
     },
+    "Simulator devices use this runtime. They won't start until you reinstall it in Xcode." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Simulatorgeräte verwenden diese Laufzeit. Sie starten erst wieder, wenn du sie in Xcode neu installierst."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hay dispositivos simulados que usan este entorno de ejecución. No podrán iniciarse hasta que lo reinstales en Xcode."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Des appareils simulés utilisent cet environnement d’exécution. Ils ne pourront démarrer qu’après sa réinstallation dans Xcode."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "सिम्युलेटर डिवाइस इस रनटाइम का इस्तेमाल करते हैं। Xcode में इसे दोबारा इंस्टॉल करने तक वे शुरू नहीं होंगे।"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alcuni dispositivi simulati usano questo runtime. Potranno avviarsi solo dopo averlo reinstallato in Xcode."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このランタイムを使用するシミュレータデバイスは、Xcodeでランタイムを再インストールするまで起動できません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 런타임을 사용하는 시뮬레이터 기기는 Xcode에서 런타임을 다시 설치해야 시작할 수 있습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Simulators gebruiken deze runtime. Ze kunnen pas weer starten als je die opnieuw installeert in Xcode."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dispositivos simulados usam este runtime. Eles só poderão iniciar depois que você reinstalá-lo no Xcode."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Simulatorenheter använder den här runtimen. De kan starta först när du har installerat om den i Xcode."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有模拟设备使用此运行时。你需要在 Xcode 中重新安装它，才能启动这些设备。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有模擬裝置使用此執行環境。你需要在 Xcode 中重新安裝它，才能啟動這些裝置。"
+          }
+        }
+      }
+    },
     "Simulator runtime" : {
       "localizations" : {
         "de" : {
@@ -171231,6 +171920,7 @@
       }
     },
     "Simulators use it. Remove them first, or keep it." : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -181622,6 +182312,82 @@
         }
       }
     },
+    "The App Store edition lists items from developer tools. The direct edition can also remove them." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die App-Store-Version zeigt Elemente von Entwicklerwerkzeugen an. Die Direktversion kann sie auch entfernen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La edición de App Store muestra elementos de las herramientas de desarrollo. La edición directa también puede eliminarlos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’édition App Store affiche les éléments des outils de développement. L’édition directe permet aussi de les supprimer."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App Store संस्करण डेवलपर टूल के आइटम दिखाता है। सीधे मिलने वाला संस्करण उन्हें हटा भी सकता है।"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’edizione App Store elenca gli elementi degli strumenti di sviluppo. L’edizione diretta può anche rimuoverli."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App Store版では開発ツールの項目を確認できます。直接配布版では削除もできます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App Store 버전은 개발자 도구의 항목을 표시합니다. 직접 배포 버전에서는 항목을 제거할 수도 있습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De App Store-versie toont onderdelen van ontwikkeltools. De directe versie kan ze ook verwijderen."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A versão da App Store lista itens de ferramentas de desenvolvimento. A versão direta também pode removê-los."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App Store-utgåvan visar objekt från utvecklarverktyg. Direktutgåvan kan även ta bort dem."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App Store 版可查看开发工具的项目。直接发行版还可移除这些项目。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App Store 版可查看開發工具的項目。直接發行版還可移除這些項目。"
+          }
+        }
+      }
+    },
     "The App Store edition works only in the folders you choose here. Full Disk Access in System Settings also lets it into the folders macOS protects inside them." : {
       "localizations" : {
         "de" : {
@@ -186134,6 +186900,82 @@
         }
       }
     },
+    "The device registration is in the Trash. Its data stayed in place." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Geräteregistrierung liegt im Papierkorb. Die Daten blieben an ihrem Platz."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El registro del dispositivo está en la papelera. Sus datos siguen en su ubicación."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’enregistrement de l’appareil est dans la corbeille. Ses données sont restées en place."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "डिवाइस का पंजीकरण ट्रैश में है। उसका डेटा अपनी जगह पर है।"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La registrazione del dispositivo è nel Cestino. I dati sono rimasti al loro posto."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "デバイスの登録はゴミ箱にあります。データは元の場所に残っています。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기기 등록 정보는 휴지통에 있습니다. 데이터는 원래 위치에 남아 있습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De apparaatregistratie staat in de prullenmand. De gegevens zijn op hun oorspronkelijke plek gebleven."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O registro do dispositivo está no Lixo. Os dados permaneceram no local original."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enhetens registrering ligger i papperskorgen. Dess data finns kvar på samma plats."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设备注册信息在废纸篓中。设备数据仍在原处。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "裝置註冊資訊在垃圾桶中。裝置資料仍留在原處。"
+          }
+        }
+      }
+    },
     "The disk image file couldn't be found." : {
       "localizations" : {
         "de" : {
@@ -190544,6 +191386,82 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "這些項目及其中的所有內容會留下，即使選擇了上層項目來清理也一樣。路徑規則在其他顯示畫面中也會防止項目被丟到垃圾桶。"
+          }
+        }
+      }
+    },
+    "These items go to the Trash and can be restored in Finder. Android devices go with their apps and data. Shared SDK images stay installed." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese Objekte kommen in den Papierkorb und lassen sich im Finder wiederherstellen. Android-Geräte werden mit ihren Apps und Daten verschoben. Gemeinsam genutzte SDK-Images bleiben installiert."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Estos elementos van a la papelera y se pueden restaurar en Finder. Los dispositivos Android se mueven con sus apps y datos. Las imágenes compartidas del SDK siguen instaladas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ces éléments vont dans la corbeille et peuvent être restaurés dans le Finder. Les appareils Android sont déplacés avec leurs apps et leurs données. Les images SDK partagées restent installées."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ये आइटम ट्रैश में जाएँगे और Finder में वापस रखे जा सकते हैं। Android डिवाइस अपने ऐप्स और डेटा के साथ जाएँगे। साझा SDK इमेज इंस्टॉल रहेंगी।"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questi elementi vanno nel Cestino e si possono ripristinare nel Finder. I dispositivi Android vengono spostati con le loro app e i loro dati. Le immagini SDK condivise restano installate."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "これらの項目はゴミ箱に移動し、Finderで元に戻せます。Androidデバイスはアプリとデータも一緒に移動します。共有SDKイメージはインストールされたままです。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 항목들은 휴지통으로 이동하며 Finder에서 복원할 수 있습니다. Android 기기는 앱 및 데이터와 함께 이동합니다. 공유 SDK 이미지는 설치된 상태로 유지됩니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deze onderdelen gaan naar de prullenmand en kunnen worden teruggezet in Finder. Android-apparaten gaan samen met hun apps en gegevens. Gedeelde SDK-images blijven geïnstalleerd."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Estes itens vão para o Lixo e podem ser restaurados no Finder. Os dispositivos Android vão com seus apps e dados. As imagens compartilhadas do SDK continuam instaladas."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De här objekten flyttas till papperskorgen och kan återställas i Finder. Android-enheter flyttas med sina appar och data. Delade SDK-avbildningar förblir installerade."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这些项目将移到废纸篓，可在 Finder 中恢复。Android 设备会连同其应用和数据一起移走。共享 SDK 映像仍然保留。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這些項目將移到垃圾桶，可在 Finder 中還原。Android 裝置會連同其 App 和資料一併移走。共用的 SDK 映像檔仍會保留。"
           }
         }
       }
@@ -203327,6 +204245,7 @@
       }
     },
     "Virtual machines, AI models and Android's files, with their sizes, to look at. The App Store edition can't run Docker, Xcode's or Android's tools, so it removes nothing here; the direct edition removes what you choose with each tool's own command, and moves AI models to the Trash." : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -209894,6 +210813,7 @@
       }
     },
     "Your choice" : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {

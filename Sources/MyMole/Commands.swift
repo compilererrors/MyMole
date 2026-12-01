@@ -320,7 +320,7 @@ struct CommandPalette: View {
                 .padding(DS.Space.sm)
         }
         .frame(width: 520, height: 380)
-        .dialogKeyboard()
+        .dialogKeyboard(windowControls: false)
         .onAppear { focused = true }
         .onChange(of: query) { chosen = 0 }
         .onKeyPress(.downArrow) {

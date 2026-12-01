@@ -125,14 +125,8 @@ struct SelfRemovalSheet: View {
     @State private var confirming = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DS.Space.md) {
-            HStack(spacing: DS.Space.md) {
-                AppIconImage(size: 48)
-                VStack(alignment: .leading, spacing: DS.Space.xs) {
-                    DSText("Uninstall MyMole", .title)
-                    DSText("Review this copy and its data before it goes to the Trash.", .metadata)
-                }
-            }
+        DSDialog("Uninstall MyMole", message: "Review this copy and its data before it goes to the Trash.",
+                 scrollHeight: 440, canClose: !model.running && !model.removed) {
             DSNotice(
                 .info,
                 "MyMole stops its scans, turns off Open at Login, disables its optional helper and moves this copy to the Trash, then quits. Settings and saved results stay unless you choose them. Data another installed copy uses stays. Use Put Back in Finder's Trash to restore anything moved."
@@ -151,7 +145,7 @@ struct SelfRemovalSheet: View {
                 DSNotice(.warning, "This copy of MyMole is kept. Remove it from your Keep list before uninstalling it.")
             }
             if model.loading {
-                DSLoading("Finding MyMole and its data…").frame(height: 240)
+                DSLoading("Finding MyMole and its data…").dialogWell(height: 260)
             } else {
                 FileTable(
                     rows: rows, columns: [.name, .size, .kind, .location], autosave: "uninstall.self",
@@ -175,23 +169,21 @@ struct SelfRemovalSheet: View {
                     model.apps.leftoverProblems.map { ($0.path as NSString).abbreviatingWithTildeInPath + ": " + $0.reason }.joined(
                         separator: "\n"), .metadata)
             }
-            DSActionGroup {
-                DSText("\(model.chosenLeftovers.count) data items chosen", .metadata)
-            } trailing: {
-                if model.removed {
-                    Button("Quit MyMole") { model.finish() }.primaryAction()
-                } else {
-                    Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                        .disabled(model.running)
-                    Button(model.running ? "Uninstalling…" : "Uninstall MyMole and Quit…", role: .destructive) { confirming = true }
-                        .primaryAction().tint(.red)
-                        .disabled(model.loading || model.running || !model.canRemove)
-                }
+        } actions: {
+            if model.removed {
+                Button("Quit MyMole") { model.finish() }.primaryAction()
+            } else {
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                    .disabled(model.running)
+                Button(model.running ? "Uninstalling…" : "Uninstall MyMole and Quit…", role: .destructive) { confirming = true }
+                    .primaryAction().tint(.red)
+                    .disabled(model.loading || model.running || !model.canRemove)
             }
         }
-        .padding(DS.Space.xl)
-        .frame(width: DS.Size.reviewWidth)
-        .dialogKeyboard(canClose: !model.running && !model.removed)
+        .icon { AppIconImage(size: DSDialogSymbol.side) }
+        .status {
+            DSText("\(model.chosenLeftovers.count) data items chosen", .lead)
+        }
         .interactiveDismissDisabled(model.running || model.removed)
         .task { await model.load() }
         .actionConfirmation(

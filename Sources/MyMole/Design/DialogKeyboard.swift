@@ -70,19 +70,48 @@ extension EnvironmentValues {
 }
 
 struct DialogWindowReader: NSViewRepresentable {
+    static let controlsSize = CGSize(width: 60, height: 20)
     let canClose: Bool
     let close: () -> Void
     var active = true
     var confirmation = false
+    var showsWindowControls = false
 
     final class Reader: NSView {
         let token = UUID()
         var registry = DialogKeyboardRegistry.shared
         private weak var attachedWindow: NSWindow?
+        private weak var closeButton: NSButton?
         var canClose = true
         var close: () -> Void = {}
         var active = true
         var confirmation = false
+
+        func addWindowControls() {
+            let style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable]
+            let types: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
+            for (index, type) in types.enumerated() {
+                guard let button = NSWindow.standardWindowButton(type, for: style) else { continue }
+                button.autoresizingMask = []
+                button.setFrameOrigin(NSPoint(x: CGFloat(index) * 20,
+                                              y: (DialogWindowReader.controlsSize.height - button.frame.height) / 2))
+                if type == .closeButton {
+                    button.target = self
+                    button.action = #selector(closeFromWindowControl)
+                    button.setAccessibilityIdentifier("dialog.close")
+                    button.setAccessibilityLabel(String(localized: "Close"))
+                    closeButton = button
+                } else {
+                    button.isEnabled = false
+                }
+                addSubview(button)
+            }
+        }
+
+        @objc private func closeFromWindowControl() {
+            if let window = attachedWindow { registry.close(in: window) }
+        }
+
         override func viewWillMove(toWindow newWindow: NSWindow?) {
             super.viewWillMove(toWindow: newWindow)
             attachedWindow = newWindow
@@ -93,10 +122,15 @@ struct DialogWindowReader: NSViewRepresentable {
             // points at its deallocating window. Use the zeroing reference
             // captured during attachment, never form a new weak reference to it.
             registry.register(token, window: active ? attachedWindow : nil, canClose: canClose, confirmation: confirmation, close: close)
+            if let closeButton, closeButton.isEnabled != canClose { closeButton.isEnabled = canClose }
         }
     }
 
-    func makeNSView(context: Context) -> Reader { Reader() }
+    func makeNSView(context: Context) -> Reader {
+        let reader = Reader()
+        if showsWindowControls { reader.addWindowControls() }
+        return reader
+    }
     func updateNSView(_ view: Reader, context: Context) {
         view.canClose = canClose
         view.close = close
@@ -112,21 +146,40 @@ struct DialogWindowReader: NSViewRepresentable {
 private struct DialogKeyboard: ViewModifier {
     @Environment(\.dismiss) private var dismiss
     let canClose: Bool
+    let windowControls: Bool
 
     private func close() { if canClose { dismiss() } }
 
     func body(content: Content) -> some View {
-        content
-            .environment(\.closeDialog, close)
-            .focusSection()
-            .onExitCommand(perform: close)
-            .interactiveDismissDisabled(!canClose)
-            .background { DialogWindowReader(canClose: canClose, close: close).frame(width: 0, height: 0).accessibilityHidden(true) }
+        VStack(spacing: 0) {
+            if windowControls {
+                DialogWindowReader(canClose: canClose, close: close, showsWindowControls: true)
+                    .frame(width: DialogWindowReader.controlsSize.width, height: DialogWindowReader.controlsSize.height)
+                    .padding(.leading, DS.Space.md)
+                    .padding(.top, DS.Space.sm + 2)
+                    .padding(.bottom, DS.Space.xs)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            content.dsControls()
+        }
+        .background {
+            if !windowControls {
+                DialogWindowReader(canClose: canClose, close: close).frame(width: 0, height: 0).accessibilityHidden(true)
+            }
+        }
+        .environment(\.closeDialog, close)
+        .focusSection()
+        .onExitCommand(perform: close)
+        .interactiveDismissDisabled(!canClose)
     }
 }
 
 extension View {
-    func dialogKeyboard(canClose: Bool = true) -> some View { modifier(DialogKeyboard(canClose: canClose)) }
+    /// The shared close control, Escape and Command-W for custom sheets and popovers.
+    /// A popover or palette has no window controls; Escape and ⌘W close it.
+    func dialogKeyboard(canClose: Bool = true, windowControls: Bool = true) -> some View {
+        modifier(DialogKeyboard(canClose: canClose, windowControls: windowControls))
+    }
 
     /// Keep the native Cancel button's Escape equivalent. Register only
     /// while presented, and only for a confirmation attached to this window.

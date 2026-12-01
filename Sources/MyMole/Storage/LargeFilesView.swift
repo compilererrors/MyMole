@@ -138,7 +138,7 @@ struct LargeFilesView: View {
                     .keyboardShortcut(.delete, modifiers: .command)
                     .disabled(picked.isEmpty)
                 }
-                .controlSize(.small)
+                .compactControls()
                 .padding(.horizontal, DS.Space.page)
                 .padding(.vertical, DS.Space.sm)
             }
@@ -201,7 +201,7 @@ struct LargeFilesView: View {
             .keyboardShortcut(.delete, modifiers: .command)
             .disabled(selection.isEmpty || model.opened != nil)
         }
-        .controlSize(.small)
+        .compactControls()
         .padding(.horizontal, DS.Space.page)
         .padding(.vertical, DS.Space.sm)
     }
@@ -349,16 +349,17 @@ struct DownloadsReviewSheet: View {
         let all = (items ?? []).filter { date.matches($0.modified) }
         let page = Array(all.prefix(shown))
         let byID = Dictionary(page.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        VStack(alignment: .leading, spacing: DS.Space.md) {
-            Text("Every Download").font(.title2.bold())
-            DSText(
-                "Everything in Downloads, oldest first. An old file isn't junk for being old: look at it first. Nothing is chosen for you.",
-                .metadata)
+        DSDialog(
+            "Every Download",
+            message: "Everything in Downloads, oldest first. An old file isn't junk for being old: look at it first. Nothing is chosen for you.",
+            symbol: "arrow.down.circle"
+        ) {
             DSControlField("Last modified") {
                 DateFilterControl(filter: $date, showsLabel: false)
             }
+            DSDialogWell(height: 360) {
             if items == nil {
-                DSLoading("Reading Downloads…").frame(height: 360)
+                DSLoading("Reading Downloads…")
             } else {
                 FileTable(
                     rows: page.map { i in
@@ -397,24 +398,21 @@ struct DownloadsReviewSheet: View {
                         return out
                     }
                 )
-                .frame(height: 360)
             }
-            DSActionGroup {
-                DSText(
-                    String(localized: "\(page.count.formatted()) of \(all.count.formatted())")
-                        + (truncated ? String(localized: " · only the first \(DownloadsReview.limit.formatted()) items were read") : ""),
-                    .metadata)
-                if !canChoose {
-                    DSText("Map your home folder in Disk Map to choose from here.", .metadata)
-                }
-            } trailing: {
-                if all.count > shown { Button("Show \(min(Self.page, all.count - shown)) More") { shown += Self.page } }
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
             }
+            if !canChoose {
+                DSText("Map your home folder in Disk Map to choose from here.", .metadata)
+            }
+        } actions: {
+            if all.count > shown { Button("Show \(min(Self.page, all.count - shown)) More") { shown += Self.page } }
+            Button("Done") { dismiss() }.primaryAction().keyboardShortcut(.cancelAction)
         }
-        .padding(DS.Space.xl)
-        .frame(width: DS.Size.reviewWidth)
-        .dialogKeyboard()
+        .status {
+            DSText(
+                String(localized: "\(page.count.formatted()) of \(all.count.formatted())")
+                    + (truncated ? String(localized: " · only the first \(DownloadsReview.limit.formatted()) items were read") : ""),
+                .lead)
+        }
         .task {
             let folder = folder
             let read = await Task.detached(priority: .userInitiated) { DownloadsReview.list(folder) }.value

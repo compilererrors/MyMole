@@ -5,12 +5,11 @@ struct StatusLayoutEditor: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DS.Space.md) {
-            DSText("Customize Live Status", .title)
-            DSText(
-                "Choose visible cards and their size. Drag rows or use the arrows to change order. Your layout is saved on this Mac.",
-                .metadata)
-            DSText("You can also use Edit Layout on the page. Row heights stay aligned, and hidden cards remain available from the hidden-cards menu.", .metadata)
+        DSDialog(
+            "Customize Live Status",
+            message: "Choose visible cards and their size. Drag rows or use the arrows to change order. Your layout is saved on this Mac.",
+            symbol: "square.grid.2x2"
+        ) {
             List {
                 ForEach(layout.cards) { card in
                     HStack(spacing: DS.Space.md) {
@@ -47,20 +46,19 @@ struct StatusLayoutEditor: View {
                 }
                 .onMove { layout.move(from: $0, to: $1) }
             }
-            .frame(height: 380)
-            DSActionGroup {
-                DSFlow(spacing: DS.Space.sm) {
-                    Button("Show All Cards") { layout.showAll() }.disabled(layout.hidden.isEmpty)
-                        .accessibilityIdentifier("status.show-all")
-                    Button("Restore Default Layout") { layout = StatusLayout() }
-                        .accessibilityIdentifier("status.restore-default")
-                }
-            } trailing: {
-                Button("Done") { dismiss() }.primaryAction().keyboardShortcut(.cancelAction)
+            .scrollContentBackground(.hidden)
+            .dialogWell(height: 380)
+            DSText("You can also use Edit Layout on the page. Row heights stay aligned, and hidden cards remain available from the hidden-cards menu.", .metadata)
+        } actions: {
+            Button("Done") { dismiss() }.primaryAction().keyboardShortcut(.cancelAction)
+        }
+        .status {
+            DSFlow(spacing: DS.Space.sm) {
+                Button("Show All Cards") { layout.showAll() }.disabled(layout.hidden.isEmpty)
+                    .accessibilityIdentifier("status.show-all")
+                Button("Restore Default Layout") { layout = StatusLayout() }
+                    .accessibilityIdentifier("status.restore-default")
             }
         }
-        .padding(DS.Space.xl)
-        .frame(width: DS.Size.reviewWidth)
-        .dialogKeyboard()
     }
 }

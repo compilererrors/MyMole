@@ -58,6 +58,43 @@ import Testing
         #expect(choices.state(["older"]) == .on)
     }
 
+    @Test func keyboardChoiceUsesTheSelectionAndSkipsProtectedOrUnreviewedRows() throws {
+        let rows = [
+            FileRow(id: "estimated", name: "Size unknown", size: nil, canChooseWithoutSize: true),
+            FileRow(id: "pending", name: "Pending", size: nil),
+            FileRow(id: "protected", name: "Protected", size: 2, canChoose: false),
+            FileRow(id: "review", name: "Review", size: 2, reviewBeforeChoosing: true),
+            FileRow(id: "other", name: "Other", size: 4),
+        ]
+        let selected = Set(rows.dropLast().map(\.id))
+        var marks: Set<String> = ["other"]
+        let view = FileTable(rows: rows, columns: [.name, .size], autosave: "", selection: .constant(selected),
+                             marks: marks, onSetMarks: { ids, checked in
+                                 if checked { marks.formUnion(ids) } else { marks.subtract(ids) }
+                             })
+        let table = FileTableView()
+        table.allowsMultipleSelection = true
+        let coordinator = view.makeCoordinator()
+        table.dataSource = coordinator
+        coordinator.table = table
+        TableChoiceHeader.install(on: table)
+        let header = try #require(table.headerView as? TableChoiceHeader)
+        coordinator.load(rows, marks: marks, selection: selected)
+        #expect(ListedChoices(rows).checkable == ["other"])
+        coordinator.mark()
+        #expect(marks == ["other", "estimated"])
+        coordinator.load(rows, marks: marks, selection: selected)
+        coordinator.mark()
+        #expect(marks == ["other"])
+        #expect(Set(coordinator.targetIDs(clicked: -1)) == selected)
+        marks.insert("estimated")
+        coordinator.load(Array(rows.dropLast()), marks: marks, selection: selected)
+        #expect(header.check.state == .mixed && header.check.isEnabled)
+        #expect(header.check.accessibilityLabel() == String(localized: "Uncheck All Listed"))
+        header.check.performClick(nil)
+        #expect(marks == ["other"])
+    }
+
     @Test func headerCheckboxExposesItsActualScreenFrameAfterColumnsMoveAndResize() throws {
         let table = FileTableView(frame: NSRect(x: 0, y: 0, width: 700, height: 300))
         for name in ["name", "size"] {
@@ -124,5 +161,11 @@ import Testing
         cell.configure(row, marked: false) { calls += 1 }
         checkbox.performClick(nil)
         #expect(checkbox.isEnabled && checkbox.state == .on && calls == 1)
+
+        row.size = nil
+        row.canChooseWithoutSize = true
+        cell.configure(row, marked: false) { calls += 1 }
+        checkbox.performClick(nil)
+        #expect(checkbox.isEnabled && checkbox.state == .on && calls == 2)
     }
 }

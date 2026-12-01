@@ -22,6 +22,7 @@ struct DSInfoButton: View {
             }
             .padding(DS.Space.lg)
             .frame(width: 340, alignment: .leading)
+            .dialogKeyboard(windowControls: false)
         }
     }
 }

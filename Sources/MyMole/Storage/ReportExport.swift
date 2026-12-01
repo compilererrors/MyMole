@@ -35,9 +35,11 @@ struct ReportExportSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DS.Space.md) {
-            Text("Export Report").font(.title2.bold())
-            DSText("A list of the folders and largest files in this map, with their sizes. It's saved only where you choose, and can't be opened as a scan.", .metadata)
+        DSDialog(
+            "Export Report",
+            message: "A list of the folders and largest files in this map, with their sizes. It's saved only where you choose, and can't be opened as a scan.",
+            symbol: "square.and.arrow.up", width: 600
+        ) {
             DSFormGrid {
                 DSFormRow("Format") {
                     Picker("Format", selection: $format) {
@@ -81,29 +83,28 @@ struct ReportExportSheet: View {
                     Toggle("Include hidden items", isOn: $hidden)
                 }
             }
+            .padding(DS.Space.lg)
+            .dsCard()
             if format == .pdf {
-                DSText("A PDF goes three levels and a thousand files deep at most. Choose CSV for every level and file.", .metadata)
+                DSNotice(.info, "A PDF goes three levels and a thousand files deep at most. Choose CSV for every level and file.")
             }
-            DSActionGroup {
-                if let counts {
-                    DSText(summary(counts), .metadata)
-                }
-            } trailing: {
-                Button("Cancel") { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Button("Export…") {
-                    let chosen = options, format = format
-                    dismiss()
-                    model.exportReport(chosen, format: format)
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(model.root == nil || model.scanning)
+        } actions: {
+            Button("Cancel") { dismiss() }
+                .keyboardShortcut(.cancelAction)
+            Button("Export…") {
+                let chosen = options, format = format
+                dismiss()
+                model.exportReport(chosen, format: format)
+            }
+            .primaryAction()
+            .keyboardShortcut(.defaultAction)
+            .disabled(model.root == nil || model.scanning)
+        }
+        .status {
+            if let counts {
+                DSText(summary(counts), .lead)
             }
         }
-        .padding(DS.Space.xl)
-        .frame(width: DS.Size.reviewWidth)
-        .dialogControls()
-        .dialogKeyboard()
         .task(id: options) { await count() }
     }
 

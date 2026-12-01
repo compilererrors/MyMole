@@ -698,7 +698,6 @@ private struct SavedResultsList: View {
                     Button("Clear Saved Results…") {
                         pending = p; confirming = true
                     }
-                    .controlSize(.small)
                 }
             }
             if let problem { Text(problem).foregroundStyle(.red) }

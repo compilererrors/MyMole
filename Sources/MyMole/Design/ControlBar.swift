@@ -22,7 +22,6 @@ struct DSControlBar<Content: View>: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             DSControlGrid(spacing: DS.Space.lg) { content }
-                .controlSize(.regular)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(DS.Space.md)

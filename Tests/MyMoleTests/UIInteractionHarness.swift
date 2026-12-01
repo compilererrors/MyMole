@@ -59,9 +59,9 @@ import Testing
         return try #require(elements().first { $0.accessibilityIdentifier() == id }, "Missing accessible control: \(id)")
     }
 
-    func views<T: NSView>(_ type: T.Type) -> [T] {
+    func views<T: NSView>(_ type: T.Type, in root: NSView? = nil) -> [T] {
         func visit(_ view: NSView) -> [T] { (view as? T).map { [$0] } ?? view.subviews.flatMap(visit) }
-        return visit(host)
+        return visit(root ?? host)
     }
 
     func elements() -> [UIAccessibleNode] {

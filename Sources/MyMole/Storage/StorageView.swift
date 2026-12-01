@@ -242,7 +242,6 @@ struct PathBar: View {
                 Label("Back", systemImage: "chevron.backward")
                     .labelStyle(.titleAndIcon).fixedSize()
             }
-            .buttonStyle(.bordered)
             .disabled(model.current?.parent == nil)
             .help(model.current?.parent.map { String(localized: "Back to \($0.name) (⌘↑)") } ?? String(localized: "You're at the top"))
             ScrollViewReader { proxy in
@@ -311,8 +310,6 @@ struct OutsideTheMap: View {
                 .labelStyle(.titleAndIcon)
                 .fixedSize()
         }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
         .help("What's on the disk but isn't in this map")
         .popover(isPresented: $open, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: DS.Space.sm) {
@@ -332,7 +329,7 @@ struct OutsideTheMap: View {
             }
             .padding(DS.Space.lg)
             .frame(width: 340)
-            .dialogKeyboard()
+            .dialogKeyboard(windowControls: false)
         }
     }
 
@@ -390,7 +387,6 @@ struct SkippedView: View {
                     )
                     .font(.callout).foregroundStyle(.secondary)
                     Button("Open Full Disk Access Settings") { FullDiskAccess.openSettings() }
-                        .buttonStyle(.bordered)
                 }
                 .padding(.vertical, 6)
                 .listRowSeparator(.hidden)
@@ -426,14 +422,12 @@ struct BasketBar: View {
             if model.trashing {
                 if model.removalPhase != .restoring {
                     Button(model.removalStopping ? "Stopping…" : "Stop", action: model.stopRemoval)
-                        .controlSize(.large)
                         .disabled(!model.canStopRemoval)
                         .help("Stops before the next item. Anything already moved can be undone.")
                 }
             } else {
             Button(DS.clearChoice) { model.marked.removeAll() }
                 .accessibilityLabel("Clear the choice")
-                .controlSize(.large)
                 .disabled(model.trashing)
             Button("Move to Trash…", action: model.beginTrashReview)
                 .primaryAction()
@@ -460,20 +454,24 @@ struct BasketBar: View {
 /// Uses scan metadata and advisory details warmed while choosing. Fresh
 /// protection and identity checks belong to the worker immediately before moving.
 struct ReviewSheet: View {
-    @Environment(\.palette) private var palette
     @Bindable var model: StorageModel
     @Environment(\.dismiss) private var dismiss
+    @State private var resultsHeight: CGFloat
     private var items: [Marked] { model.marked.values.sorted { $0.size > $1.size } }
     private var hints: RemovalHints.Value? { model.currentRemovalHints }
     private var keepsUnreadable: Bool { hints?.keepsUnreadable == true }
 
+    init(model: StorageModel) {
+        self.model = model
+        _resultsHeight = State(initialValue: min(360, max(148, CGFloat(model.marked.count) * 64)))
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.gap) {
-            Text("Move \(items.count) items to the Trash?").font(.title2.bold())
-            Text(
-                "\(Freeing.phrase(model.markedBytes, frees: model.markedFrees)). Everything goes to the Trash, so you can undo right after or put things back from the Trash later."
-            )
-            .foregroundStyle(.secondary)
+        DSDialog(
+            "Move \(items.count) items to the Trash?",
+            message: "\(Freeing.phrase(model.markedBytes, frees: model.markedFrees)). Everything goes to the Trash, so you can undo right after or put things back from the Trash later.",
+            symbol: "trash"
+        ) {
             if keepsUnreadable {
                 DSNotice(
                     .critical,
@@ -481,8 +479,9 @@ struct ReviewSheet: View {
                 )
             }
             List(items, id: \.path) { m in
-                HStack(spacing: 8) {
+                HStack(spacing: DS.Space.sm) {
                     Image(systemName: m.isFolder ? "folder.fill" : "doc.fill").foregroundStyle(.secondary)
+                        .frame(width: DS.Size.iconColumn)
                     VStack(alignment: .leading, spacing: 2) {
                         DSName(m.name)
                         DSPath(m.path)
@@ -499,28 +498,21 @@ struct ReviewSheet: View {
                     .help("Remove from the list")
                     .accessibilityLabel("Unchoose \(m.name)")
                 }
+                .padding(.vertical, DS.Space.xxs)
             }
-            .frame(height: min(360, max(80, CGFloat(items.count) * 64)))
-            DSActionGroup {
-                EmptyView()
-            } trailing: {
-                Button("Cancel") { dismiss() }
-                    .controlSize(.large)
-                    .keyboardShortcut(.cancelAction)
-                Button("Move to Trash") {
-                    dismiss()
-                    model.trashMarked()
-                }
-                .primaryAction()
-                .keyboardShortcut(.defaultAction)
-                .disabled(!model.canTrash || keepsUnreadable)
+            .scrollContentBackground(.hidden)
+            .dialogWell(height: resultsHeight)
+        } actions: {
+            Button("Cancel") { dismiss() }
+                .keyboardShortcut(.cancelAction)
+            Button("Move to Trash") {
+                dismiss()
+                model.trashMarked()
             }
+            .primaryAction()
+            .keyboardShortcut(.defaultAction)
+            .disabled(!model.canTrash || keepsUnreadable)
         }
-        .padding(Theme.pad)
-        .frame(width: DS.Size.reviewWidth)
-        .dialogControls()
-        .dialogKeyboard()
-        .tint(palette.accent.color)  // sheets don't inherit the window's tint
         .onAppear { model.confirmationPresented() }
     }
 

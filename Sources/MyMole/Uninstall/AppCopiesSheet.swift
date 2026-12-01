@@ -69,97 +69,94 @@ struct AppCopiesSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: DS.Space.md) {
-                    Text("App Copies & Integrations").font(.title2.bold())
-                    DSText("Compare versions, build numbers and locations. Copies share an app ID; their contents may differ. Possible test builds are hints to review, never automatic removal choices.", .metadata)
-                    DSControlBar("Find copies and menu providers", detail: "Search by app name, ID, version or path. Choose a build folder to include apps missing from the system index.") {
-                        DSControlField("Search apps") {
-                            DSFilterField(String(localized: "Name, app ID or path"), text: $query).frame(width: 250)
-                        }
-                        DSControlField("Show") {
-                            Picker("Show apps", selection: $filter) {
-                                ForEach(Filter.allCases) { Text($0.title).tag($0) }
-                            }.labelsHidden().fixedSize()
-                        }
-                        DSControlField("Scan") {
-                            HStack {
-                                if model.loading || model.measuring { Button("Stop") { model.stop(); reviewJob?.cancel() } }
-                                else { Button("Scan Again") { model.load() }.disabled(apps.uninstalling) }
-                                Button("Choose Folder…") { chooseFolder() }.disabled(model.measuring || apps.uninstalling)
-                            }
-                        }
-                    }
-                    if let why = model.problem ?? folderProblem { DSNotice(.warning, why) }
-                    if model.report.indexedUnavailable || model.report.registrationUnavailable {
-                        DSNotice(.info, "Some macOS discovery sources were unavailable. Choose a folder to search build outputs directly; the results don't cover every app on the Mac.")
-                    }
-                    if model.report.limited { DSNotice(.warning, "The search reached its size or depth limit. Choose a smaller folder to inspect the remaining apps.") }
-                    if !model.report.unreadable.isEmpty {
-                        DSNotice(.warning, "\(model.report.unreadable.count) app or folder locations couldn't be read. Their contents aren't included.")
-                    }
-                    if model.stopped { DSNotice(.info, "Search stopped. Earlier complete results remain; a first search may show only the apps found before Stop.") }
-                    ForEach(model.extraFolders, id: \.self) { path in
-                        HStack {
-                            DSPath(path, .metadata)
-                            Spacer()
-                            Button("Remove from Search") { model.removeFolder(path) }.disabled(model.loading || model.measuring)
-                        }
-                    }
-                    HStack {
-                        let groups = model.counts.values.filter { $0 > 1 }.count
-                        DSText("\(visible.count) shown · \(groups) app IDs with multiple copies", .metadata)
-                        Spacer()
-                        if model.loading || model.measuring || projected.working { ProgressView().controlSize(.small) }
-                    }
-                    FileTable(rows: visible.map(row), columns: [.name, .kind, .items, .modified, .location],
-                                  titles: [.kind: String(localized: "Version / Build"), .items: String(localized: "Copies")],
-                                  autosave: "uninstall.copies", defaultSort: .name, selection: $selection, marks: nil,
-                                  onOpen: { paths in if let path = paths.first { selection = [path]; openReview() } },
-                                  menu: { paths in FileActions.menu(paths, canOpen: false) })
-                        .frame(height: 260)
-                        .dsEmptyOverlay(showing: visible.isEmpty) {
-                            if model.loading {
-                                DSLoading("Finding app copies…")
-                            } else {
-                                ContentUnavailableView("No Matching Apps", systemImage: "square.on.square",
-                                                       description: Text("Try All discovered apps or choose a folder containing your test builds."))
-                            }
-                    }
-                    if let selected {
-                        DSPath(selected.app.path, .metadata)
-                        DSText("Use Integrations to inspect this copy's menu providers, Services and file handlers.", .metadata)
-                    }
-                    if !model.report.missingRegistered.isEmpty {
-                        DisclosureGroup("Recorded paths no longer found (\(model.report.missingRegistered.count))") {
-                            DSText("macOS reported these paths, but no app was found there. These records aren't installed copies or removal targets, and don't identify individual Siri entries.", .metadata)
-                            FileTable(rows: model.report.missingRegistered.map {
-                                FileRow(id: $0, name: ($0 as NSString).lastPathComponent, kind: String(localized: "Missing recorded app"), location: $0, symbol: "questionmark.app.dashed")
-                            }, columns: [.name, .kind, .location], autosave: "uninstall.missingCopies", defaultSort: .name, selection: $recordedSelection, marks: nil)
-                                .frame(height: 150)
-                        }
-                    }
-                    DSText("Repeated entries in Siri can have several causes. This view finds app bundles and their declared integrations; it doesn't edit Siri's app list. Manage extensions and Services in System Settings.", .metadata)
-                    Button("Open System Settings") { StatusActions.openSystemSettings() }
+        DSDialog(
+            "App Copies & Integrations",
+            message: "Compare versions, build numbers and locations. Copies share an app ID; their contents may differ. Possible test builds are hints to review, never automatic removal choices.",
+            symbol: "square.on.square", scrollHeight: 540, canClose: !apps.uninstalling
+        ) {
+            DSControlBar("Find copies and menu providers", detail: "Search by app name, ID, version or path. Choose a build folder to include apps missing from the system index.") {
+                DSControlField("Search apps") {
+                    DSFilterField(String(localized: "Name, app ID or path"), text: $query).frame(width: 250)
                 }
-                .padding(DS.Space.xl)
+                DSControlField("Show") {
+                    Picker("Show apps", selection: $filter) {
+                        ForEach(Filter.allCases) { Text($0.title).tag($0) }
+                    }.labelsHidden().fixedSize()
+                }
+                DSControlField("Scan") {
+                    HStack {
+                        if model.loading || model.measuring { Button("Stop") { model.stop(); reviewJob?.cancel() } }
+                        else { Button("Scan Again") { model.load() }.disabled(apps.uninstalling) }
+                        Button("Choose Folder…") { chooseFolder() }.disabled(model.measuring || apps.uninstalling)
+                    }
+                }
             }
-            .frame(maxHeight: DS.Size.reviewBodyMaxHeight)
-            DSActionGroup {
-                DSText(model.measuring ? String(localized: "Measuring the selected app…")
-                       : selected.map { String(localized: "\($0.app.name) selected") } ?? String(localized: "Select one copy to review its removal."), .metadata)
-            } trailing: {
-                Button("Close") { dismiss() }.keyboardShortcut(.cancelAction).disabled(apps.uninstalling)
-                Button("Show in Finder") { FileActions.reveal(Array(selection)) }.disabled(selection.isEmpty)
-                Button("Integrations…") { inspecting = selected }.disabled(selected == nil)
-                Button("Review Uninstall…") { openReview() }.primaryAction().disabled(!canReview)
+            if let why = model.problem ?? folderProblem { DSNotice(.warning, why) }
+            if model.report.indexedUnavailable || model.report.registrationUnavailable {
+                DSNotice(.info, "Some macOS discovery sources were unavailable. Choose a folder to search build outputs directly; the results don't cover every app on the Mac.")
             }
-            .padding([.horizontal, .bottom], DS.Space.xl)
+            if model.report.limited { DSNotice(.warning, "The search reached its size or depth limit. Choose a smaller folder to inspect the remaining apps.") }
+            if !model.report.unreadable.isEmpty {
+                DSNotice(.warning, "\(model.report.unreadable.count) app or folder locations couldn't be read. Their contents aren't included.")
+            }
+            if model.stopped { DSNotice(.info, "Search stopped. Earlier complete results remain; a first search may show only the apps found before Stop.") }
+            ForEach(model.extraFolders, id: \.self) { path in
+                HStack {
+                    DSPath(path, .metadata)
+                    Spacer()
+                    Button("Remove from Search") { model.removeFolder(path) }.disabled(model.loading || model.measuring)
+                }
+            }
+            HStack {
+                let groups = model.counts.values.filter { $0 > 1 }.count
+                DSText("\(visible.count) shown · \(groups) app IDs with multiple copies", .metadata)
+                Spacer()
+                if model.loading || model.measuring || projected.working { ProgressView().controlSize(.small) }
+            }
+            FileTable(rows: visible.map(row), columns: [.name, .kind, .items, .modified, .location],
+                          titles: [.kind: String(localized: "Version / Build"), .items: String(localized: "Copies")],
+                          autosave: "uninstall.copies", defaultSort: .name, selection: $selection, marks: nil,
+                          onOpen: { paths in if let path = paths.first { selection = [path]; openReview() } },
+                          menu: { paths in FileActions.menu(paths, canOpen: false) })
+                .dsEmptyOverlay(showing: visible.isEmpty) {
+                    Group {
+                        if model.loading {
+                            DSLoading("Finding app copies…")
+                        } else {
+                            DSDialogEmpty("No Matching Apps", symbol: "square.on.square",
+                                          detail: "Try All discovered apps or choose a folder containing your test builds.")
+                        }
+                    }
+                    .background(.background.secondary)
+                }
+                .dialogWell(height: 260)
+            if let selected {
+                DSPath(selected.app.path, .metadata)
+                DSText("Use Integrations to inspect this copy's menu providers, Services and file handlers.", .metadata)
+            }
+            if !model.report.missingRegistered.isEmpty {
+                DisclosureGroup("Recorded paths no longer found (\(model.report.missingRegistered.count))") {
+                    DSText("macOS reported these paths, but no app was found there. These records aren't installed copies or removal targets, and don't identify individual Siri entries.", .metadata)
+                    FileTable(rows: model.report.missingRegistered.map {
+                        FileRow(id: $0, name: ($0 as NSString).lastPathComponent, kind: String(localized: "Missing recorded app"), location: $0, symbol: "questionmark.app.dashed")
+                    }, columns: [.name, .kind, .location], autosave: "uninstall.missingCopies", defaultSort: .name, selection: $recordedSelection, marks: nil)
+                        .dialogWell(height: 150)
+                }
+            }
+            HStack(alignment: .center, spacing: DS.Space.md) {
+                DSText("Repeated entries in Siri can have several causes. This view finds app bundles and their declared integrations; it doesn't edit Siri's app list. Manage extensions and Services in System Settings.", .metadata)
+                Button("Open System Settings") { StatusActions.openSystemSettings() }
+            }
+        } actions: {
+            Button("Close") { dismiss() }.keyboardShortcut(.cancelAction).disabled(apps.uninstalling)
+            Button("Show in Finder") { FileActions.reveal(Array(selection)) }.disabled(selection.isEmpty)
+            Button("Integrations…") { inspecting = selected }.disabled(selected == nil)
+            Button("Review Uninstall…") { openReview() }.primaryAction().disabled(!canReview)
         }
-        .frame(width: DS.Size.reviewWidth)
-        .dialogControls()
-        .dialogKeyboard(canClose: !apps.uninstalling)
+        .status {
+            DSText(model.measuring ? String(localized: "Measuring the selected app…")
+                   : selected.map { String(localized: "\($0.app.name) selected") } ?? String(localized: "Select one copy to review its removal."), .lead, lines: 1)
+        }
         .task { model.load() }
         .onChange(of: apps.appListRevision) { _, _ in
             if !model.stopped, !model.loading, !model.measuring, review == nil, !apps.uninstalling { model.load() }
@@ -175,20 +172,17 @@ struct AppCopiesSheet: View {
         .onChange(of: selection) { _, _ in integrationSelection = [] }
         .sheet(item: $review, onDismiss: { model.load() }) { app in UninstallSheet(model: apps, app: app) }
         .sheet(item: $inspecting) { copy in
-            VStack(alignment: .leading, spacing: DS.Space.md) {
-                Text(copy.app.name).font(.title2.bold())
+            DSDialog(
+                phrase: Phrase(verbatim: copy.app.name),
+                message: Phrase("Manage Finder extensions and Services in System Settings. Change Open With defaults in Finder → Get Info. This view doesn't change registrations.")
+            ) {
                 details(copy)
-                DSText("Manage Finder extensions and Services in System Settings. Change Open With defaults in Finder → Get Info. This view doesn't change registrations.", .metadata)
-                DSActionGroup {
-                    DSText(version(copy), .metadata)
-                } trailing: {
-                    Button("Close") { inspecting = nil }.keyboardShortcut(.cancelAction)
-                    Button("Open System Settings") { StatusActions.openSystemSettings() }
-                }
+            } actions: {
+                Button("Close") { inspecting = nil }.keyboardShortcut(.cancelAction)
+                Button("Open System Settings") { StatusActions.openSystemSettings() }.primaryAction()
             }
-            .padding(DS.Space.xl)
-            .frame(width: DS.Size.reviewWidth)
-            .dialogKeyboard()
+            .icon { InstalledAppIcon(path: copy.app.path, side: DSDialogSymbol.side) }
+            .status { DSText(version(copy), .lead) }
         }
         .onDisappear { model.stop(); reviewJob?.cancel() }
         .dsBottom(showing: false) {

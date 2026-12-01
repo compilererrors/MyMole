@@ -180,7 +180,7 @@ struct WindowFeedback: View {
                     text: String(localized: "Confirmation turned off for \(action.title). Turn it on again in Settings → Confirmations."),
                     dismiss: { settings.notice = nil }
                 ) {
-                    Button("Settings") { settings.notice = nil; openSettings() }.controlSize(.small)
+                    Button("Settings") { settings.notice = nil; openSettings() }
                 }
             }
             if let notice = trash.notice {

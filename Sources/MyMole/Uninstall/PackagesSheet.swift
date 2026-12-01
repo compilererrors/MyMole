@@ -11,48 +11,46 @@ struct PackagesSheet: View {
     @State private var selection = Set<String>()
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DS.Space.md) {
-            Text("Installed Packages").font(.title2.bold())
-            DSText(
-                "Homebrew formulae and casks, and packages installers put on the Mac, read from where they're kept. Nothing is run and nothing is removed here: a package goes with its own tool, so its records stay right.",
-                .metadata)
-            if let listing {
-                if listing.noHomebrew {
-                    DSNotice(
-                        .info,
-                        Edition.current.isSandboxed
-                            ? "Homebrew wasn't found, or this edition may not look where it installs: the App Sandbox keeps App Store apps out of /opt/homebrew and /usr/local."
-                            : "Homebrew isn't installed in /opt/homebrew or /usr/local.")
-                }
-                if !listing.unreadable.isEmpty {
-                    DSNotice(
-                        .warning,
-                        "\(listing.unreadable.count) places couldn't be read, so what's there isn't listed: \(listing.unreadable.joined(separator: ", "))."
-                    )
-                }
-                FileTable(
-                    rows: listing.packages.map(row), columns: [.name, .size, .kind, .modified, .location],
-                    hiddenByDefault: [.location], titles: [.kind: String(localized: "What"), .modified: String(localized: "Installed")],
-                    autosave: "packages.list", selection: $selection, marks: nil,
-                    onOpen: { ids in FileActions.reveal(ids.compactMap { id in listing.packages.first { $0.id == id }?.path }) },
-                    menu: { ids in menu(listing.packages.filter { ids.contains($0.id) }) },
-                    filePaths: { ids in let wanted = Set(ids); return listing.packages.filter { wanted.contains($0.id) }.compactMap(\.path) }
+        DSDialog(
+            "Installed Packages",
+            message: "Homebrew formulae and casks, and packages installers put on the Mac, read from where they're kept. Nothing is run and nothing is removed here: a package goes with its own tool, so its records stay right.",
+            symbol: "shippingbox"
+        ) {
+            if listing?.noHomebrew == true {
+                DSNotice(
+                    .info,
+                    Edition.current.isSandboxed
+                        ? "Homebrew wasn't found, or this edition may not look where it installs: the App Sandbox keeps App Store apps out of /opt/homebrew and /usr/local."
+                        : "Homebrew isn't installed in /opt/homebrew or /usr/local.")
+            }
+            if let listing, !listing.unreadable.isEmpty {
+                DSNotice(
+                    .warning,
+                    "\(listing.unreadable.count) places couldn't be read, so what's there isn't listed: \(listing.unreadable.joined(separator: ", "))."
                 )
-                .frame(height: 360)
-            } else {
-                DSLoading("Reading installed packages…").frame(height: 360)
             }
-            DSActionGroup {
-                if let listing { DSText(String(localized: "\(listing.packages.count) packages"), .metadata) }
-            } trailing: {
-                Button("Done") { dismiss() }
-                    .keyboardShortcut(.cancelAction)
+            DSDialogWell(height: 380) {
+                if let listing {
+                    FileTable(
+                        rows: listing.packages.map(row), columns: [.name, .size, .kind, .modified, .location],
+                        hiddenByDefault: [.location], titles: [.kind: String(localized: "What"), .modified: String(localized: "Installed")],
+                        autosave: "packages.list", selection: $selection, marks: nil,
+                        onOpen: { ids in FileActions.reveal(ids.compactMap { id in listing.packages.first { $0.id == id }?.path }) },
+                        menu: { ids in menu(listing.packages.filter { ids.contains($0.id) }) },
+                        filePaths: { ids in let wanted = Set(ids); return listing.packages.filter { wanted.contains($0.id) }.compactMap(\.path) }
+                    )
+                } else {
+                    DSLoading("Reading installed packages…")
+                }
             }
+        } actions: {
+            Button("Done") { dismiss() }
+                .primaryAction()
+                .keyboardShortcut(.cancelAction)
         }
-        .padding(DS.Space.xl)
-        .frame(width: DS.Size.reviewWidth)
-        .dialogControls()
-        .dialogKeyboard()
+        .status {
+            if let listing { DSText(String(localized: "\(listing.packages.count) packages"), .lead) }
+        }
         .task { listing = await Task.detached(priority: .userInitiated) { Packages.list() }.value }
     }
 

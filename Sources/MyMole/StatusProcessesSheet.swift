@@ -17,9 +17,11 @@ struct StatusProcessesSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DS.Space.md) {
-            Text("Processes").font(.title2.bold())
-            DSText("Processes from the latest system reading, sorted by CPU or memory. Updates while Live Status is open.", .metadata)
+        DSDialog(
+            "Processes",
+            message: "Processes from the latest system reading, sorted by CPU or memory. Updates while Live Status is open.",
+            symbol: "cpu"
+        ) {
             if let problem { DSNotice(.warning, problem) }
             ScrollView {
                 if let snapshot = app.status {
@@ -36,20 +38,16 @@ struct StatusProcessesSheet: View {
                                 confirmingQuit = true
                             }, processLimit: .max, showsProcessMonitorLink: false)
                     }
+                    .padding(DS.Space.md)
                 } else { DSLoading("Reading your Mac's status…") }
             }
-            .frame(height: viewportHeight)
-            Divider()
-            DSActionGroup {
-                Button("Open Activity Monitor") { StatusActions.openActivityMonitor() }
-            } trailing: {
-                Button("Done") { dismiss() }.primaryAction().keyboardShortcut(.cancelAction)
-            }
+            .dialogWell(height: viewportHeight)
+        } actions: {
+            Button("Done") { dismiss() }.primaryAction().keyboardShortcut(.cancelAction)
         }
-        .padding(DS.Space.xl)
-        .frame(width: DS.Size.reviewWidth)
-        .dialogControls()
-        .dialogKeyboard()
+        .status {
+            Button("Open Activity Monitor") { StatusActions.openActivityMonitor() }
+        }
         .accessibilityIdentifier("status.processes.review")
         .actionConfirmation(
             String(localized: "Quit \(quitTarget?.name ?? "")?"), isPresented: $confirmingQuit,

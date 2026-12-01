@@ -39,11 +39,6 @@ struct AppIconImage: View {
 // MARK: - Pane chrome
 
 extension View {
-    /// The pane's one prominent action. Its label is never shortened.
-    func primaryAction() -> some View {
-        buttonStyle(.borderedProminent).controlSize(.large).fixedSize()
-    }
-
     /// Standard content container: one radius, one fill, one hairline;
     /// card padding follows the density unless a tighter one is asked for.
     func card(padding: CGFloat? = nil) -> some View {

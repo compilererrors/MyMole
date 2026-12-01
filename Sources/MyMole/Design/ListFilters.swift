@@ -24,7 +24,6 @@ struct DSFilterButton<Content: View>: View {
             Label(count == 0 ? String(localized: "Filters") : String(localized: "Filters (\(count))"),
                   systemImage: count == 0 ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
         }
-        .buttonStyle(.bordered)
         .fixedSize()
         .help("Filter the results below")
         .popover(isPresented: $presented, arrowEdge: .bottom) {
@@ -40,14 +39,14 @@ struct DSFilterButton<Content: View>: View {
                 HStack(spacing: DS.Space.sm) {
                     Button("Clear Filters", action: clear).disabled(count == 0)
                     Spacer()
-                    Button("Done") { presented = false }.keyboardShortcut(.defaultAction)
+                    Button("Done") { presented = false }
+                        .primaryAction()
+                        .keyboardShortcut(.defaultAction)
                 }
             }
             .padding(DS.Space.lg)
             .frame(width: 340)
-            .controlSize(.regular)
-            .dialogControls()
-            .dialogKeyboard()
+            .dialogKeyboard(windowControls: false)
         }
     }
 }
@@ -154,8 +153,7 @@ struct DSFilterChip: View {
                 Image(systemName: "xmark").font(.system(size: 9, weight: .semibold))
             }
         }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
+        .compactControls()
         .help(String(localized: "Remove filter: \(title)"))
         .accessibilityLabel(String(localized: "Remove filter: \(title)"))
     }

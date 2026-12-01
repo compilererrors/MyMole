@@ -813,8 +813,13 @@
     }
   },
   "e2eTests": {
+    "dialogWindowControlsCloseTheSheetOnlyWhenAllowed": "dialog.window-controls-close-and-busy-state",
     "inspectorNativeDividerMouseTracking": "inspector.divider.mouse-width-restoration",
     "tableNativeHeadersMenusSelectionAndKeyboard": "table.header-mouse-reorder-menu-selection-keyboard",
+    "developerToolsShowsBlockedReasonsAndLetsEligibleRowsBeChosen": "devtools.disabled-reason-checkbox-menu-keyboard",
+    "simulatorRuntimeRemovalShowsTheConsequenceAndCanBeCancelled": "devtools.runtime-confirmation-cancel",
+    "developerToolsConfirmationRemovesTheReviewedDevice": "devtools.confirm-reviewed-device",
+    "developerToolsKeepsItsFrameAndChecksAllAvailableItems": "devtools.steady-sheet-and-check-all",
     "statusWidthMouseKeyboardAndPersistence": "status.resize.mouse-keyboard-persistence",
     "statusEditorUsesRealControls": "status.editor.visibility-order-persistence",
     "diskMapDividerMouseDrag": "storage.divider.mouse-clamping",

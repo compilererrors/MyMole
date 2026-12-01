@@ -116,8 +116,6 @@ struct InspectorList: View {
                         String(localized: "Choose \(rebuildable.count) rebuildable (\(ByteCountFormatter.string(fromByteCount: rebuildable.reduce(0) { $0 + $1.size }, countStyle: .file)))"),
                         systemImage: "arrow.triangle.2.circlepath")
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
                 // Wraps in a narrow list rather than running past its edge,
                 // as a longer translation would.
                 .lineLimit(2)
@@ -173,7 +171,7 @@ struct InspectorList: View {
         }
         .padding(.horizontal, DS.Space.md)
         .padding(.bottom, DS.Space.sm)
-        .controlSize(.small)
+        .compactControls()
     }
 
     private var folderViewControl: some View {
@@ -338,8 +336,6 @@ struct InspectorList: View {
         let readyPaths = Set(rows.filter { !$0.pending }.map(\.path))
         out.append(.action(String(localized: "Select All Listed")) { model.selection = readyPaths })
         out.append(.action(String(localized: "Invert Selection")) { model.selection = readyPaths.subtracting(model.selection) })
-        out.append(.action(String(localized: "Check All Listed")) { model.setListedMarks(rows.filter { !$0.pending }.map(\.marked), checked: true) })
-        out.append(.action(String(localized: "Uncheck All Listed")) { model.setListedMarks(rows.filter { !$0.pending }.map(\.marked), checked: false) })
         out.append(.divider)
         let marks = Set(model.marked.keys)
         let parents = Set(chosen.compactMap { Marked.parent(of: $0.path, in: marks) })
@@ -398,7 +394,6 @@ struct InspectorList: View {
                             .metadata)
                         Button("List") { smallFilesOf = cur.path }
                             .buttonStyle(.link)
-                            .controlSize(.small)
                             .help("Read the files under 1 MB in this folder, a page at a time")
                     }
                 }
@@ -426,7 +421,7 @@ struct InspectorList: View {
                 .fixedSize()
             }
         }
-        .controlSize(.small)
+        .compactControls()
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, DS.Space.md)
         .padding(.vertical, DS.Space.sm)
@@ -682,39 +677,39 @@ struct SmallFilesSheet: View {
     static let page = 500
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DS.Space.md) {
-            Text("Smaller Files").font(.title2.bold())
+        DSDialog(
+            "Smaller Files",
+            message: "Visible files using less than 1 MB on disk, read a page at a time. Use Quick Look to inspect them; this list is for browsing.",
+            symbol: "doc.on.doc"
+        ) {
             DSPath(folder, .mono)
-            DSText(
-                "Visible files using less than 1 MB on disk, read a page at a time. Use Quick Look to inspect them; this list is for browsing.", .metadata)
-            if let problem {
-                DSNotice(.warning, problem)
-            } else if names == nil {
-                DSLoading("Reading the folder…").frame(height: 320)
-            } else {
-                FileTable(
-                    rows: rows, columns: [.name, .size, .modified, .location], hiddenByDefault: [.location],
-                    autosave: "diskMap.smallFiles", selection: $selection, marks: nil,
-                    onOpen: { FileActions.reveal($0) },
-                    menu: { ids in FileActions.inspectionMenu(ids) }
-                )
-                .frame(height: 320)
+            FileTable(
+                rows: rows, columns: [.name, .size, .modified, .location], hiddenByDefault: [.location],
+                autosave: "diskMap.smallFiles", selection: $selection, marks: nil,
+                onOpen: { FileActions.reveal($0) },
+                menu: { ids in FileActions.inspectionMenu(ids) }
+            )
+            .overlay {
+                if let problem {
+                    DSNotice(.warning, problem).padding(DS.Space.lg)
+                } else if names == nil {
+                    DSLoading("Reading the folder…").background(.background.secondary)
+                }
             }
-            DSActionGroup {
-                if let names {
-                    DSText(String(localized: "\(min(shown, names.count).formatted()) of \(names.count.formatted()) names read"), .metadata)
-                }
-            } trailing: {
-                if let names, shown < names.count {
-                    Button("Read \(min(Self.page, names.count - shown)) More") { Task { await readPage() } }
-                }
-                Button("Done") { dismiss() }
-                    .keyboardShortcut(.cancelAction)
+            .dialogWell(height: 340)
+        } actions: {
+            if let names, shown < names.count {
+                Button("Read \(min(Self.page, names.count - shown)) More") { Task { await readPage() } }
+            }
+            Button("Done") { dismiss() }
+                .primaryAction()
+                .keyboardShortcut(.cancelAction)
+        }
+        .status {
+            if let names {
+                DSText(String(localized: "\(min(shown, names.count).formatted()) of \(names.count.formatted()) names read"), .lead)
             }
         }
-        .padding(DS.Space.xl)
-        .frame(width: DS.Size.reviewWidth)
-        .dialogKeyboard()
         .task { await start() }
     }
 

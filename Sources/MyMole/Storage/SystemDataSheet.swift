@@ -16,9 +16,11 @@ struct SystemDataSheet: View {
     private let places = SystemData.places()
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DS.Space.md) {
-            Text("System Data").font(.title2.bold())
-            DSText("What macOS counts as System Data, place by place, with where its space can be won back. Nothing is removed here.", .metadata)
+        DSDialog(
+            "System Data",
+            message: "What macOS counts as System Data, place by place, with where its space can be won back. Nothing is removed here.",
+            symbol: "internaldrive"
+        ) {
             ScrollView {
                 VStack(alignment: .leading, spacing: DS.Space.md) {
                     if let space {
@@ -36,23 +38,21 @@ struct SystemDataSheet: View {
                             largest: m?.largest ?? [], state: state(m)) {
                             remedy(place)
                         }
-                        Divider()
+                        if place.id != places.last?.id { Divider() }
                     }
                 }
+                .padding(DS.Space.lg)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(height: 440)
-            DSActionGroup {
-                if !done { DSLoading("Measuring…") }
-            } trailing: {
-                Button("Done") { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-            }
+            .dialogWell(height: 440)
+        } actions: {
+            Button("Done") { dismiss() }
+                .primaryAction()
+                .keyboardShortcut(.cancelAction)
         }
-        .padding(DS.Space.xl)
-        .frame(width: DS.Size.reviewWidth)
-        .dialogControls()
-        .dialogKeyboard()
+        .status {
+            if !done { Label { DSText("Measuring…", .lead) } icon: { PulseDot() } }
+        }
         .task { await measure() }
         .onDisappear { progress.cancel() }
     }

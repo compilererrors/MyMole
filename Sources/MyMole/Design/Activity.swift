@@ -97,6 +97,7 @@ struct DSLoading: View {
         VStack(spacing: DS.Space.md) {
             PulseDot(size: 14)
             DSText(phrase: text, .lead)
+                .multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
