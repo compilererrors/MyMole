@@ -112,12 +112,17 @@ public enum DevTools {
     /// `trash` enables choices for items we can move to the Trash.
     public static func inventory(home: String, tools: Tools, runner: CommandRunner, running: Set<String>?, trash: Bool = false) -> Listing {
         var out = Listing()
+        var dockerListed = false
         if let docker = tools.docker {
             let r = runner.run(docker, dockerList)
-            if r.code == 0, let items = DevTools.docker(json: r.output) { out.items += items } else {
+            if r.code == 0, let items = DevTools.docker(json: r.output) {
+                out.items += items
+                dockerListed = true
+            } else {
                 out.notes.append(String(localized: "Docker items are unavailable. Check that Docker is running, then refresh."))
             }
         }
+        if !dockerListed, let disk = dockerDisk(home: home) { out.items.append(disk) }
         if let xcrun = tools.xcrun {
             let d = runner.run(xcrun, simctlDevices), rt = runner.run(xcrun, simctlRuntimes)
             if d.code == 0, rt.code == 0, let items = simulators(devices: d.output, runtimes: rt.output) { out.items += items } else if d.code == 0 || rt.code == 0 {
@@ -213,6 +218,24 @@ public enum DevTools {
     // MARK: Docker
 
     static let dockerList = ["system", "df", "-v", "--format", "json"]
+
+    /// The one file in which Docker Desktop keeps its images, containers and volumes.
+    static let dockerDisks = ["Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw",
+                              "Library/Containers/com.docker.docker/Data/vms/0/data/Docker.qcow2"]
+
+    /// Docker Desktop's disk with the space it takes, shown while Docker can't
+    /// list what is in it. Its contents are removed only through Docker.
+    static func dockerDisk(home: String) -> Item? {
+        for disk in dockerDisks {
+            let path = home + "/" + disk
+            guard let bytes = fileBytes(path) else { continue }
+            return Item(id: "docker.disk", source: .docker, name: String(localized: "Docker Desktop disk image"),
+                        detail: String(localized: "Images, containers and volumes"), bytes: bytes, handling: .show,
+                        reason: String(localized: "Docker Desktop keeps all its images, containers and volumes in this one file. Start Docker Desktop and refresh to choose what to remove, or reclaim space in Docker Desktop's settings."),
+                        removal: nil, path: path)
+        }
+        return nil
+    }
 
     /// "1.5GB", "5.5kB", "0B": Docker's sizes, in powers of 1000.
     static func dockerBytes(_ text: String) -> Int64? {

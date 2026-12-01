@@ -77,6 +77,27 @@ import Testing
         #expect(!items.contains { $0.removal.map { "\($0)".contains("system") || "\($0)".contains("--all") || "\($0)".contains("-a") } ?? false })
     }
 
+    @Test func dockerDesktopsDiskIsShownOnlyWhileItsContentsCantBeListed() throws {
+        let box = try Sandbox()
+        let disk = "Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw"
+        try box.file(disk, bytes: 40_000)
+        let docker = "/usr/local/bin/docker"
+        let key = ([docker] + DevTools.dockerList).joined(separator: " ")
+        let tools = DevTools.Tools(docker: docker)
+
+        let stopped = DevTools.inventory(home: box.path, tools: tools, runner: Fake([key: (1, "")], present: []).runner, running: [])
+        let shown = try #require(stopped.items.first { $0.id == "docker.disk" })
+        #expect(shown.handling == .show && shown.removal == nil && !shown.canRemove)
+        #expect((shown.bytes ?? 0) > 0 && shown.path == box.path + "/" + disk)
+        #expect(stopped.notes.count == 1)
+
+        let noTool = DevTools.inventory(home: box.path, tools: DevTools.Tools(), runner: Fake(present: []).runner, running: [])
+        #expect(noTool.items.contains { $0.id == "docker.disk" } && noTool.notes.isEmpty)
+
+        let listed = DevTools.inventory(home: box.path, tools: tools, runner: Fake([key: (0, Self.dockerDF)], present: []).runner, running: [])
+        #expect(!listed.items.contains { $0.id == "docker.disk" } && listed.items.contains { $0.source == .docker })
+    }
+
     @Test func malformedDockerOutputIsUnknown() {
         #expect(DevTools.docker(json: "not json") == nil)
         #expect(DevTools.docker(json: #"{"Images":[{"ID":"x;rm","Containers":"0","Repository":"<none>","Tag":"<none>","Size":"1MB"}]}"#)?.isEmpty == true)

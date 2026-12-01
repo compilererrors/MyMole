@@ -26,6 +26,7 @@ struct DiskEntry: Identifiable, Sendable {
 struct InspectorList: View {
     @Environment(\.palette) private var palette
     @AppStorage("diskMap.folderView") private var folderView = DiskFolderView.tree
+    @AppStorage(UnusedChoice.daysKey) private var unusedDays = UnusedChoice.daysStandard
     @Bindable var model: StorageModel
     /// The folder whose smaller files are being listed.
     @State private var smallFilesOf: String?
@@ -61,6 +62,8 @@ struct InspectorList: View {
             .sheet(item: Binding(get: { smallFilesOf.map(SmallFilesSheet.Target.init) }, set: { smallFilesOf = $0?.path })) { t in
                 SmallFilesSheet(folder: t.path, readOnly: model.opened != nil)
             }
+            .unusedConfirmation($model.unusedOffer) { model.acceptUnused($0) }
+            .task { await model.reloadKeep() }
         }
     }
 
@@ -364,6 +367,7 @@ struct InspectorList: View {
             ]))
         }
         out.append(.divider)
+        out.append(model.keep.menuEntry(chosen.map(\.path), keep: model.keepAlways, stop: model.stopKeeping))
         out += FileActions.menu(chosen.map(\.path))
         return out
     }
@@ -409,6 +413,12 @@ struct InspectorList: View {
                 Button("Check All Listed") { model.mark(rows.filter { !$0.pending }.map(\.marked)) }
                     .disabled(model.opened != nil || (allChosen ?? rows.allSatisfy { $0.pending || model.isMarked($0.path) }))
                     .help("Tick every item listed here for the Trash. Nothing moves until you review and confirm.")
+                    .fixedSize()
+                let days = UnusedChoice.days(saved: unusedDays)
+                Button("Choose Unused") { Task { await model.chooseUnused(rows, days: days) } }
+                    .disabled(model.opened != nil || model.choosingUnused || model.trashing || rows.allSatisfy(\.pending))
+                    .help(UnusedChoice.help(days: days))
+                    .accessibilityIdentifier("disk.choose-unused")
                     .fixedSize()
                 Button(selected.isEmpty ? "Choose Selected" : "Choose \(selected.count) Selected") {
                     // ⌘⌫ in the filter field deletes the text, as everywhere else.

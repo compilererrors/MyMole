@@ -2,7 +2,7 @@ import Foundation
 
 /// Search describes controls, rather than indexing private paths in their values.
 enum SettingsSection: String, CaseIterable, Identifiable {
-    case appearance, menuBar, background, performance, loading, diskMap, confirmations
+    case appearance, menuBar, background, performance, loading, diskMap, unused, confirmations
     case diskAccess, appManagement, timings, folderAccess, systemTasks, keep, temporary, systemKeep, privacy, about, uninstall
 
     var id: String { rawValue }
@@ -15,6 +15,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .performance: String(localized: "Performance")
         case .loading: String(localized: "Loading and Memory")
         case .diskMap: String(localized: "Disk Map")
+        case .unused: String(localized: "Choose Unused")
         case .confirmations: String(localized: "Confirmations")
         case .diskAccess: String(localized: "Full Disk Access")
         case .appManagement: String(localized: "App Management")
@@ -39,6 +40,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .performance: String(localized: "Scan speed Gentle Light Balanced Full Default Reset threads processor power Large results memory disk spill saved scans history points Responsiveness Automatic Gentle Light Fast Maximum Hyperspeed no limits interface cache charts icons repaint Low Power Free memory when macOS runs low pressure release")
         case .loading: String(localized: "Get every pane ready at launch Disk map history scans per folder Saved results Each kind Clear Saved Results Remove prefetch memory cache storage")
         case .diskMap: String(localized: "excluded skipped folders scan again browse")
+        case .unused: String(localized: "unused old files folders not opened last used changed days interval Disk Map Projects Spotlight")
         case .confirmations: String(localized: "ask again dialogs warnings trash delete safety restore reset remember")
         case .diskAccess: String(localized: "permissions privacy protected folders settings")
         case .appManagement: String(localized: "permissions privacy uninstall cannot move Trash administrator approval delete other apps Finder")

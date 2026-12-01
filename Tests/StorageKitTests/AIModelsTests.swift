@@ -91,6 +91,19 @@ import Testing
         #expect(DevTools.huggingFaceRepo("models--") == nil && DevTools.huggingFaceRepo("version.txt") == nil)
     }
 
+    @Test func aHuggingFaceRepositoryWithOnlyItsRefsLeftSaysSo() throws {
+        let box = try Sandbox()
+        try write(box, ".cache/huggingface/hub/models--org--Gone/refs/main", "abc")
+        try write(box, ".cache/huggingface/hub/models--org--Kept/refs/main", "abc")
+        try write(box, ".cache/huggingface/hub/models--org--Kept/snapshots/rev1/config.json", "{}")
+        let items = DevTools.huggingFace(box.path + "/.cache/huggingface/hub", trash: true)
+        let gone = try #require(items.first { $0.name == "org/Gone" })
+        let kept = try #require(items.first { $0.name == "org/Kept" })
+        #expect(gone.detail.contains("no files left") && gone.reason.contains("already gone"))
+        #expect(gone.handling == .offer && gone.removal == .trash([box.path + "/.cache/huggingface/hub/models--org--Gone"]))
+        #expect(!kept.detail.contains("no files left") && !kept.reason.contains("already gone"))
+    }
+
     /// The move reads the list again, goes to the test's own Trash, and
     /// leaves a model the keep list protects where it is.
     @Test func removalGoesToTheTrashAndHonoursKeep() throws {

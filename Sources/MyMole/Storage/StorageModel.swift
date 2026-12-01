@@ -1352,6 +1352,58 @@ final class StorageModel {
         allContentsChoice = (path, Set(listed.map(\.path)))
     }
 
+    private(set) var choosingUnused = false
+    @ObservationIgnored var openedSince: UnusedChoice.Opened = UnusedChoice.spotlightOpened
+    /// What Choose Unused found, until the user confirms or cancels.
+    var unusedOffer: UnusedOffer?
+    @ObservationIgnored private var unusedMarks: (scope: (run: Int, revision: Int, folder: ObjectIdentifier), marks: [String: Marked])?
+
+    /// Finds the listed rows nothing has changed or opened for `days` and
+    /// offers them; nothing is ticked until `acceptUnused`. What's kept,
+    /// still being scanned, unreadable or ruled out by `UnusedChoice` stays
+    /// out, and a keep list that can't be read offers nothing.
+    func chooseUnused(_ rows: [DiskEntry], days: Int = UnusedChoice.days(), now: Date = Date()) async {
+        guard let current, opened == nil, !trashing, !choosingUnused else { return }
+        let run = epoch
+        let shown = revision
+        let candidates = rows.filter { e in
+            !e.pending && e.folder.map { !$0.unreadable && !$0.wasNotScanned } != false
+        }
+        let byPath = Dictionary(candidates.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
+        let list = candidates.map {
+            UnusedChoice.Candidate(path: $0.path, lastChange: $0.modified, isFolder: $0.folder != nil, rebuildable: $0.folder?.rebuildable != nil)
+        }
+        let cutoff = UnusedChoice.cutoff(days: days, now: now)
+        let protections = protections
+        let openedSince = openedSince
+        choosingUnused = true
+        defer { choosingUnused = false }
+        let found = await Task.detached(priority: .userInitiated) { () -> Result<[String], UnusedFailure> in
+            guard let kept = try? protections.read() else { return .failure(.keepUnreadable) }
+            guard let paths = UnusedChoice.unused(list, since: cutoff, opened: openedSince) else { return .failure(.noAnswer) }
+            return .success(paths.filter { !kept($0) })
+        }.value
+        guard run == epoch, shown == revision, self.current === current, opened == nil, !trashing else { return }
+        switch found {
+        case .failure(let why): showNotice(Notice(text: why.text, canUndo: false))
+        case .success(let paths) where paths.isEmpty:
+            showNotice(Notice(text: String(localized: "Nothing here has gone unused for \(UnusedChoice.daysText(days))."), canUndo: false))
+        case .success(let paths):
+            let marks = paths.compactMap { byPath[$0]?.marked }
+            let top = Set(Trasher.outermost(marks.map(\.path)))
+            unusedMarks = ((run, shown, ObjectIdentifier(current)), Dictionary(marks.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a }))
+            unusedOffer = UnusedOffer(paths: marks.map(\.path), bytes: marks.filter { top.contains($0.path) }.reduce(0) { $0 + $1.size }, days: days)
+        }
+    }
+
+    /// Ticks what the confirmed offer named, if the map is still the one it was found in.
+    func acceptUnused(_ offer: UnusedOffer) {
+        defer { unusedOffer = nil; unusedMarks = nil }
+        guard let saved = unusedMarks, let current, saved.scope.run == epoch, saved.scope.revision == revision,
+              saved.scope.folder == ObjectIdentifier(current) else { return }
+        mark(offer.paths.compactMap { saved.marks[$0] })
+    }
+
     // MARK: Trash
 
     func beginTrashReview() {
@@ -1396,7 +1448,29 @@ final class StorageModel {
     var jobs: TrashJobs = .shared
     /// What the user keeps in other panes: Deep Clean's keep list and the
     /// paths kept in Projects. Tests use lists of their own.
-    var protections: UserProtections = .live { didSet { invalidateRemovalHints() } }
+    var protections: UserProtections = .live {
+        didSet {
+            keep = SharedKeep(protections: protections)
+            invalidateRemovalHints()
+        }
+    }
+    /// Deep Clean's keep list and what Projects keeps, for the row menu's Always Keep.
+    private(set) var keep = SharedKeep(protections: .live)
+
+    func reloadKeep() async { keep = await keep.reloaded() }
+
+    /// Keeps the paths, and everything in them, from every removal; what was
+    /// chosen of them is no longer chosen.
+    func keepAlways(_ paths: [String]) {
+        if let why = keep.change(keep: paths, stop: []) { showNotice(Notice(text: why, canUndo: false)) }
+        unmark(marked.keys.filter { p in paths.contains { p == $0 || p.hasPrefix($0 + "/") } })
+        invalidateRemovalHints()
+    }
+
+    func stopKeeping(_ paths: [String]) {
+        if let why = keep.change(keep: [], stop: paths) { showNotice(Notice(text: why, canUndo: false)) }
+        invalidateRemovalHints()
+    }
     /// Where its moves and Undos are written to the history.
     var logURL: URL = CleanupLog.defaultURL
 

@@ -39,6 +39,7 @@ struct ProjectsView: View {
         }
         .projectRuleConfirmation(model)
         .paneToolbar("Projects", subtitle: "\(subtitle)") { tools }
+        .unusedConfirmation($model.unusedOffer) { model.acceptUnused($0) }
         .actionConfirmation(
             String(localized: "Move \(model.chosenEntries.count) items to the Trash?"),
             isPresented: $confirming, action: .projects,
@@ -284,7 +285,8 @@ struct ProjectsView: View {
             },
             .action(ids.count == 1 ? String(localized: "Choose Rebuildable Data") : String(localized: "Choose Rebuildable Data in \(ids.count) Projects")) {
                 model.chooseRebuildable(in: ids)
-            }
+            },
+            .action(String(localized: "Choose Unused")) { Task { await model.chooseUnused(in: ids) } },
         ]
         if ids.contains(where: { id in model.footprint(id)?.items.contains { $0.entries.contains { model.chosen.contains($0.path) } } == true }) {
             out.append(.action(String(localized: "Clear Choice")) { model.clearChoice(in: ids) })
@@ -461,6 +463,7 @@ struct FootprintBar: View {
 
 struct ProjectDetail: View {
     @Bindable var model: ProjectsModel
+    @AppStorage(UnusedChoice.daysKey) private var unusedDays = UnusedChoice.daysStandard
     let footprint: ProjectFootprint
     let showInDiskMap: () -> Void
 
@@ -545,9 +548,17 @@ struct ProjectDetail: View {
     }
 
     private var chooseRebuildable: some View {
-        Button("Choose Rebuildable") { model.chooseRebuildable(in: [footprint.id]) }
-            .help("Dependencies, build output and caches (tools recreate them), plus folders you added")
-            .fixedSize()
+        HStack(spacing: DS.Space.sm) {
+            Button("Choose Rebuildable") { model.chooseRebuildable(in: [footprint.id]) }
+                .help("Dependencies, build output and caches (tools recreate them), plus folders you added")
+                .fixedSize()
+            let days = UnusedChoice.days(saved: unusedDays)
+            Button("Choose Unused") { Task { await model.chooseUnused(in: [footprint.id], days: days) } }
+                .disabled(model.choosingUnused || model.trashing)
+                .help(UnusedChoice.help(days: days))
+                .accessibilityIdentifier("projects.choose-unused")
+                .fixedSize()
+        }
     }
 
     /// The project's less frequent actions, in one menu.

@@ -11215,6 +11215,82 @@
         }
       }
     },
+    "%@ · no files left" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · keine Dateien mehr"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · sin archivos"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · plus aucun fichier"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · कोई फ़ाइल नहीं बची"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · nessun file rimasto"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · ファイルなし"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 남은 파일 없음"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · geen bestanden meer"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · sem arquivos"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · inga filer kvar"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 无剩余文件"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 無剩餘檔案"
+          }
+        }
+      }
+    },
     "%@ · process %d" : {
       "localizations" : {
         "de" : {
@@ -57917,6 +57993,264 @@
         }
       }
     },
+    "Choose %lld unused items?" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%#@count@"
+          },
+          "substitutions" : {
+            "count" : {
+              "argNum" : 1,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg ungenutztes Objekt auswählen?"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg ungenutzte Objekte auswählen?"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%#@count@"
+          },
+          "substitutions" : {
+            "count" : {
+              "argNum" : 1,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "Choose %arg unused item?"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "Choose %arg unused items?"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%#@count@"
+          },
+          "substitutions" : {
+            "count" : {
+              "argNum" : 1,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "¿Elegir %arg elemento sin usar?"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "¿Elegir %arg elementos sin usar?"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%#@count@"
+          },
+          "substitutions" : {
+            "count" : {
+              "argNum" : 1,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "Choisir %arg élément inutilisé ?"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "Choisir %arg éléments inutilisés ?"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld अप्रयुक्त आइटम चुनें?"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%#@count@"
+          },
+          "substitutions" : {
+            "count" : {
+              "argNum" : 1,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "Scegliere %arg elemento inutilizzato?"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "Scegliere %arg elementi inutilizzati?"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未使用の%lld項目を対象に追加しますか?"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사용하지 않은 항목 %lld개를 선택할까요?"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%#@count@"
+          },
+          "substitutions" : {
+            "count" : {
+              "argNum" : 1,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg ongebruikt onderdeel kiezen?"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg ongebruikte onderdelen kiezen?"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%#@count@"
+          },
+          "substitutions" : {
+            "count" : {
+              "argNum" : 1,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "Escolher %arg item não usado?"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "Escolher %arg itens não usados?"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%#@count@"
+          },
+          "substitutions" : {
+            "count" : {
+              "argNum" : 1,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "Välja %arg oanvänt objekt?"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "Välja %arg oanvända objekt?"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择 %lld 个未使用项？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇 %lld 個未使用項目？"
+          }
+        }
+      }
+    },
     "Choose All Changed On or Before %@" : {
       "localizations" : {
         "de" : {
@@ -59235,6 +59569,158 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "選擇選取的項目"
+          }
+        }
+      }
+    },
+    "Choose Unused" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ungenutzte auswählen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elegir lo no usado"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisir l’inutilisé"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "अप्रयुक्त चुनें"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scegli inutilizzati"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未使用の項目を対象に追加"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사용하지 않은 항목 선택"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kies ongebruikte"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolher Não Usados"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Välj oanvänt"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择未使用项"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇未使用項目"
+          }
+        }
+      }
+    },
+    "Choose Unused in Disk Map and Projects ticks what nothing has opened or changed for this long. Opening counts where Spotlight indexes the files. Kept items are left out, and nothing moves until you review and confirm." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„Ungenutzte auswählen“ in der Festplattenkarte und in Projekte markiert, was so lange nicht geöffnet oder geändert wurde. Geöffnet zählt dort, wo Spotlight die Dateien indexiert. Behaltene Objekte bleiben außen vor, und nichts wird bewegt, bis du prüfst und bestätigst."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elegir lo no usado, en Mapa del disco y Proyectos, marca lo que nada ha abierto ni cambiado durante este tiempo. La apertura cuenta donde Spotlight indexa los archivos. Los elementos conservados quedan fuera y no se mueve nada hasta que revises y confirmes."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisir l’inutilisé, dans Carte du disque et Projets, coche ce que rien n’a ouvert ni modifié pendant cette durée. Une ouverture compte là où Spotlight indexe les fichiers. Les éléments conservés sont exclus, et rien n’est déplacé tant que vous n’avez pas vérifié et confirmé."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "डिस्क मैप और प्रोजेक्ट में \"अप्रयुक्त चुनें\" वह चिह्नित करता है जिसे इतने समय से किसी ने खोला या बदला नहीं है। खोलना वहाँ गिना जाता है जहाँ Spotlight फ़ाइलों को इंडेक्स करता है। रखे गए आइटम छोड़ दिए जाते हैं, और समीक्षा और पुष्टि तक कुछ नहीं ले जाया जाता।"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“Scegli inutilizzati” in Mappa del disco e Progetti spunta ciò che nulla ha aperto o modificato da questo tempo. L’apertura conta dove Spotlight indicizza i file. Gli elementi mantenuti restano esclusi e nulla viene spostato finché non rivedi e confermi."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ディスクマップとプロジェクトの「未使用の項目を対象に追加」は、この期間、何も開いたり変更したりしていない項目にチェックを付けます。開いた記録はSpotlightがファイルをインデックスしている場所でのみ数えられます。残す項目は除外され、確認して確定するまで何も移動されません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "디스크 맵과 프로젝트의 사용하지 않은 항목 선택은 이 기간 동안 아무것도 열거나 변경하지 않은 항목을 체크합니다. 연 기록은 Spotlight가 파일을 색인하는 곳에서만 계산됩니다. 보관 항목은 제외되며, 검토하고 확인하기 전에는 아무것도 이동되지 않습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kies ongebruikte in Schijfkaart en Projecten vinkt aan wat niets zo lang heeft geopend of gewijzigd. Openen telt waar Spotlight de bestanden indexeert. Behouden onderdelen blijven erbuiten en er wordt niets verplaatst totdat je dit bekijkt en bevestigt."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolher Não Usados, no Mapa do Disco e em Projetos, marca o que nada abriu nem alterou por este período. Uma abertura conta onde o Spotlight indexa os arquivos. Itens mantidos ficam de fora, e nada é movido até você revisar e confirmar."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Välj oanvänt i Lagringskarta och Projekt kryssar för det som inget har öppnat eller ändrat på så här lång tid. Öppningar räknas där Spotlight indexerar filerna. Behållna objekt hoppas över, och inget flyttas förrän du granskar och bekräftar."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "磁盘图和项目中的“选择未使用项”会勾选在这段时间内没有被打开或更改过的内容。只有在 Spotlight 为文件建立索引的位置，打开记录才会计入。保留的项目不会被选择，在你检查并确认之前不会移动任何内容。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "磁碟地圖和專案中的「選擇未使用項目」會勾選在這段時間內沒有被打開或更改過的內容。只有在 Spotlight 為檔案建立索引的位置，打開記錄才會計入。保留的項目不會被選擇，在你檢視並確認之前，不會搬移任何項目。"
           }
         }
       }
@@ -62047,6 +62533,82 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "選擇可見的卡片及其大小。拖移列或使用箭頭來更改順序。你的版面會儲存在這部Mac上。"
+          }
+        }
+      }
+    },
+    "Choose what nothing has opened or changed for %@. Change how long in Settings. Nothing moves until you review and confirm." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wählt aus, was %@ lang nicht geöffnet oder geändert wurde. Die Dauer änderst du in den Einstellungen. Nichts wird bewegt, bis du prüfst und bestätigst."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige lo que nada ha abierto ni cambiado en %@. Cambia el tiempo en Ajustes. No se mueve nada hasta que revises y confirmes."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisit ce que rien n’a ouvert ni modifié depuis %@. Modifiez la durée dans Réglages. Rien n’est déplacé tant que vous n’avez pas vérifié et confirmé."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "वह चुनें जिसे %@ से किसी ने खोला या बदला नहीं है। अवधि सेटिंग में बदलें। समीक्षा और पुष्टि तक कुछ नहीं ले जाया जाता।"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sceglie ciò che nulla ha aperto o modificato da %@. Cambia la durata in Impostazioni. Nulla viene spostato finché non rivedi e confermi."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@の間、何も開いたり変更したりしていない項目を対象に追加します。期間は設定で変更できます。確認して確定するまで何も移動されません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 동안 아무것도 열거나 변경하지 않은 항목을 선택합니다. 기간은 설정에서 바꿀 수 있습니다. 검토하고 확인하기 전에는 아무것도 이동되지 않습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kiest wat niets heeft geopend of gewijzigd in %@. Wijzig de duur in Instellingen. Er wordt niets verplaatst totdat je dit bekijkt en bevestigt."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolhe o que nada abriu nem alterou há %@. Mude o período em Ajustes. Nada é movido até você revisar e confirmar."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Väljer det som inget har öppnat eller ändrat på %@. Ändra tiden i Inställningar. Inget flyttas förrän du granskar och bekräftar."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择在 %@ 内没有被打开或更改过的内容。可在设置中更改时长。在你检查并确认之前不会移动任何内容。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇在 %@ 內沒有被打開或更改過的內容。可在設定中更改時長。在你檢視並確認之前，不會搬移任何項目。"
           }
         }
       }
@@ -73377,6 +73939,158 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "關閉這些問題"
+          }
+        }
+      }
+    },
+    "Docker Desktop disk image" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Image von Docker Desktop"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Imagen de disco de Docker Desktop"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Image disque de Docker Desktop"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Docker Desktop की डिस्क इमेज"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Immagine disco di Docker Desktop"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Docker Desktopのディスクイメージ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Docker Desktop 디스크 이미지"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schijfkopie van Docker Desktop"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Imagem de disco do Docker Desktop"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skivavbild för Docker Desktop"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Docker Desktop 磁盘映像"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Docker Desktop 磁碟映像檔"
+          }
+        }
+      }
+    },
+    "Docker Desktop keeps all its images, containers and volumes in this one file. Start Docker Desktop and refresh to choose what to remove, or reclaim space in Docker Desktop's settings." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Docker Desktop speichert alle Images, Container und Volumes in dieser einen Datei. Starte Docker Desktop und aktualisiere die Liste, um auszuwählen, was entfernt werden soll, oder gib Speicherplatz in den Einstellungen von Docker Desktop frei."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Docker Desktop guarda todas sus imágenes, contenedores y volúmenes en este único archivo. Abre Docker Desktop y actualiza la lista para elegir qué eliminar, o libera espacio en los ajustes de Docker Desktop."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Docker Desktop conserve toutes ses images, ses conteneurs et ses volumes dans ce seul fichier. Lancez Docker Desktop et actualisez la liste pour choisir quoi supprimer, ou libérez de l’espace dans les réglages de Docker Desktop."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Docker Desktop अपनी सभी इमेज, कंटेनर और वॉल्यूम इसी एक फ़ाइल में रखता है। क्या हटाना है, यह चुनने के लिए Docker Desktop शुरू करें और सूची रीफ़्रेश करें, या Docker Desktop की सेटिंग्स में जगह खाली करें।"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Docker Desktop conserva tutte le immagini, i container e i volumi in questo unico file. Avvia Docker Desktop e aggiorna l’elenco per scegliere cosa rimuovere, oppure libera spazio nelle impostazioni di Docker Desktop."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Docker Desktopは、すべてのイメージ、コンテナ、ボリュームをこの1つのファイルに保存しています。Docker Desktopを起動して一覧を更新すると、削除するものを選べます。Docker Desktopの設定で領域を空けることもできます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Docker Desktop은 모든 이미지, 컨테이너, 볼륨을 이 파일 하나에 보관합니다. Docker Desktop을 실행하고 새로 고치면 제거할 항목을 선택할 수 있으며, Docker Desktop 설정에서 공간을 확보할 수도 있습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Docker Desktop bewaart al zijn images, containers en volumes in dit ene bestand. Start Docker Desktop en vernieuw de lijst om te kiezen wat je verwijdert, of maak ruimte vrij in de instellingen van Docker Desktop."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Docker Desktop guarda todas as imagens, contêineres e volumes neste único arquivo. Abra o Docker Desktop e atualize a lista para escolher o que remover, ou libere espaço nos ajustes do Docker Desktop."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Docker Desktop sparar alla sina avbilder, containrar och volymer i den här enda filen. Starta Docker Desktop och uppdatera listan för att välja vad som ska tas bort, eller frigör utrymme i Docker Desktops inställningar."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Docker Desktop 将所有镜像、容器和卷都保存在这一个文件中。启动 Docker Desktop 并刷新列表即可选择要移除的内容，也可以在 Docker Desktop 的设置中释放空间。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Docker Desktop 將所有映像檔、容器和卷宗都儲存在這一個檔案中。啟動 Docker Desktop 並重新整理列表即可選擇要移除的項目，也可以在 Docker Desktop 的設定中釋放空間。"
           }
         }
       }
@@ -93160,6 +93874,82 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "映像檔"
+          }
+        }
+      }
+    },
+    "Images, containers and volumes" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Images, Container und Volumes"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Imágenes, contenedores y volúmenes"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Images, conteneurs et volumes"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "इमेज, कंटेनर और वॉल्यूम"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Immagini, container e volumi"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "イメージ、コンテナ、ボリューム"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이미지, 컨테이너, 볼륨"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Images, containers en volumes"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Imagens, contêineres e volumes"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Avbilder, containrar och volymer"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "镜像、容器和卷"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "映像檔、容器和卷宗"
           }
         }
       }
@@ -129344,6 +130134,164 @@
         }
       }
     },
+    "Nothing has opened or changed them for %@. Together they take %@. Anything in a Git or other working copy (except what tools rebuild), hidden items, apps and packages, and what you keep are left out. They're only ticked: look them over before you move them to the Trash." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ lang hat nichts sie geöffnet oder geändert. Zusammen belegen sie %2$@. Alles in einer Git- oder anderen Arbeitskopie (außer dem, was Werkzeuge neu erstellen), versteckte Objekte, Apps und Pakete sowie was du behältst, bleiben außen vor. Sie werden nur markiert: Sieh sie dir an, bevor du sie in den Papierkorb bewegst."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Nothing has opened or changed them for %1$@. Together they take %2$@. Anything in a Git or other working copy (except what tools rebuild), hidden items, apps and packages, and what you keep are left out. They're only ticked: look them over before you move them to the Trash."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nada los ha abierto ni cambiado en %1$@. En total ocupan %2$@. Se dejan fuera los elementos de una copia de trabajo de Git u otra (salvo lo que las herramientas reconstruyen), los elementos ocultos, las apps y los paquetes, y lo que conservas. Solo se marcan: revísalos antes de moverlos a la Papelera."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rien ne les a ouverts ni modifiés depuis %1$@. Ensemble, ils occupent %2$@. Ce qui se trouve dans une copie de travail Git ou autre (sauf ce que les outils reconstruisent), les éléments masqués, les apps et les paquets, ainsi que ce que vous conservez, sont exclus. Ils sont seulement cochés : vérifiez-les avant de les placer dans la Corbeille."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ से इन्हें किसी ने खोला या बदला नहीं है। कुल मिलाकर ये %2$@ लेते हैं। Git या किसी और वर्किंग कॉपी में मौजूद चीज़ें (टूल जिन्हें दोबारा बना लेते हैं उन्हें छोड़कर), छिपे आइटम, ऐप और पैकेज, और जो आप रखते हैं, वे छोड़ दिए जाते हैं। ये केवल चिह्नित होते हैं: रद्दी में ले जाने से पहले इन्हें देख लें।"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nulla li ha aperti o modificati da %1$@. Insieme occupano %2$@. Restano esclusi ciò che si trova in una copia di lavoro Git o di altro tipo (tranne ciò che gli strumenti ricreano), gli elementi nascosti, le app e i pacchetti, e ciò che mantieni. Vengono solo spuntati: controllali prima di spostarli nel Cestino."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@の間、何も開いたり変更したりしていません。合計で%2$@使用しています。Gitなどの作業コピー内の項目(ツールが再生成するものを除く)、隠し項目、アプリとパッケージ、残す項目は除外されます。チェックが付くだけなので、ゴミ箱に移動する前に確認してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 동안 아무것도 이 항목을 열거나 변경하지 않았습니다. 모두 합쳐 %2$@를 차지합니다. Git 등 작업 사본 안의 항목(도구가 다시 만드는 항목 제외), 숨김 항목, 앱과 패키지, 보관 항목은 제외됩니다. 체크만 되므로 휴지통으로 옮기기 전에 살펴보세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Niets heeft ze geopend of gewijzigd in %1$@. Samen nemen ze %2$@ in beslag. Wat in een Git- of andere werkkopie staat (behalve wat tools opnieuw maken), verborgen onderdelen, apps en pakketten, en wat je behoudt, blijven erbuiten. Ze worden alleen aangevinkt: bekijk ze voordat je ze naar de prullenmand verplaatst."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nada os abriu nem alterou há %1$@. Juntos, ocupam %2$@. Ficam de fora o que está em uma cópia de trabalho do Git ou outra (exceto o que as ferramentas recriam), itens ocultos, apps e pacotes, e o que você mantém. Eles só são marcados: revise-os antes de movê-los para o Lixo."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inget har öppnat eller ändrat dem på %1$@. Tillsammans tar de %2$@. Det som ligger i en Git- eller annan arbetskopia (utom det som verktyg återskapar), dolda objekt, appar och paket samt det du behåller hoppas över. De kryssas bara för: titta igenom dem innan du flyttar dem till papperskorgen."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 %1$@ 内没有任何内容打开或更改过它们。它们共占用 %2$@。Git 或其他工作副本中的内容（工具可重建的除外）、隐藏项目、App 和包，以及你保留的项目都不会被选择。它们只会被勾选：移到废纸篓之前请先检查。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 %1$@ 內沒有任何項目打開或更改過它們。它們共佔用 %2$@。Git 或其他工作副本中的內容（工具可重建的除外）、隱藏項目、App 和套件，以及你保留的項目都不會被選擇。它們只會被勾選：丟到垃圾桶之前請先檢視。"
+          }
+        }
+      }
+    },
+    "Nothing here has gone unused for %@." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hier war nichts %@ lang ungenutzt."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aquí no hay nada sin usar desde hace %@."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rien ici n’est inutilisé depuis %@."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "यहाँ %@ से अप्रयुक्त कुछ भी नहीं है।"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Qui niente è inutilizzato da %@."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ここには%@以上使われていない項目はありません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "여기에는 %@ 동안 사용하지 않은 항목이 없습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Niets hier is al %@ ongebruikt."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nada aqui está sem uso há %@."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inget här har varit oanvänt i %@."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这里没有超过 %@ 未使用的内容。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這裡沒有超過 %@ 未使用的內容。"
+          }
+        }
+      }
+    },
     "Nothing in iCloud Drive of 1 MB or more is downloaded to this Mac." : {
       "localizations" : {
         "de" : {
@@ -135130,6 +136078,82 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "單一圓環，中間顯示總計"
+          }
+        }
+      }
+    },
+    "Only a note of an earlier download is left; its files are already gone." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nur ein Hinweis auf einen früheren Download ist übrig; seine Dateien sind schon weg."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Solo queda una nota de una descarga anterior; sus archivos ya no están."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il ne reste qu’une trace d’un ancien téléchargement ; ses fichiers ont déjà disparu."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "पिछले डाउनलोड का सिर्फ़ एक नोट बचा है; उसकी फ़ाइलें पहले ही हट चुकी हैं।"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resta solo una nota di un download precedente; i suoi file non ci sono più."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以前のダウンロードの記録だけが残っています。ファイルはすでにありません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이전 다운로드의 기록만 남아 있습니다. 파일은 이미 없습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alleen een notitie van een eerdere download is over; de bestanden zijn al weg."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Só resta um registro de um download anterior; os arquivos já não existem."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bara en anteckning om en tidigare hämtning finns kvar; filerna är redan borta."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只剩下之前下载的记录，文件已经不在了。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只剩下先前下載的紀錄，檔案已經不在了。"
           }
         }
       }
@@ -174112,6 +175136,82 @@
         }
       }
     },
+    "Spotlight didn't answer in time, so nothing was chosen. Try again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spotlight hat nicht rechtzeitig geantwortet, daher wurde nichts ausgewählt. Versuche es erneut."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spotlight no respondió a tiempo, así que no se eligió nada. Inténtalo de nuevo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spotlight n’a pas répondu à temps, donc rien n’a été choisi. Réessayez."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spotlight ने समय पर जवाब नहीं दिया, इसलिए कुछ नहीं चुना गया। फिर से कोशिश करें।"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spotlight non ha risposto in tempo, quindi non è stato scelto nulla. Riprova."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spotlightが時間内に応答しなかったため、何も対象に追加されませんでした。やり直してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spotlight가 제시간에 응답하지 않아 아무것도 선택되지 않았습니다. 다시 시도하세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spotlight antwoordde niet op tijd, dus er is niets gekozen. Probeer opnieuw."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Spotlight não respondeu a tempo, então nada foi escolhido. Tente novamente."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spotlight svarade inte i tid, så inget valdes. Försök igen."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spotlight 没有及时响应，因此没有选择任何内容。请重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spotlight 沒有及時回應，因此沒有選擇任何項目。請再試一次。"
+          }
+        }
+      }
+    },
     "Spotlight importer" : {
       "localizations" : {
         "de" : {
@@ -200834,6 +201934,82 @@
         }
       }
     },
+    "Unused for" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ungenutzt für"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sin usar durante"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inutilisé depuis"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "इतने समय से अप्रयुक्त"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inutilizzati da"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未使用の期間"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사용하지 않은 기간"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ongebruikt gedurende"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sem uso há"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oanvänt i"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未使用时长"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未使用的時間"
+          }
+        }
+      }
+    },
     "Unused, but tagged: pulled or built again only when it's needed." : {
       "localizations" : {
         "de" : {
@@ -210793,6 +211969,82 @@
         }
       }
     },
+    "Your keep list couldn't be read, so nothing was chosen." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deine Behalten-Liste konnte nicht gelesen werden, daher wurde nichts ausgewählt."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo leer tu lista de elementos conservados, así que no se eligió nada."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre liste des éléments conservés n’a pas pu être lue, donc rien n’a été choisi."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "आपकी रखे गए आइटम की सूची पढ़ी नहीं जा सकी, इसलिए कुछ नहीं चुना गया।"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non è stato possibile leggere l’elenco degli elementi mantenuti, quindi non è stato scelto nulla."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "残す項目のリストを読み込めなかったため、何も対象に追加されませんでした。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "보관 목록을 읽을 수 없어 아무것도 선택되지 않았습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Je lijst met behouden onderdelen kon niet worden gelezen, dus er is niets gekozen."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível ler sua lista de itens mantidos, então nada foi escolhido."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Din lista över behållna objekt kunde inte läsas, så inget valdes."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法读取你的保留列表，因此没有选择任何内容。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法讀取你的保留清單，因此沒有選擇任何項目。"
+          }
+        }
+      }
+    },
     "Your keep lists couldn't be read, so nothing is moved until they can be. Look at Deep Clean's list in Settings and your rules in Projects." : {
       "localizations" : {
         "de" : {
@@ -219531,6 +220783,82 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已還原"
+          }
+        }
+      }
+    },
+    "unused old files folders not opened last used changed days interval Disk Map Projects Spotlight" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ungenutzt alt Dateien Ordner nicht geöffnet zuletzt benutzt geändert Tage Zeitraum Festplattenkarte Projekte Spotlight"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sin usar antiguo archivos carpetas no abierto último uso cambiado días intervalo Mapa del disco Proyectos Spotlight"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "inutilisé ancien fichiers dossiers non ouvert dernière utilisation modifié jours durée Carte du disque Projets Spotlight"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "अप्रयुक्त पुरानी फ़ाइलें फ़ोल्डर नहीं खोला अंतिम उपयोग बदला दिन अवधि डिस्क मैप प्रोजेक्ट Spotlight"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "inutilizzati vecchi file cartelle non aperti ultimo utilizzo modificati giorni intervallo Mappa del disco Progetti Spotlight"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未使用 古い ファイル フォルダ 開いていない 最後に使用 変更 日数 期間 ディスクマップ プロジェクト Spotlight"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사용하지 않음 오래된 파일 폴더 열지 않음 마지막 사용 변경 일 기간 디스크 맵 프로젝트 Spotlight"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ongebruikt oud bestanden mappen niet geopend laatst gebruikt gewijzigd dagen periode Schijfkaart Projecten Spotlight"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "não usados antigos arquivos pastas não abertos último uso alterados dias período Mapa do Disco Projetos Spotlight"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "oanvänt gammalt filer mappar inte öppnat senast använd ändrat dagar intervall Lagringskarta Projekt Spotlight"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未使用 旧 文件 文件夹 未打开 上次使用 更改 天数 时长 磁盘图 项目 Spotlight"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未使用 舊 檔案 檔案夾 未打開 上次使用 更改 天數 時間 磁碟地圖 專案 Spotlight"
           }
         }
       }

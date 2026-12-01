@@ -62,7 +62,7 @@ public struct PathRisk: Sendable, Hashable {
         (.within([".photoslibrary"]),
          PathRisk(level: .caution, reason: String(localized: "A Photos library: every photo, video and edit in it."))),
         (Pattern(anywhere: ["/Downloads/", "/Documents/", "/Desktop/", "/Pictures/", "/Movies/", "/Music/"]),
-         PathRisk(level: .caution, reason: String(localized: "Your own files."))),
+         ownFiles),
         (Pattern(anywhere: ["/Library/Mail/", "/Library/Messages/"]),
          PathRisk(level: .caution, reason: String(localized: "Mail or Messages data."))),
         (Pattern(anywhere: ["/com.docker.docker/Data/vms/"], atEnd: ["/Docker.raw"]),
@@ -83,6 +83,15 @@ public struct PathRisk: Sendable, Hashable {
     }
 
     /// The first rule that matches, if any.
+    static let ownFiles = PathRisk(level: .caution, reason: String(localized: "Your own files."))
+
+    /// Holds something that can't be recreated beyond the user's own files,
+    /// such as keys, a browser profile, a backup or a library.
+    public static func isIrreplaceable(_ path: String) -> Bool {
+        guard let risk = of(path) else { return false }
+        return risk.level == .caution && risk != ownFiles
+    }
+
     public static func of(_ path: String) -> PathRisk? {
         let code = code(of: path)
         return code >= 0 ? rules[Int(code)].risk : nil

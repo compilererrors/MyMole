@@ -830,7 +830,8 @@
     "uninstallConfirmationMovesOnlyOwnedFixtureAndUndoRestoresBytes": "uninstall.confirm-cancel-owned-trash-restore",
     "scanSpeedAccessibilityResetAndPersistence": "settings.scan-speed.accessibility-reset-persistence",
     "resizeReturningToOriginDoesNotClickAndShortDragsDoNotLeakState": "resize.return-and-short-drag-state",
-    "paneFilterFieldsFilterAndKeepTheirText": "pane.filter.type-filter-keep"
+    "paneFilterFieldsFilterAndKeepTheirText": "pane.filter.type-filter-keep",
+    "chooseUnusedFollowsTheSettingAndOnlyTicksRows": "storage.choose-unused.setting-and-ticks"
   },
   "sourcePatterns": {
     "drag": "\\bDragGesture\\s*\\(",

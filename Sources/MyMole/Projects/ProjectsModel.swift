@@ -659,6 +659,65 @@ final class ProjectsModel {
         }
     }
 
+    private(set) var choosingUnused = false
+    @ObservationIgnored var openedSince: UnusedChoice.Opened = UnusedChoice.spotlightOpened
+    /// What Choose Unused found, until the user confirms or cancels.
+    var unusedOffer: UnusedOffer?
+
+    /// Every removable entry in the given projects that the age filter allows and
+    /// nothing keeps. Entries tied by a name alone may be another project's, so they
+    /// are ticked by hand only. What tools rebuild, and what the user blacklisted,
+    /// may go from inside a working copy; the rest only from outside one.
+    private func unusedCandidates(in ids: some Collection<String>) -> [UnusedChoice.Candidate] {
+        ids.compactMap(footprint).flatMap { f in
+            f.items.filter { $0.removable && $0.attribution != .nameMatch }.flatMap { item in
+                eligible(item).map {
+                    UnusedChoice.Candidate(path: $0.path, lastChange: $0.modified, isFolder: $0.isDirectory != false,
+                                           rebuildable: item.category.rebuildable || item.category == .marked)
+                }
+            }
+        }
+    }
+
+    /// Finds the entries nothing has changed or opened for `days` and offers
+    /// them; nothing is ticked until `acceptUnused`.
+    func chooseUnused(in ids: some Collection<String>, days: Int = UnusedChoice.days(), now: Date = Date()) async {
+        guard !trashing, !choosingUnused else { return }
+        let ids = Array(ids)
+        let list = unusedCandidates(in: ids)
+        let cutoff = UnusedChoice.cutoff(days: days, now: now)
+        let openedSince = openedSince
+        choosingUnused = true
+        defer { choosingUnused = false }
+        let found = await Task.detached(priority: .userInitiated) { UnusedChoice.unused(list, since: cutoff, opened: openedSince) }.value
+        guard !trashing else { return }
+        guard let found else {
+            show(Notice(text: UnusedFailure.noAnswer.text, canUndo: false))
+            return
+        }
+        let paths = stillUnused(found, in: ids)
+        guard !paths.isEmpty else {
+            show(Notice(text: String(localized: "Nothing here has gone unused for \(UnusedChoice.daysText(days))."), canUndo: false))
+            return
+        }
+        let picked = Set(paths)
+        let bytes = ids.compactMap(footprint).flatMap { $0.items.flatMap(\.entries) }
+            .filter { picked.contains($0.path) }.reduce(Int64(0)) { $0 + $1.bytes }
+        unusedOffer = UnusedOffer(paths: paths, bytes: bytes, days: days, scope: ids)
+    }
+
+    /// A scan or a rule change since the offer may have replaced or kept some entries.
+    private func stillUnused(_ paths: [String], in ids: [String]) -> [String] {
+        let still = Set(unusedCandidates(in: ids).map(\.path))
+        return paths.filter(still.contains)
+    }
+
+    func acceptUnused(_ offer: UnusedOffer) {
+        defer { unusedOffer = nil }
+        guard !trashing else { return }
+        choose(stillUnused(offer.paths, in: offer.scope))
+    }
+
     func clearChoice(in ids: some Collection<String>) {
         for id in ids {
             guard let f = footprint(id) else { continue }

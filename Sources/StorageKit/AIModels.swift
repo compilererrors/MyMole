@@ -169,11 +169,15 @@ extension DevTools {
             case "spaces": String(localized: "Hugging Face space")
             default: String(localized: "Hugging Face model")
             }
-            let detail = revisions > 1 ? String(localized: "\(kind) · \(revisions) revisions") : kind
+            // Only refs left: the download's files are already gone.
+            let empty = revisions == 0 && (DirectoryListing.names(blobs) ?? []).allSatisfy { $0.hasPrefix(".") }
+            let detail = empty ? String(localized: "\(kind) · no files left")
+                : revisions > 1 ? String(localized: "\(kind) · \(revisions) revisions") : kind
+            let reason = empty ? String(localized: "Only a note of an earlier download is left; its files are already gone.")
+                : trash ? String(localized: "Downloaded again by the program that asks for it. When it was last read doesn't tell whether a program still needs it.")
+                : String(localized: "Remove it with the hf cache command, or by moving its folder to the Trash.")
             out.append(Item(id: "ai.hf." + folder, source: .aiModels, name: repo.name, detail: detail, bytes: AppLeftovers.measure(path),
-                            handling: trash ? .offer : .show,
-                            reason: trash ? String(localized: "Downloaded again by the program that asks for it. When it was last read doesn't tell whether a program still needs it.")
-                                : String(localized: "Remove it with the hf cache command, or by moving its folder to the Trash."),
+                            handling: trash ? .offer : .show, reason: reason,
                             removal: trash ? .trash([path]) : nil, path: path))
             if !unfinished.isEmpty {
                 out.append(Item(id: "ai.hf.incomplete." + folder, source: .aiModels,

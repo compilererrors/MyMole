@@ -124,6 +124,56 @@ struct UIInteractionEndToEndTests {
         print("ui-e2e storage.bars.rank-navigation")
     }
 
+    @Test func chooseUnusedFollowsTheSettingAndOnlyTicksRows() async throws {
+        let files = try EndToEndFixture()
+        let before = try files.contents()
+        let defaults = testDefaults(in: files.root)
+        defaults.set(DiskFolderView.list.rawValue, forKey: "diskMap.folderView")
+        let settings = UIInteractionWindow(UnusedDaysSection().padding(24).defaultAppStorage(defaults), width: 600, height: 240)
+        defer { settings.close() }
+        try await settings.settle()
+        // What a click on the upper arrow ends in: one step up, then the action.
+        // The stepper tracks the pointer in a loop of its own, which posted events don't reach.
+        let stepper = try #require(settings.views(NSStepper.self).first)
+        stepper.doubleValue += stepper.increment
+        try #require(stepper.sendAction(stepper.action, to: stepper.target))
+        settings.settleTracking()
+        #expect(UnusedChoice.days(in: defaults) == 270)
+
+        let day: TimeInterval = 86_400
+        let root = Folder(name: "Map", parent: nil, rootPath: files.home + "/Map")
+        for (name, age) in [("Old", 400.0), ("Middle", 200.0), ("Recent", 3.0)] {
+            let f = Folder(name: name, parent: root)
+            f.ownBytes[.other] = 1 << 20
+            f.latestChange = Date().addingTimeInterval(-age * day)
+            root.subfolders.append(f)
+        }
+        root.finish()
+        let model = StorageModel()
+        model.protections = files.protections
+        model.openedSince = { _, _ in [] }
+        model.present(root, rootPath: root.path, index: ScanIndex(root), large: [], opened: nil)
+        let ui = UIInteractionWindow(InspectorList(model: model).defaultAppStorage(defaults), width: 520, height: 700)
+        defer { ui.close() }
+        try await ui.settle()
+        try #require(try ui.element("disk.choose-unused").accessibilityPerformPress())
+        // Nothing is ticked until the question is answered: Cancel leaves it all as it was.
+        try await files.wait { model.unusedOffer != nil }
+        try await ui.settle()
+        #expect(try ui.element("confirmation.cancel").accessibilityPerformPress())
+        try await files.wait { model.unusedOffer == nil }
+        #expect(model.marked.isEmpty)
+        try #require(try ui.element("disk.choose-unused").accessibilityPerformPress())
+        try await files.wait { model.unusedOffer != nil }
+        try await ui.settle()
+        #expect(try ui.element("confirmation.accept").accessibilityPerformPress())
+        try await files.wait { !model.marked.isEmpty }
+        #expect(Set(model.marked.keys) == [root.path + "/Old"])
+        #expect(model.selection.isEmpty)
+        #expect(try files.contents() == before)
+        print("ui-e2e storage.choose-unused.setting-and-ticks")
+    }
+
     @Test func resizeReturningToOriginDoesNotClickAndShortDragsDoNotLeakState() async throws {
         let files = try EndToEndFixture()
         let state = UIStatusPreferences(defaults: testDefaults(in: files.root))
