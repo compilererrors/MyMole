@@ -1,8 +1,8 @@
 cask "mymole" do
-  version "1.0,59"
-  sha256 "f96b63d9d820c8182a5c16977f7266024f66de5b253e964583b8029f3de1b063"
+  version "1.0,61"
+  sha256 "bca05d439339fa23b26b7e7945b43fac20fab9991b5b9f87a925607c79ee468f"
 
-  url "https://github.com/compilererrors/MyMole/releases/download/v1.0-build59/MyMole-1.0-build59-macOS-arm64.zip"
+  url "https://github.com/compilererrors/MyMole/releases/download/v1.0-build61/MyMole-1.0-build61-macOS-arm64.zip"
   name "MyMole"
   desc "Disk usage analyzer, app uninstaller, and system activity monitor"
   homepage "https://github.com/compilererrors/MyMole"
