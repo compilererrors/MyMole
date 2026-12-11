@@ -2,7 +2,9 @@ import Foundation
 import Synchronization
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
+@testable import StorageCleanup
 
 @Suite struct CleanScannerTests {
     /// A home folder with caches, logs and tool downloads where tools put them.
@@ -135,6 +137,34 @@ import Testing
         #expect(!CleanScanner.isStillCandidate(h + "/Library/Caches/../../Documents", home: h))
         #expect(!CleanScanner.isStillCandidate(h + "/Library/Caches/.DS_Store", home: h))
         #expect(!CleanScanner.isStillCandidate(h + "/Library/Caches/gone", home: h))
+    }
+
+    /// A move asks about one candidate many times with the rules read once.
+    /// The answers are the same, and what is checked about the path itself
+    /// is still checked each time: rules read earlier never let a link, a
+    /// vanished item or another place through.
+    @Test func rulesReadOnceAnswerAsRulesReadEachTime() throws {
+        let box = try home()
+        let h = box.path
+        let targets = CleanRules.targets(home: h)
+        let asked = [
+            "/Library/Caches/com.vendor.Editor", "/.npm/_cacache", "/Library/Containers/com.vendor.Notes/Data/Library/Caches",
+            "/Library/Containers/com.vendor.Notes/Data/Documents", "/Library/Caches/linked", "/Library/Caches",
+            "/Library/Caches/../../Documents", "/Library/Caches/.DS_Store", "/Library/Caches/gone", "/.cache/model-hub",
+        ]
+        for path in asked {
+            #expect(CleanScanner.isStillCandidate(h + path, home: h, targets: targets) == CleanScanner.isStillCandidate(h + path, home: h), "\(path)")
+        }
+        // After the rules were read, the item goes and a link takes its place.
+        let editor = h + "/Library/Caches/com.vendor.Editor"
+        #expect(CleanScanner.isStillCandidate(editor, home: h, targets: targets))
+        let aside = h + "/Library/Caches-aside"
+        try FileManager.default.moveItem(atPath: editor, toPath: aside)
+        #expect(!CleanScanner.isStillCandidate(editor, home: h, targets: targets))
+        try FileManager.default.createSymbolicLink(atPath: editor, withDestinationPath: aside)
+        #expect(!CleanScanner.isStillCandidate(editor, home: h, targets: targets))
+        // No rules given at all means none apply, not every path.
+        #expect(!CleanScanner.isStillCandidate(h + "/.npm/_cacache", home: h, targets: []))
     }
 
     @Test func readsTheNamesOfRunningPrograms() throws {

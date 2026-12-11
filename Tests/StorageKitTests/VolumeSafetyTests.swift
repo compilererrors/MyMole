@@ -2,7 +2,9 @@ import Darwin
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
+@testable import StorageDuplicates
 
 /// Volume boundaries and the places on every disk that are never moved.
 @Suite struct VolumeSafetyTests {

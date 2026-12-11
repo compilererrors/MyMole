@@ -1,10 +1,11 @@
+import MyMoleDesign
 import AppKit
 import StorageKit
+@testable import StorageCore
 import SwiftUI
 import Testing
 
 @testable import MyMole
-@testable import StorageKit
 
 /// Maps to move around in, made in memory: one the size of a real home
 /// folder, and the shapes that are hardest to draw.

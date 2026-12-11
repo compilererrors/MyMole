@@ -3,7 +3,8 @@ import Synchronization
 import Testing
 
 @testable import MyMole
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
 
 @MainActor @Suite struct PlacesModelTests {
     @Test func aSlowDiskNeverBlocksTheActorAndMountChangesAreCoalesced() async throws {

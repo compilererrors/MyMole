@@ -1,3 +1,4 @@
+import MyMoleDesign
 import ImageIO
 import StorageKit
 import SwiftUI
@@ -14,12 +15,12 @@ enum DuplicatesShow: String, CaseIterable, Identifiable {
 struct DuplicatesPane: View {
     let duplicates: DuplicatesModel
     let similar: SimilarModel
-    @AppStorage(DuplicatesShow.key) private var show: DuplicatesShow = .identical
+    @Binding var show: DuplicatesShow
 
     var body: some View {
         switch show {
-        case .identical: DuplicatesView(model: duplicates).task { duplicates.scanIfNeeded() }
-        case .similar: SimilarView(model: similar)
+        case .identical: DuplicatesView(model: duplicates, show: $show).task { duplicates.scanIfNeeded() }
+        case .similar: SimilarView(model: similar, show: $show)
         }
     }
 }
@@ -27,12 +28,20 @@ struct DuplicatesPane: View {
 /// The switch between the two, in the toolbar of either.
 extension DuplicatesShow {
     /// Identical Files or Similar Photos, centred in the toolbar of both;
-    /// `DuplicatesPane` follows the saved choice.
-    static var picker: PaneTool {
-        let saved = Binding<DuplicatesShow>(
-            get: { UserDefaults.standard.string(forKey: key).flatMap(DuplicatesShow.init(rawValue:)) ?? .identical },
-            set: { UserDefaults.standard.set($0.rawValue, forKey: key) })
-        return PaneTool.choice("duplicates.show", "Show", selection: saved, options: allCases.map { ($0, $0.title) })
+    /// the commands and the pane follow the same choice.
+    static func picker(_ selection: Binding<Self>) -> PaneTool {
+        PaneTool.choice("duplicates.show", "Show", selection: selection, options: allCases.map { ($0, $0.title) })
+    }
+
+    @MainActor func undoAction(identical: DuplicatesModel, similar: SimilarModel) -> (@MainActor @Sendable () -> Void)? {
+        switch self {
+        case .identical:
+            guard identical.canUndo else { return nil }
+            return { _ = identical.undoTrash() }
+        case .similar:
+            guard similar.canUndo else { return nil }
+            return { _ = similar.undoTrash() }
+        }
     }
 }
 
@@ -41,13 +50,38 @@ extension DuplicatesShow {
 /// most pixels, is listed first, and one picture always stays.
 struct SimilarView: View {
     @Bindable var model: SimilarModel
+    @Binding var show: DuplicatesShow
     @State private var confirming = false
     @AppStorage("similar.filter") private var query = ""
-    @State private var filtered = OffMain<[SimilarGroup]>([])
+    @State private var filtered = OffMain<Listed>(Listed())
+
+    /// The groups matching the filter with their table rows and the paths
+    /// of their pictures, worked out off the main thread once per change of
+    /// the groups or the filter. The body reads them as they are: a
+    /// selection change or a tick builds no row, and the table is handed
+    /// the rows it already shows.
+    struct Listed: Sendable {
+        var groups: [SimilarGroup] = []
+        var rows: [FileRow] = []
+        var paths = Set<String>()
+    }
+
+    private var listed: Listed { model.groups.isEmpty ? Listed() : filtered.value }
 
     private struct FilterKey: Equatable {
         let groups: [SimilarGroup]
         let query: String
+    }
+
+    nonisolated static func listed(_ groups: [SimilarGroup]) -> Listed {
+        Listed(
+            groups: groups,
+            rows: groups.map { g in
+                FileRow(
+                    id: g.id, name: g.best?.name ?? "", size: g.best?.bytes ?? 0, freeable: g.spare, items: g.images.count, symbol: "photo.on.rectangle",
+                    subtitle: String(localized: "\(g.images.count) pictures"))
+            },
+            paths: Set(groups.flatMap { $0.images.map(\.path) }))
     }
 
     nonisolated static func matching(_ groups: [SimilarGroup], query: String) -> [SimilarGroup] {
@@ -80,11 +114,11 @@ struct SimilarView: View {
             }
             .animation(Motion.content, value: model.groups.isEmpty)
         }
-        .dsBottom(showing: !model.chosen.isEmpty) {
+        .dsBottom(showing: !model.chosen.isEmpty, feedback: model.notice?.text) {
             DSActionBar {
                 DSText(
                     String(localized: "\(model.chosen.count.formatted()) chosen · \(ByteSize.format(model.chosenBytes))")
-                        + DSFilterField.hiddenNote(chosen: model.chosen, shown: Set(filtered.value.flatMap { $0.images.map(\.path) })),
+                        + DSFilterField.hiddenNote(chosen: model.chosen, shown: filtered.value.paths),
                     .lead)
             } trailing: {
                 Button("Unchoose All") { model.chosen = [] }
@@ -95,11 +129,11 @@ struct SimilarView: View {
             }
         } toast: {
             if let n = model.notice {
-                DSUndoToast(text: n.text, canUndo: n.canUndo, undo: { model.undoTrash() }, dismiss: { model.dismissNotice() })
+                DSUndoToast(text: n.text, canUndo: n.canUndo, undo: { model.undoTrash(run: n.undoRunID) }, dismiss: { model.dismissNotice() })
             }
         }
         .paneToolbar("Duplicates", subtitle: "Pictures that look alike in your own folders") {
-            DuplicatesShow.picker
+            DuplicatesShow.picker($show)
             if model.scanning {
                 PaneTool.button("similar.scan", "Stop", symbol: "stop.fill", help: "Stop searching; the last complete result stays") { model.stop() }
             } else {
@@ -118,7 +152,7 @@ struct SimilarView: View {
         ) { model.trashChosen() }
         .task(id: FilterKey(groups: model.groups, query: query)) {
             let (groups, query) = (model.groups, query)
-            await filtered.update(count: groups.reduce(0) { $0 + $1.images.count }) { Self.matching(groups, query: query) }
+            await filtered.update(count: groups.reduce(0) { $0 + $1.images.count }) { Self.listed(Self.matching(groups, query: query)) }
         }
     }
 
@@ -128,16 +162,16 @@ struct SimilarView: View {
                 ByteSize.format(model.spareBytes),
                 "in \(model.groups.count) groups of pictures that look alike")
         } actions: {
-            DSControlField("Filter photo groups") {
+            DSControlField("Filter photo groups", kind: .search) {
                 DSFilterField(String(localized: "Filter by name or folder"), text: $query, conditions: true).frame(minWidth: 180, idealWidth: 280, maxWidth: .infinity)
             }
-            DSControlField("Choose pictures for removal") {
+            DSControlField("Choose pictures for removal", kind: .selfLabelled) {
                 Button("Choose All but the Best") {
-                    let shown = Set(filtered.value.map(\.id))
+                    let shown = Set(filtered.value.groups.map(\.id))
                     let selected = model.selection.intersection(shown)
                     model.chooseAllButBest(in: selected.isEmpty ? shown : selected)
                 }
-                .disabled(filtered.value.isEmpty || filtered.working)
+                .disabled(filtered.value.groups.isEmpty || filtered.working)
                 .help(
                     "In the selected visible groups, or all visible groups when none is selected: every picture but the one with the most pixels"
                 )
@@ -148,6 +182,9 @@ struct SimilarView: View {
                 DSRunningCapsule(text: String(localized: "Looking at pictures"), since: model.startedAt)
                 if let s = model.step, s.total > 0 { DSScanProgress(fraction: Double(s.done) / Double(s.total)) }
                 DSStripButton("Stop", symbol: "stop.fill") { model.stop() }
+            } else if model.canStopMove || model.moveStopping {
+                TrashMoveStatus(progress: model.moveProgress, stopping: model.moveStopping, canStop: model.canStopMove,
+                                id: "similar", stop: model.stopMove)
             } else if let at = model.scannedAt {
                 DSCapsule("Searched \(at.formatted(.relative(presentation: .named)))", symbol: "clock")
             }
@@ -155,9 +192,9 @@ struct SimilarView: View {
                 .help(
                     "The Photos library is left alone: remove pictures there in Photos. Nothing leaves the Mac; pictures are compared by a small fingerprint made here."
                 )
-            if model.truncated {
+            if model.truncated, let limit = model.pictureLimit {
                 DSCapsule(
-                    "Only the first \(SimilarImages.limit.formatted()) pictures were looked at", symbol: "exclamationmark.triangle.fill",
+                    "Only the first \(limit.formatted()) pictures were looked at", symbol: "exclamationmark.triangle.fill",
                     tint: .orange)
             }
             if !model.unreadable.isEmpty {
@@ -177,11 +214,7 @@ struct SimilarView: View {
 
     private var groups: some View {
         FileTable(
-            rows: (model.groups.isEmpty ? [] : filtered.value).map { g in
-                FileRow(
-                    id: g.id, name: g.best?.name ?? "", size: g.best?.bytes ?? 0, freeable: g.spare, items: g.images.count, symbol: "photo.on.rectangle",
-                    subtitle: String(localized: "\(g.images.count) pictures"))
-            },
+            rows: listed.rows,
             columns: [.name, .freeable, .items],
             titles: [.items: String(localized: "Pictures")],
             autosave: "similar.groups",
@@ -191,8 +224,8 @@ struct SimilarView: View {
             onOpen: { ids in FileActions.reveal(pathsInGroups(ids)) },
             menu: { ids in FileActions.menu(pathsInGroups(ids), canOpen: false) },
             filePaths: pathsInGroups)
-        .dsEmptyOverlay(showing: filtered.value.isEmpty || model.groups.isEmpty) {
-            if !model.groups.isEmpty, filtered.value.isEmpty, !filtered.working {
+        .dsEmptyOverlay(showing: filtered.value.groups.isEmpty || model.groups.isEmpty) {
+            if !model.groups.isEmpty, filtered.value.groups.isEmpty, filtered.settled, !filtered.working {
                 ContentUnavailableView.search(text: query)
             } else if model.groups.isEmpty {
                 if model.scanning {

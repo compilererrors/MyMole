@@ -1,6 +1,7 @@
+import MyMoleDesign
 import Foundation
 import StorageKit
-import SwiftUI
+import Observation
 
 /// State of the Startup Items pane: the launch agents and daemons found, and
 /// the plug-ins in the Library,
@@ -12,10 +13,7 @@ import SwiftUI
 final class StartupModel {
     static let source = CleanupSource.startup.rawValue
 
-    struct Notice: Equatable {
-        let text: String
-        let canUndo: Bool
-    }
+    typealias Notice = TrashNotice
 
     private(set) var items: [StartupItem] = []
     private(set) var unreadable: [String] = []
@@ -23,7 +21,13 @@ final class StartupModel {
     private(set) var broken: [String] = []
     private(set) var loading = false
     private(set) var loadedAt: Date?
-    private(set) var notice: Notice?
+    private let removal = TrashFlow<Run>()
+    var moveStopping: Bool { removal.moveStopping }
+    var moveProgress: (done: Int, total: Int)? { removal.moveProgress }
+    var canStopMove: Bool { trashing && removal.canStopMove }
+    /// Ends the move before its next item. What already moved can be undone.
+    func stopMove() { removal.stopMove() }
+    var notice: Notice? { removal.notice }
     var chosen = Set<String>()
     var selection = Set<String>()
     /// What the user keeps elsewhere: Deep Clean's keep list and the paths
@@ -31,16 +35,18 @@ final class StartupModel {
     var protections: UserProtections = .live { didSet { keep = SharedKeep(protections: protections) } }
     private(set) var keep = SharedKeep(protections: .live)
 
-    private struct Run: UndoableRun {
-        let id: UUID
-        var records: [TrashRecord]
-        var items: [StartupItem]
-    }
+    private typealias Run = FileTrashRun<StartupItem>
 
-    private var shelf = UndoShelf<Run>()
-    private(set) var trashing = false
+    private(set) var trashing: Bool {
+        get { removal.isRunning }
+        set { removal.isRunning = newValue }
+    }
     /// The running load, move or Undo, so a caller can wait for it.
-    private(set) var job: Task<Void, Never>?
+    private(set) var job: Task<Void, Never>? {
+        get { removal.job }
+        set { removal.job = newValue }
+    }
+    let fileScans = FileScanJobs()
 
     private let home: String
     private let root: String
@@ -48,9 +54,13 @@ final class StartupModel {
     private let trash: TrashBackend
     /// Hears when a keep list is saved anywhere, to mark what's kept at once.
     @ObservationIgnored private var keepWatch: NSObjectProtocol?
-    var jobs: TrashJobs = .shared
+    var jobs: TrashJobs {
+        get { removal.jobs }
+        set { removal.jobs = newValue }
+    }
 
-    init(home: String = Home.path, root: String = "", logURL: URL = CleanupLog.defaultURL, trash: TrashBackend = .live) {
+    init(home: String = Home.path, root: String = "", logURL: URL = CleanupLog.defaultURL, trash: TrashBackend = .live, edition: Edition = .current) {
+        readLive = { edition.readsLaunchd ? LaunchdStatus.loaded() : nil }
         self.home = home
         self.root = root
         self.logURL = logURL
@@ -94,14 +104,13 @@ final class StartupModel {
             await reloadKept()
             await refreshLive()
         }
+        fileScans.track(job)
     }
 
     /// What launchd has loaded now, by label; nil when it couldn't be asked
     /// (the App Sandbox can't). Only the user's own session is seen.
     private(set) var live: [String: LaunchdStatus.State]?
-    @ObservationIgnored var readLive: @Sendable () -> [String: LaunchdStatus.State]? = {
-        Edition.current.isSandboxed ? nil : LaunchdStatus.loaded()
-    }
+    @ObservationIgnored var readLive: @Sendable () -> [String: LaunchdStatus.State]?
     @ObservationIgnored private var liveRevision: UInt64 = 0
 
     /// Session status changes independently of the launch files. Never reload choices
@@ -140,7 +149,7 @@ final class StartupModel {
     }
 
     /// The user's own agents whose program is gone: nothing can start them.
-    func chooseLeftovers() { choose(items.filter(\.programMissing).map(\.path)) }
+    func chooseLeftovers(in listed: [StartupItem]) { choose(listed.filter(\.programMissing).map(\.path)) }
 
     // MARK: Keep
 
@@ -178,8 +187,8 @@ final class StartupModel {
         return nil
     }
 
-    var canUndo: Bool { !(shelf.latest?.records.isEmpty ?? true) && !trashing }
-    func canUndo(run id: UUID) -> Bool { !(shelf.run(id)?.records.isEmpty ?? true) && !trashing }
+    var canUndo: Bool { removal.canUndo() }
+    func canUndo(run id: UUID) -> Bool { removal.canUndo(id) }
 
     /// Moves the chosen agents' files to the Trash, each checked again
     /// right before it moves. A job that's running keeps running until the
@@ -196,19 +205,20 @@ final class StartupModel {
         trashing = true
         liveRevision &+= 1
         job = Task {
-            let outcome = await jobs.perform(.moveToTrash) { job in
-                job.moveToTrash(picked.map(\.path), through: TrashGate(still: { StartupItems.isStillRemovable($0, home: home) || Plugins.isStillRemovable($0, home: home) }, protections: kept), backend: backend)
-            }
+            let gate = TrashGate(still: {
+                StartupItems.isStillRemovable($0, home: home) || Plugins.isStillRemovable($0, home: home)
+            }, protections: kept)
+            let outcome = await removal.move(picked.map(\.path), gate: gate, backend: backend)
             trashing = false
             let moved = Set(outcome.moved.map(\.original.path))
             let gone = picked.filter { moved.contains($0.path) }
             items.removeAll { moved.contains($0.path) }
             chosen.subtract(picked.map(\.path))
             let record = CleanupRecord(source: Self.source, items: gone.count, bytes: gone.reduce(0) { $0 + $1.bytes }, failed: outcome.failed.count)
-            if !outcome.moved.isEmpty { shelf.add(Run(id: record.id, records: outcome.moved, items: gone)) }
+            if !outcome.moved.isEmpty { removal.shelf.add(Run(id: record.id, records: outcome.moved, items: gone)) }
             CleanupLog.submit(record, to: logURL)
             var text = gone.isEmpty
-                ? String(localized: "Nothing was moved")
+                ? nothingMoved(outcome.failed)
                 : String(localized: "Moved \(gone.count) startup items to the Trash. It takes effect at the next login")
             if picked.count > gone.count { text += String(localized: " · \(picked.count - gone.count) left alone") }
             show(Notice(text: text, canUndo: !gone.isEmpty))
@@ -216,45 +226,28 @@ final class StartupModel {
     }
 
     /// Puts a move back: the one of history record `id`, or the latest.
-    func undoTrash(run id: UUID? = nil) {
-        guard !trashing, let run = id.flatMap(shelf.run) ?? shelf.latest, !run.records.isEmpty else { return }
+    @discardableResult
+    func undoTrash(run id: UUID? = nil) -> Task<Void, Never>? {
+        guard !trashing, let run = removal.runToRestore(id) else { return nil }
         trashing = true
         liveRevision &+= 1
         job = Task {
-            let failedRecords = await jobs.perform(.putBack) { $0.putBack(run.records) }
+            let result = await removal.restoreFiles(run, path: \.path, bytes: \.bytes, logURL: logURL)
             trashing = false
-            let failed = Set(failedRecords.map(\.original.path))
-            let back = run.items.filter { !failed.contains($0.path) }
-            CleanupLog.submitRestore(run.id, restored: back.count, bytes: back.reduce(0) { $0 + $1.bytes }, failed: failed.count, in: logURL)
-            // What couldn't come back stays ready for another try.
-            if failed.isEmpty {
-                shelf.remove(run.id)
-            } else {
-                shelf.update(run.id) {
-                    $0.records = failedRecords
-                    $0.items = run.items.filter { failed.contains($0.path) }
-                }
-            }
             show(Notice(
-                text: failed.isEmpty
-                    ? String(localized: "Restored \(back.count) startup items")
-                    : String(localized: "Restored \(back.count); \(failed.count) couldn't be put back. Undo tries those again."),
-                canUndo: !failed.isEmpty))
+                text: result.failedCount == 0
+                    ? String(localized: "Restored \(result.restored.count) startup items")
+                    : TrashNotice.partialRestore(restored: result.restored.count, failed: result.failedCount),
+                canUndo: result.failedCount > 0,
+                undoTarget: result.failedCount > 0 ? .run(run.id) : nil))
             load()
         }
+        return job
     }
 
-    /// A notice with Undo stays until it's used, closed or replaced; any
-    /// other passes after a few seconds.
-    private func show(_ n: Notice) {
-        withAnimation(Motion.snappy) { notice = n }
-        guard !n.canUndo else { return }
-        Task {
-            try? await Task.sleep(for: .seconds(4))
-            guard notice == n else { return }
-            withAnimation(Motion.snappy) { notice = nil }
-        }
+    private func show(_ notice: Notice) {
+        removal.show(notice)
     }
 
-    func dismissNotice() { withAnimation(Motion.snappy) { notice = nil } }
+    func dismissNotice() { removal.dismissNotice() }
 }

@@ -1,3 +1,4 @@
+import MyMoleDesign
 import StorageKit
 import SwiftUI
 
@@ -22,11 +23,11 @@ struct DeepCleanView: View {
             Divider()
             table
         }
-        .dsBottom(showing: !model.chosen.isEmpty) {
+        .dsBottom(showing: !model.chosen.isEmpty, feedback: model.notice?.text) {
             actionBar
         } toast: {
             if let n = model.notice {
-                DSUndoToast(text: n.text, canUndo: n.canUndo, undo: { model.undoTrash() }, dismiss: { model.dismissNotice() })
+                DSUndoToast(text: n.text, canUndo: n.canUndo, undo: { model.undoTrash(run: n.undoRunID) }, dismiss: { model.dismissNotice() })
             }
         }
         .paneToolbar("Deep Clean", subtitle: "Caches, logs and tool downloads that rebuild themselves") { tools }
@@ -86,12 +87,12 @@ struct DeepCleanView: View {
                 DSMetric(fmt(model.totalBytes), "found in \(model.candidates.count) items")
             }
         } actions: {
-            DSControlField("Filter results") {
+            DSControlField("Filter results", kind: .search) {
                 DSFilterField(String(localized: "Filter by name or folder"), text: $query, conditions: true)
                     .frame(minWidth: 180, idealWidth: 280, maxWidth: .infinity)
                     .disabled(listed.isEmpty)
             }
-            DSControlField("Choose for removal") {
+            DSControlField("Choose for removal", kind: .selfLabelled) {
                 Menu("Choose Items…") {
                     Button("Choose Safe Items") { model.chooseSafe() }
                     Button("Choose Everything") { model.choose(model.candidates.map(\.path)) }
@@ -116,7 +117,8 @@ struct DeepCleanView: View {
                 }
                 DSStripButton("Stop", symbol: "stop.fill") { model.stop() }
             } else if model.trashing {
-                DSRunningCapsule(text: "Moving to the Trash", since: nil)
+                TrashMoveStatus(progress: model.moveProgress, stopping: model.moveStopping, canStop: model.canStopMove,
+                                id: "deep-clean", stop: model.stopMove)
             } else if model.lookingInTemporary {
                 DSRunningCapsule(text: "Updating the list", since: nil)
                 DSStripButton("Stop", symbol: "stop.fill") { model.stop() }
@@ -217,7 +219,7 @@ struct DeepCleanView: View {
             marks: showsPreview ? nil : model.chosen,
             onToggleMark: { model.toggle($0) },
             onOpen: { FileActions.reveal($0) },
-            onMark: { model.choose($0) },
+            onMark: showsPreview ? nil : { model.choose($0) },
             onSetMarks: { paths, checked in
                 guard !model.trashing else { return }
                 if checked { model.choose(paths) } else { model.chosen.subtract(paths) }
@@ -347,3 +349,40 @@ extension CleanCategory {
 }
 
 private func fmt(_ b: Int64) -> String { ByteCountFormatter.string(fromByteCount: b, countStyle: .file) }
+
+extension PaneDescriptor {
+    static let clean = Self(
+        title: { String(localized: "Deep Clean") }, symbol: "sparkles", shortcut: "2", needsDiskAccess: true, hasSearch: true,
+        fileModels: { [$0.deepClean] },
+        busy: { $0.deepClean.scanning || $0.deepClean.trashing },
+        scannedAt: { $0.deepClean.scannedAt },
+        scanState: { app in
+            let model = app.deepClean
+            return resultState(running: model.scanning, scannedAt: model.scannedAt,
+                               partial: !model.unreadablePlaces.isEmpty || model.candidates.contains(where: \.incomplete))
+        },
+        found: { $0.deepClean.totalBytes }, notificationOrder: 1, menuBarOrder: 0,
+        dashboardFinds: { app in
+            let model = app.deepClean
+            let (candidates, keep, keptInProjects) = (model.candidates, model.keep, model.keptInProjects)
+            return DashboardFindSource(revision: model.dashboardRevision, count: candidates.count) {
+                candidates.compactMap { candidate in
+                    guard !keep.protects(candidate.path), !keptInProjects.protects(candidate.path) else { return nil }
+                    return Find(pane: .clean, path: candidate.path, name: candidate.name, bytes: candidate.bytes)
+                }
+            }
+        },
+        selectFind: { $0.deepClean.selection = [$1] },
+        smartScan: .init(order: 0, job: { app, background, _ in
+            let model = app.deepClean
+            return .init(start: {
+                if !model.scanning { model.scan(background: background) }
+            }, wait: { await model.scanJob?.value })
+        }, stop: { $0.deepClean.stop() }),
+        refresh: { app, access in
+            (String(localized: "Scan Again"), scanBlocker(access, busy: app.deepClean.scanning), { @MainActor in app.deepClean.scan() })
+        },
+        undo: { trashUndo($0.deepClean) },
+        view: { app in AnyView(DeepCleanView(model: app.deepClean, openSystemClean: { app.pane = .systemClean })) }
+    )
+}

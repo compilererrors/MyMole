@@ -2,7 +2,10 @@ import Darwin
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
+@testable import StorageAppRules
+@testable import StorageCleanup
 
 /// Randomized checks of the rules every destructive flow relies on. Each
 /// run is seeded, so a failure names the seed that reproduces it. Trees are

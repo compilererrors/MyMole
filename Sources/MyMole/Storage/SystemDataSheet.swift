@@ -1,3 +1,4 @@
+import MyMoleDesign
 import AppKit
 import StorageKit
 import SwiftUI
@@ -51,7 +52,12 @@ struct SystemDataSheet: View {
                 .keyboardShortcut(.cancelAction)
         }
         .status {
-            if !done { Label { DSText("Measuring…", .lead) } icon: { PulseDot() } }
+            if !done {
+                HStack(spacing: DS.Space.md) {
+                    Label { DSText("Measuring…", .lead, lines: 1) } icon: { PulseDot() }
+                    DSItemProgress(done: measured.count, total: places.count)
+                }
+            }
         }
         .task { await measure() }
         .onDisappear { progress.cancel() }

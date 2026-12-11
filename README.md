@@ -11,9 +11,9 @@ system activity. Scans do not delete files.
 
 Requires **macOS 26 or later**. The interface is in English, Simplified and
 Traditional Chinese, Dutch, French, German, Hindi, Italian, Japanese, Korean,
-Brazilian Portuguese, Spanish and Swedish. It follows your Mac's language, or
-the one you choose in Settings. Numbers, sizes and dates follow your system's
-locale.
+Polish, Brazilian Portuguese, Spanish, Swedish, Turkish and Vietnamese. It
+follows your Mac's language, or the one you choose in Settings. Numbers, sizes
+and dates follow your system's locale.
 
 All screenshots below show fictional apps, files, projects, cleanup history and
 system readings.

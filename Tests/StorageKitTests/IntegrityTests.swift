@@ -1,8 +1,11 @@
+import TestSupport
 import Darwin
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
+@testable import StorageDuplicates
 
 /// After every command that moves or changes files, each byte and what
 /// belongs with it is checked, not only that a name is there: what moved

@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
-import StorageKit
+import StorageCore
+import StorageAppRules
 
 /// Stops only active per-user agents whose plist, executable and launchd PID
 /// all belong to the exact app being uninstalled. Never signals arbitrary PIDs,

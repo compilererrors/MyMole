@@ -1,3 +1,4 @@
+import MyMoleDesign
 import StorageKit
 import SwiftUI
 
@@ -7,7 +8,10 @@ import SwiftUI
 /// of every group always stays.
 struct DuplicatesView: View {
     @Bindable var model: DuplicatesModel
+    @Binding var show: DuplicatesShow
     @State private var confirming = false
+    /// What the question before a move says, put together as it's asked.
+    @State private var confirmation = ""
     @State private var sharing = false
     /// Kept between panes and launches.
     @AppStorage("duplicates.filter") private var query = ""
@@ -33,7 +37,7 @@ struct DuplicatesView: View {
             }
             .animation(Motion.content, value: model.displayGroups.isEmpty)
         }
-        .dsBottom(showing: !model.chosen.isEmpty) {
+        .dsBottom(showing: !model.chosen.isEmpty, feedback: model.notice?.text) {
             DSActionBar {
                 DSText("\(model.chosen.count.formatted()) chosen · \(fmt(model.chosenBytes))", .lead)
             } trailing: {
@@ -41,14 +45,17 @@ struct DuplicatesView: View {
                 Button("Share Storage…") { sharing = true }
                     .disabled(model.trashBlocker != nil)
                     .help(model.trashBlocker ?? String(localized: "Keep every file, and let the chosen copies take no space of their own: each becomes a clone of the copy that stays"))
-                Button("Move to Trash…") { confirming = true }
-                    .primaryAction()
-                    .disabled(model.trashBlocker != nil)
-                    .help(model.trashBlocker ?? String(localized: "Move the chosen copies to the Trash"))
+                Button("Move to Trash…") {
+                    confirmation = confirmationMessage
+                    confirming = true
+                }
+                .primaryAction()
+                .disabled(model.trashBlocker != nil)
+                .help(model.trashBlocker ?? String(localized: "Move the chosen copies to the Trash"))
             }
         } toast: {
             if let n = model.notice {
-                DSUndoToast(text: n.text, canUndo: n.canUndo, undo: { model.undoTrash() }, dismiss: { model.dismissNotice() })
+                DSUndoToast(text: n.text, canUndo: n.canUndo, undo: { model.undoTrash(run: n.undoRunID) }, dismiss: { model.dismissNotice() })
             }
         }
         .paneToolbar("Duplicates", subtitle: "Files with the same content in your own folders") { tools }
@@ -56,7 +63,7 @@ struct DuplicatesView: View {
             String(localized: "Move \(model.chosen.count) copies to the Trash?"),
             isPresented: $confirming, action: .duplicates,
             big: ConfirmationSettings.isBig(bytes: model.chosenBytes, count: model.chosen.count),
-            message: confirmationMessage
+            message: confirmation
         ) { model.trashChosen() }
         .sheet(isPresented: $sharing) { ShareStorageSheet(model: model) }
     }
@@ -78,7 +85,7 @@ struct DuplicatesView: View {
     }
 
     @PaneToolsBuilder private var tools: [PaneTool] {
-        DuplicatesShow.picker
+        DuplicatesShow.picker($show)
         PaneTool.menu("duplicates.folders", "Searched Folders", symbol: "folder", help: "The folders searched for duplicates") {
             Section("Looking in") {
                 ForEach(model.roots, id: \.self) { root in
@@ -100,12 +107,12 @@ struct DuplicatesView: View {
             DSMetric(
                 fmt(model.spareBytes), "in spare copies of \(model.displayGroups.count) files")
         } actions: {
-            DSControlField("Filter duplicate groups") {
+            DSControlField("Filter duplicate groups", kind: .search) {
                 DSFilterField(String(localized: "Filter by name or folder"), text: $query, conditions: true)
                     .frame(minWidth: 180, idealWidth: 280, maxWidth: .infinity)
                     .disabled(model.displayGroups.isEmpty)
             }
-            DSControlField("Choose copies for removal") {
+            DSControlField("Choose copies for removal", kind: .selfLabelled) {
                 Menu("Choose Copies") {
                     Button("All but the Newest") { model.chooseAll(keeping: .newest) }
                     Button("All but the Oldest") { model.chooseAll(keeping: .oldest) }
@@ -123,6 +130,9 @@ struct DuplicatesView: View {
                 if model.groups.isEmpty, !model.preview.isEmpty {
                     DSCapsule("Results so far · choosing is available when the search finishes", symbol: "eye")
                 }
+            } else if model.canStopMove || model.moveStopping {
+                TrashMoveStatus(progress: model.moveProgress, stopping: model.moveStopping, canStop: model.canStopMove,
+                                id: "duplicates", stop: model.stopMove)
             } else if let at = model.scannedAt {
                 DSCapsule("Searched \(at.formatted(.relative(presentation: .named)))", symbol: "clock")
             }
@@ -195,22 +205,35 @@ struct DuplicatesView: View {
 
     // MARK: Lists
 
-    /// The groups matching the filter, worked out off the main thread.
-    @State private var filtered = OffMain<[DuplicateGroup]>([])
-    private var shown: [DuplicateGroup] { model.displayGroups.isEmpty ? [] : filtered.value }
+    /// The groups matching the filter with their table rows, worked out off
+    /// the main thread once per change of the groups or the filter. The body
+    /// reads them as they are: a selection change or a tick builds no row,
+    /// and the table is handed the rows it already shows.
+    struct Listed: Sendable {
+        var groups: [DuplicateGroup] = []
+        var rows: [FileRow] = []
+    }
+
+    @State private var filtered = OffMain<Listed>(Listed())
+    private var listed: Listed { model.displayGroups.isEmpty ? Listed() : filtered.value }
+    private var shown: [DuplicateGroup] { listed.groups }
 
     private struct FilterKey: Equatable {
         let groups: [DuplicateGroup]
         let query: String
     }
 
+    nonisolated static func listed(_ groups: [DuplicateGroup]) -> Listed {
+        Listed(groups: groups, rows: groups.map { g in
+            FileRow(
+                id: g.id, name: g.files[0].name, size: g.bytes, freeable: g.spare, items: g.files.count, symbol: "doc.on.doc",
+                subtitle: String(localized: "\(g.files.count) copies · \(folders(g))"))
+        })
+    }
+
     private var groups: some View {
         FileTable(
-            rows: shown.map { g in
-                FileRow(
-                    id: g.id, name: g.files[0].name, size: g.bytes, freeable: g.spare, items: g.files.count, symbol: "doc.on.doc",
-                    subtitle: String(localized: "\(g.files.count) copies · \(folders(g))"))
-            },
+            rows: listed.rows,
             columns: [.name, .freeable, .items, .size],
             hiddenByDefault: [.size],
             titles: [.items: String(localized: "Copies"), .size: String(localized: "Each")],
@@ -225,15 +248,15 @@ struct DuplicatesView: View {
             let (groups, query) = (model.displayGroups, query)
             let search = TextQuery(query)
             await filtered.update(count: groups.count) {
-                search.isEmpty ? groups : groups.filter { g in
+                Self.listed(search.isEmpty ? groups : groups.filter { g in
                     g.files.contains {
                         search.matches(texts: [$0.name, $0.path], facts: SearchQuery.facts(path: $0.path, size: g.length, modified: $0.modified, isFolder: false))
                     }
-                }
+                })
             }
         }
         .dsEmptyOverlay(showing: shown.isEmpty || model.displayGroups.isEmpty) {
-            if !model.displayGroups.isEmpty, shown.isEmpty, !filtered.working {
+            if !model.displayGroups.isEmpty, shown.isEmpty, filtered.settled, !filtered.working {
                 ContentUnavailableView.search(text: query)
             } else if model.displayGroups.isEmpty {
                 if model.scanning {
@@ -330,7 +353,7 @@ struct DuplicatesView: View {
     }
 
     /// "Documents, Downloads": the folders a group's copies are in, by name.
-    private func folders(_ g: DuplicateGroup) -> String {
+    nonisolated private static func folders(_ g: DuplicateGroup) -> String {
         var seen: [String] = []
         for f in g.files {
             let name = (f.folder as NSString).lastPathComponent
@@ -341,3 +364,40 @@ struct DuplicatesView: View {
 }
 
 private func fmt(_ b: Int64) -> String { ByteCountFormatter.string(fromByteCount: b, countStyle: .file) }
+
+extension PaneDescriptor {
+    static let duplicates = Self(
+        title: { String(localized: "Duplicates") }, symbol: "doc.on.doc", needsDiskAccess: true, hasSearch: true,
+        fileModels: { [$0.duplicates, $0.similar] },
+        busy: { $0.duplicates.scanning || $0.duplicates.trashing || $0.similar.scanning || $0.similar.trashing },
+        scannedAt: { $0.duplicates.scannedAt },
+        scanState: { app in
+            let model = app.duplicates
+            return resultState(running: model.scanning, scannedAt: model.scannedAt,
+                               partial: !model.unreadable.isEmpty || model.uncompared > 0 || !model.excludedRoots.isEmpty)
+        },
+        found: { $0.duplicates.spareBytes }, notificationOrder: 3,
+        smartScan: .init(order: 2, job: { app, background, requestedAt in
+            let model = app.duplicates
+            return .init(start: {
+                if !model.scanning, model.scannedAt.map({ $0 < requestedAt }) ?? true {
+                    model.scan(background: background)
+                }
+            }, wait: { await model.scanJob?.value })
+        }, stop: { $0.duplicates.stop() }),
+        refresh: { app, access in
+            if app.duplicatesShow == .similar {
+                return (String(localized: "Search Again"), scanBlocker(access, busy: app.similar.scanning), { @MainActor in app.similar.scan() })
+            }
+            return (String(localized: "Search Again"), scanBlocker(access, busy: app.duplicates.scanning), { @MainActor in app.duplicates.scan() })
+        },
+        undo: { app in
+            app.duplicatesShow.undoAction(identical: app.duplicates, similar: app.similar)
+                .map { (String(localized: "Undo Move to Trash"), $0) }
+        },
+        view: { model in
+            @Bindable var app = model
+            return AnyView(DuplicatesPane(duplicates: app.duplicates, similar: app.similar, show: $app.duplicatesShow))
+        }
+    )
+}

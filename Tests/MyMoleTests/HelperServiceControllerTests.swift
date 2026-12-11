@@ -9,7 +9,7 @@ import Testing
 
 @MainActor @Suite struct HelperServiceControllerTests {
     final class Calls: Sendable {
-        let state = Mutex((service: 0, prompt: 0, idle: Optional(true), code: Int32(0)))
+        let state = Mutex((service: 0, prompt: 0, idle: Optional(true), code: Int32(0), administrator: true))
     }
 
     @MainActor final class Fixture {
@@ -37,7 +37,8 @@ import Testing
                 perform: { _ in
                     let code = calls.state.withLock { $0.service += 1; return $0.code }
                     return (code, code == 0 ? PrivilegedTool.output(.removal(RemovalReport())) : "")
-                }, isIdle: { calls.state.withLock { $0.idle } }), defaults: defaults, now: { [unowned self] in self.clock })
+                }, isIdle: { calls.state.withLock { $0.idle } },
+                isAdministrator: { calls.state.withLock { $0.administrator } }), defaults: defaults, now: { [unowned self] in self.clock })
         }
 
         func client() -> PrivilegedClient {
@@ -156,6 +157,22 @@ import Testing
             let usesService = try await f.helper.prepare()
             #expect(!usesService)
             #expect(f.offers == 0)
+        }
+    }
+
+    /// The service serves administrators only: anyone else keeps macOS's
+    /// per-action administrator prompt and is never offered the service.
+    @Test func aStandardUserKeepsTheAdministratorPromptEvenWithTheServiceEnabled() async throws {
+        try await withFixture { f in
+            f.calls.state.withLock { $0.administrator = false }
+            for state in [HelperServiceController.Status.notRegistered, .requiresApproval, .enabled] {
+                f.state = state
+                let usesService = try await f.helper.prepare()
+                #expect(!usesService)
+            }
+            _ = try await f.client().removeSystem(["/synthetic/Cache"])
+            #expect(f.offers == 0 && f.registrations == 0 && f.settings == 0)
+            #expect(f.calls.state.withLock { $0.service == 0 && $0.prompt == 1 })
         }
     }
 

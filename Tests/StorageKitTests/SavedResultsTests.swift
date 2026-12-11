@@ -1,7 +1,8 @@
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
 
 @Suite struct SavedResultsTests {
     /// Clearing takes each pane's last result and the scan history, and

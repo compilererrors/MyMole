@@ -1,3 +1,4 @@
+import MyMoleDesign
 import StorageKit
 import SwiftUI
 
@@ -17,22 +18,15 @@ struct ProjectsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            summary
-            if let error = model.rulesError {
-                DSNotice(.critical, "Your project rules couldn't be read (\(error.description)). Nothing is moved until they can be.") {
-                    Button("Try Again") { model.reloadRules() }
-                    CopyErrorCodeButton(error.code)
-                }
-                .padding(.horizontal, DS.Space.page)
-                .padding(.bottom, DS.Space.md)
-            }
-            InspectorSplit {
+            header
+            Divider()
+            InspectorSplit(widthKey: "projects.inspectorWidth") {
                 list
             } inspector: {
                 detail
             }
         }
-        .dsBottom(showing: !model.chosen.isEmpty) {
+        .dsBottom(showing: !model.chosen.isEmpty || model.canStopMove || model.moveStopping, feedback: model.notice?.text) {
             actionBar
         } toast: {
             ProjectsNotice(model: model)
@@ -113,39 +107,56 @@ struct ProjectsView: View {
             }
     }
 
-    // MARK: Summary
+    // MARK: Header
 
-    /// The heat chips and the total. Never wider than the pane: where the
-    /// whole line doesn't fit, the total says less (it's in the title too).
-    /// The chips are measured once per width; only the total's wording is
-    /// chosen among its fits. A resize measures this on every frame.
-    private var summary: some View {
+    /// The could-go total leads, as every pane's metric does; the heat
+    /// buttons are the status strip under it and wrap rather than cut a
+    /// count off.
+    private var header: some View {
         let counts = model.heatCounts()
-        return ViewThatFits(in: .horizontal) {
-            HStack(spacing: DS.Space.sm) {
-                chips(counts)
-                Spacer(minLength: DS.Space.sm)
-                ViewThatFits(in: .horizontal) {
-                    total(full: true)
-                    total(full: false)
-                    Color.clear.frame(width: 0, height: 0)
+        return DSPaneHeader {
+            couldGo
+        } actions: {
+            EmptyView()
+        } strip: {
+            if model.scanning, model.footprints.isEmpty {
+                DSRunningCapsule(text: "Looking for projects…", since: nil)
+            } else if model.scanning {
+                DSRunningCapsule(text: "Measuring \(model.measuredCount) of \(model.footprints.count) projects…", since: nil)
+            }
+            heatButtons(counts)
+        } detail: {
+            if let error = model.rulesError {
+                DSNotice(.critical, "Your project rules couldn't be read (\(error.description)). Nothing is moved until they can be.") {
+                    Button("Try Again") { model.reloadRules() }
+                    CopyErrorCodeButton(error.code)
                 }
             }
-            DSFlow(spacing: DS.Space.sm) { chips(counts) }
         }
-        .withoutAlignmentGuides()
-        .padding(.horizontal, DS.Space.page)
-        .padding(.vertical, DS.Space.md)
     }
 
-    @ViewBuilder private func chips(_ counts: [Heat: Int]) -> some View {
+    /// Where the whole caption doesn't fit, it says less (the total is in
+    /// the title too).
+    private var couldGo: some View {
+        let value = fmt(model.freeableBytes)
+        return ViewThatFits(in: .horizontal) {
+            if model.outsideBytes > 0 {
+                DSMetric(value, "could go · \(fmt(model.outsideBytes)) outside project folders")
+            }
+            DSMetric(value, "could go")
+        }
+        .withoutAlignmentGuides()
+        .help("\(fmt(model.outsideBytes)) of it is outside the project folders")
+    }
+
+    @ViewBuilder private func heatButtons(_ counts: [Heat: Int]) -> some View {
         ForEach(Heat.allCases, id: \.self) { h in
             let n = counts[h] ?? 0
             Button {
-                model.selection = Set(model.footprints.filter { Heat($0.lastActivity) == h }.map(\.id))
+                model.selection = Set(model.footprints.filter { Heat(model.facts($0).lastActivity) == h }.map(\.id))
             } label: {
                 // An empty group is a fact, not a signal: no colour to compete with the ones that have projects.
-                DSCountChip(n, h.title, n == 0 ? .secondary : h.color)
+                DSCountCapsule(n, h.title, tint: n == 0 ? .secondary : h.color)
             }
             .buttonStyle(.plain)
             .disabled(n == 0)
@@ -155,26 +166,16 @@ struct ProjectsView: View {
         }
     }
 
-    private func total(full: Bool) -> some View {
-        HStack(spacing: DS.Space.sm) {
-            if model.scanning { PulseDot() }
-            VStack(alignment: .trailing, spacing: DS.Space.xxs) {
-                DSValue(bytes: model.freeableBytes, .heading, weight: .semibold)
-                DSText(full && model.outsideBytes > 0 ? "could go · \(fmt(model.outsideBytes)) outside project folders" : "could go", .metadata).keepWhole()
-            }
-        }
-        .help("\(fmt(model.outsideBytes)) of it is outside the project folders")
-    }
-
     // MARK: List
 
     private var shownFootprints: [ProjectFootprint] {
         let now = Date()
         let search = TextQuery(query)
         return model.footprints.filter { f in
-            active.matches(f.lastActivity, now: now)
+            let facts = model.facts(f)
+            return active.matches(facts.lastActivity, now: now)
                 && search.matches(texts: [f.project.name, f.project.kind, f.id],
-                                  facts: SearchQuery.facts(path: f.id, size: f.bytes, modified: f.lastActivity, kind: .developer, isFolder: true))
+                                  facts: SearchQuery.facts(path: f.id, size: facts.bytes, modified: facts.lastActivity, kind: .developer, isFolder: true))
         }
     }
 
@@ -182,9 +183,13 @@ struct ProjectsView: View {
         let shown = shownFootprints
         return VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: DS.Space.sm) {
+                // Search first, then Filter and Columns; help stays at the trailing end.
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: DS.Space.sm) { projectSearch; projectFilterActions }
-                    VStack(alignment: .leading, spacing: DS.Space.sm) { projectSearch; projectFilterActions }
+                    HStack(spacing: DS.Space.sm) { projectSearch; projectFilterActions; projectHelp }
+                    VStack(alignment: .leading, spacing: DS.Space.sm) {
+                        projectSearch
+                        HStack(spacing: DS.Space.sm) { projectFilterActions; Spacer(minLength: 0); projectHelp }
+                    }
                 }
                 .withoutAlignmentGuides()
                 if active != .any {
@@ -194,8 +199,8 @@ struct ProjectsView: View {
                     DSText(String(localized: "\(shown.count) of \(model.footprints.count) projects"), .metadata)
                 }
             }
-            .padding(.horizontal, DS.Space.md)
-            .padding(.vertical, DS.Space.sm)
+            .padding(.horizontal, DS.Space.page)
+            .padding(.vertical, DS.Space.md)
             Divider()
             projectTable(shown)
         }
@@ -217,8 +222,11 @@ struct ProjectsView: View {
                 }
             }
             TableColumnsButton(scope: "projects.list.5").fixedSize()
-            DSInfoButton(title: String(localized: "Whitelist, blacklist and pins"), detail: String(localized: "Whitelist excludes a folder and its contents, including when a parent is cleaned. Blacklist adds a cleanup suggestion; it doesn't delete or select anything. Pins keep apps and folders easy to reach and don't change protection. Right-click a folder to change these choices."))
         }
+    }
+
+    private var projectHelp: some View {
+        DSInfoButton(title: String(localized: "Whitelist, blacklist and pins"), detail: String(localized: "Whitelist excludes a folder and its contents, including when a parent is cleaned. Blacklist adds a cleanup suggestion; it doesn't delete or select anything. Pins keep apps and folders easy to reach and don't change protection. Right-click a folder to change these choices."))
     }
 
     private func projectTable(_ shown: [ProjectFootprint]) -> some View {
@@ -256,13 +264,15 @@ struct ProjectsView: View {
     }
 
     private func row(_ f: ProjectFootprint) -> FileRow {
-        let heat = Heat(f.lastActivity)
+        let facts = model.facts(f)
+        let last = facts.lastActivity
+        let heat = Heat(last)
         var r = FileRow(
-            id: f.id, name: f.project.name, size: f.measured || f.bytes > 0 ? f.bytes : nil,
-            freeable: f.removableBytes, modified: f.lastActivity > .distantPast ? f.lastActivity : nil,
+            id: f.id, name: f.project.name, size: f.measured || facts.bytes > 0 ? facts.bytes : nil,
+            freeable: facts.removableBytes, modified: last > .distantPast ? last : nil,
             kind: f.project.kind, location: (f.id as NSString).deletingLastPathComponent, symbol: heat.symbol,
             tint: heat.nsColor)
-        r.subtitle = [f.lastActivity > .distantPast ? f.lastActivity.listText : nil, f.project.kind.isEmpty ? nil : f.project.kind]
+        r.subtitle = [last > .distantPast ? last.listText : nil, f.project.kind.isEmpty ? nil : f.project.kind]
             .compactMap { $0 }.joined(separator: " · ")
         if case let (g, since)? = model.growth(f.id), abs(g) >= 1_048_576 {
             r.change = g
@@ -325,49 +335,38 @@ struct ProjectsView: View {
     // MARK: Action bar
 
     private var actionBar: some View {
-        DSActionBar {
-            DSText("\(model.chosenEntries.count) items chosen · \(Freeing.phrase(model.chosenBytes, frees: model.chosenFrees))", .lead)
-                .keepWhole()
-            Button(DS.clearChoice) { model.chosen = [] }
-                .accessibilityLabel("Clear the choice")
+        let moving = model.canStopMove || model.moveStopping
+        return DSActionBar {
+            if moving {
+                PulseDot()
+                DSText("Moving to the Trash…", .lead)
+                if let progress = model.moveProgress {
+                    DSItemProgress(done: progress.done, total: progress.total)
+                        .accessibilityIdentifier("projects.move.progress")
+                }
+            } else {
+                DSText("\(model.chosenEntries.count) items chosen · \(Freeing.phrase(model.chosenBytes, frees: model.chosenFrees))", .lead)
+                    .keepWhole()
+                Button(DS.clearChoice) { model.chosen = [] }
+                    .accessibilityLabel("Clear the choice")
+            }
         } trailing: {
-            Button("Move to Trash…") { confirming = true }
-                .primaryAction()
-                .disabled(model.trashBlocker != nil)
-                .help(model.trashBlocker ?? "")
+            if moving {
+                Button(model.moveStopping ? "Stopping…" : "Stop", action: model.stopMove)
+                    .disabled(!model.canStopMove)
+                    .help("Stops before the next item. Anything already moved can be undone.")
+                    .accessibilityIdentifier("projects.move.stop")
+            } else {
+                Button("Move to Trash…") { confirming = true }
+                    .primaryAction()
+                    .disabled(model.trashBlocker != nil)
+                    .help(model.trashBlocker ?? "")
+            }
         }
     }
 }
 
 private func fmt(_ b: Int64) -> String { ByteCountFormatter.string(fromByteCount: b, countStyle: .file) }
-
-struct ProjectControlsLayout: Layout {
-    let spacing: CGFloat
-
-    func makeCache(subviews: Subviews) -> [CGSize] { subviews.map { $0.sizeThatFits(.unspecified) } }
-    func updateCache(_ cache: inout [CGSize], subviews: Subviews) { cache = makeCache(subviews: subviews) }
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout [CGSize]) -> CGSize {
-        guard cache.count == 4 else { return .zero }
-        let ideal = cache.reduce(0) { $0 + $1.width } + spacing * 3
-        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? ideal
-        let first = max(cache[0].height, cache[2].height, cache[3].height)
-        return CGSize(width: width, height: ideal <= width ? max(first, cache[1].height) : first + spacing + cache[1].height)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout [CGSize]) {
-        guard cache.count == 4 else { return }
-        let ideal = cache.reduce(0) { $0 + $1.width } + spacing * 3
-        let wide = ideal <= bounds.width
-        let first = max(cache[0].height, cache[2].height, cache[3].height, wide ? cache[1].height : 0)
-        let x = [bounds.minX, wide ? bounds.minX + cache[0].width + spacing : bounds.minX,
-                 bounds.maxX - cache[3].width - spacing - cache[2].width, bounds.maxX - cache[3].width]
-        for index in 0..<4 {
-            let y = index == 1 && !wide ? bounds.minY + first + spacing : bounds.minY + (first - cache[index].height) / 2
-            subviews[index].place(at: CGPoint(x: x[index], y: y), proposal: ProposedViewSize(cache[index]))
-        }
-    }
-}
 
 // MARK: - Overview
 
@@ -508,12 +507,45 @@ struct ProjectDetail: View {
                         : String(localized: "The project folder hasn't been measured yet. Rescan to see what's inside it."))
             }
 
-            ProjectControlsLayout(spacing: DS.Space.sm) {
-                agePicker
-                chooseRebuildable
-                measuringIndicator
-                more
+            controls
+        }
+    }
+
+    /// One row: the labelled age, then the choices, and the project's menu
+    /// at the trailing end. A narrower inspector puts the choices under the
+    /// age, then the label above its picker and the choices wrapping.
+    private var controls: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: DS.Space.sm) {
+                agePicker(inRow: true)
+                chooseButtons
+                Spacer(minLength: 0)
+                trailing
             }
+            VStack(alignment: .leading, spacing: DS.Space.sm) {
+                HStack(spacing: DS.Space.sm) {
+                    agePicker(inRow: true)
+                    Spacer(minLength: 0)
+                    trailing
+                }
+                HStack(spacing: DS.Space.sm) { chooseButtons }
+            }
+            VStack(alignment: .leading, spacing: DS.Space.sm) {
+                agePicker(inRow: false)
+                HStack(alignment: .top, spacing: DS.Space.sm) {
+                    DSFlow(spacing: DS.Space.sm) { chooseButtons }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    trailing
+                }
+            }
+        }
+        .withoutAlignmentGuides()
+    }
+
+    private var trailing: some View {
+        HStack(spacing: DS.Space.sm) {
+            measuringIndicator
+            more
         }
     }
 
@@ -536,7 +568,8 @@ struct ProjectDetail: View {
         }
     }
 
-    private var agePicker: some View {
+    /// The label beside the picker in a row, above it where the row is too narrow.
+    private func agePicker(inRow: Bool) -> some View {
         DSControlField("Choose data last changed") {
             Picker("Choose", selection: $model.age) {
                 ForEach(ProjectsModel.Age.allCases) { Text($0.title).tag($0) }
@@ -545,20 +578,19 @@ struct ProjectDetail: View {
             .fixedSize()
             .help("Only data last changed before this is chosen")
         }
+        .environment(\.dsControlBarRow, inRow)
     }
 
-    private var chooseRebuildable: some View {
-        HStack(spacing: DS.Space.sm) {
-            Button("Choose Rebuildable") { model.chooseRebuildable(in: [footprint.id]) }
-                .help("Dependencies, build output and caches (tools recreate them), plus folders you added")
-                .fixedSize()
-            let days = UnusedChoice.days(saved: unusedDays)
-            Button("Choose Unused") { Task { await model.chooseUnused(in: [footprint.id], days: days) } }
-                .disabled(model.choosingUnused || model.trashing)
-                .help(UnusedChoice.help(days: days))
-                .accessibilityIdentifier("projects.choose-unused")
-                .fixedSize()
-        }
+    @ViewBuilder private var chooseButtons: some View {
+        Button("Choose Rebuildable") { model.chooseRebuildable(in: [footprint.id]) }
+            .help("Dependencies, build output and caches (tools recreate them), plus folders you added")
+            .fixedSize()
+        let days = UnusedChoice.days(saved: unusedDays)
+        Button("Choose Unused") { Task { await model.chooseUnused(in: [footprint.id], days: days) } }
+            .disabled(model.choosingUnused || model.trashing)
+            .help(UnusedChoice.help(days: days))
+            .accessibilityIdentifier("projects.choose-unused")
+            .fixedSize()
     }
 
     /// The project's less frequent actions, in one menu.
@@ -577,6 +609,7 @@ struct ProjectDetail: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .help("More for this project")
+        .accessibilityLabel("More for this project")
     }
 
     /// A row's menu: choosing, the rules for what's offered, and the usual
@@ -660,7 +693,7 @@ struct ProjectsNotice: View {
 
     var body: some View {
         if let n = model.notice {
-            DSUndoToast(text: n.text, canUndo: n.canUndo, undo: { model.undoTrash() }, dismiss: { model.dismissNotice() })
+            DSUndoToast(text: n.text, canUndo: n.canUndo, undo: { model.undoTrash(run: n.undoRunID) }, dismiss: { model.dismissNotice() })
         }
     }
 }
@@ -691,4 +724,26 @@ enum ProjectActivity: String, CaseIterable, Identifiable {
         case .olderYear: age > 365 * day
         }
     }
+}
+
+extension PaneDescriptor {
+    static let projects = Self(
+        title: { String(localized: "Projects") }, symbol: "flame", shortcut: "6", needsDiskAccess: true, hasSearch: true,
+        fileModels: { [$0.projects] },
+        busy: { $0.projects.refreshing }, scannedAt: { $0.projects.scannedAt },
+        found: { $0.projects.freeableBytes }, notificationOrder: 0, menuBarOrder: 1,
+        dashboardFinds: { app in
+            let model = app.projects
+            let footprints = model.footprints
+            return DashboardFindSource(revision: model.dashboardRevision, count: footprints.count) {
+                footprints.map { Find(pane: .projects, path: $0.id, name: $0.project.name, bytes: $0.removableBytes) }
+            }
+        },
+        selectFind: { $0.projects.selection = [$1] },
+        refresh: { app, access in
+            (app.projects.refreshTitle, scanBlocker(access, busy: app.projects.refreshing || app.projects.trashing), { @MainActor in app.projects.refreshCurrent() })
+        },
+        undo: { trashUndo($0.projects) },
+        view: { AnyView(ProjectsView(app: $0, model: $0.projects)) }
+    )
 }

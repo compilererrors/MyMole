@@ -1,3 +1,4 @@
+import MyMoleDesign
 import AppKit
 import SwiftUI
 import Testing
@@ -324,7 +325,10 @@ import Testing
         name.width = 650
         size.width = 300
         NotificationCenter.default.post(name: NSTableView.columnDidResizeNotification, object: table)
-        #expect(state.userWidth == 650 && defaults.double(forKey: key) == 650)
+        // A step of a drag: the width is the user's at once, and written only when the drag is over.
+        #expect(state.userWidth == 650 && defaults.object(forKey: key) == nil)
+        state.saveUserWidth()
+        #expect(defaults.double(forKey: key) == 650)
         table.resetColumnWidths()
         #expect(state.userWidth == nil && defaults.object(forKey: key) == nil && size.width == 80)
         scroll.setFrameSize(NSSize(width: 300, height: 200))
@@ -455,13 +459,17 @@ import Testing
             return LineGeometry(key: (0..<table.numberOfColumns).map { table.rect(ofColumn: $0).maxX }, left: table.rect(ofColumn: shown.first!).minX, right: table.rect(ofColumn: shown.last!).maxX,
                                 columns: shown.dropLast().map { table.rect(ofColumn: $0).maxX.rounded(.down) - 1 })
         }
-        #expect(lined.currentLineGeometry == expected())
+        func checkRowGeometry() {
+            table.viewWillDraw()
+            #expect(lined.lineGeometry == expected())
+        }
+        checkRowGeometry()
         table.tableColumns[0].width = 260
-        #expect(lined.currentLineGeometry == expected())
+        checkRowGeometry()
         table.tableColumns[1].isHidden = true
-        #expect(lined.currentLineGeometry == expected())
+        checkRowGeometry()
         table.moveColumn(2, toColumn: 0)
-        #expect(lined.currentLineGeometry == expected())
+        checkRowGeometry()
     }
 
     @Test func clippedCellsExposeFullTextAndClearItWhenReused() throws {

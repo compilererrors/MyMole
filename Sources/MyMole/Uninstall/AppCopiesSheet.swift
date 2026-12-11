@@ -1,3 +1,4 @@
+import MyMoleDesign
 import AppKit
 import StorageKit
 import SwiftUI
@@ -16,6 +17,8 @@ struct AppCopiesSheet: View {
     @State private var reviewJob: Task<Void, Never>?
     @State private var projected = OffMain<[AppCopy]>([])
     @State private var folderProblem: String?
+    /// The chosen folders kept open for the search, by the path searched.
+    @State private var keptFolders: [String: String] = [:]
 
     init(apps: AppsModel) {
         self.apps = apps
@@ -69,13 +72,15 @@ struct AppCopiesSheet: View {
     }
 
     var body: some View {
+        // Filtered and sorted once for this drawing, not once per use.
+        let shown = visible
         DSDialog(
             "App Copies & Integrations",
             message: "Compare versions, build numbers and locations. Copies share an app ID; their contents may differ. Possible test builds are hints to review, never automatic removal choices.",
             symbol: "square.on.square", scrollHeight: 540, canClose: !apps.uninstalling
         ) {
             DSControlBar("Find copies and menu providers", detail: "Search by app name, ID, version or path. Choose a build folder to include apps missing from the system index.") {
-                DSControlField("Search apps") {
+                DSControlField("Search apps", kind: .search) {
                     DSFilterField(String(localized: "Name, app ID or path"), text: $query).frame(width: 250)
                 }
                 DSControlField("Show") {
@@ -104,21 +109,21 @@ struct AppCopiesSheet: View {
                 HStack {
                     DSPath(path, .metadata)
                     Spacer()
-                    Button("Remove from Search") { model.removeFolder(path) }.disabled(model.loading || model.measuring)
+                    Button("Remove from Search") { model.removeFolder(path); releaseFolder(path) }.disabled(model.loading || model.measuring)
                 }
             }
             HStack {
                 let groups = model.counts.values.filter { $0 > 1 }.count
-                DSText("\(visible.count) shown · \(groups) app IDs with multiple copies", .metadata)
+                DSText("\(shown.count) shown · \(groups) app IDs with multiple copies", .metadata)
                 Spacer()
                 if model.loading || model.measuring || projected.working { ProgressView().controlSize(.small) }
             }
-            FileTable(rows: visible.map(row), columns: [.name, .kind, .items, .modified, .location],
+            FileTable(rows: shown.map(row), columns: [.name, .kind, .items, .modified, .location],
                           titles: [.kind: String(localized: "Version / Build"), .items: String(localized: "Copies")],
                           autosave: "uninstall.copies", defaultSort: .name, selection: $selection, marks: nil,
                           onOpen: { paths in if let path = paths.first { selection = [path]; openReview() } },
                           menu: { paths in FileActions.menu(paths, canOpen: false) })
-                .dsEmptyOverlay(showing: visible.isEmpty) {
+                .dsEmptyOverlay(showing: shown.isEmpty) {
                     Group {
                         if model.loading {
                             DSLoading("Finding app copies…")
@@ -158,7 +163,7 @@ struct AppCopiesSheet: View {
                    : selected.map { String(localized: "\($0.app.name) selected") } ?? String(localized: "Select one copy to review its removal."), .lead, lines: 1)
         }
         .task { model.load() }
-        .onChange(of: apps.appListRevision) { _, _ in
+        .onChange(of: apps.inventoryRevision) { _, _ in
             if !model.stopped, !model.loading, !model.measuring, review == nil, !apps.uninstalling { model.load() }
         }
         .task(id: Search(revision: model.revision, query: query, filter: filter)) {
@@ -184,12 +189,12 @@ struct AppCopiesSheet: View {
             .icon { InstalledAppIcon(path: copy.app.path, side: DSDialogSymbol.side) }
             .status { DSText(version(copy), .lead) }
         }
-        .onDisappear { model.stop(); reviewJob?.cancel() }
-        .dsBottom(showing: false) {
+        .onDisappear { model.stop(); reviewJob?.cancel(); for path in keptFolders.keys { releaseFolder(path) } }
+        .dsBottom(showing: false, feedback: apps.notice?.text) {
             EmptyView()
         } toast: {
             if let notice = apps.notice {
-                DSUndoToast(text: notice.text, canUndo: apps.canUndo, undo: { apps.undoLatest() }, dismiss: { apps.dismissNotice() })
+                DSUndoToast(text: notice.text, canUndo: apps.canUndo(notice), undo: { apps.undoLatest(target: notice.undoTarget) }, dismiss: { apps.dismissNotice() })
             }
         }
     }
@@ -255,12 +260,20 @@ struct AppCopiesSheet: View {
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        guard ChosenFolders.shared.keep(url) else {
-            folderProblem = String(localized: "Access to the chosen folder couldn't be kept. Choose it again.")
-            return
+        let path = url.resolvingSymlinksInPath().path
+        if keptFolders[path] == nil {
+            guard ChosenFolders.shared.keep(url, for: .appCopies) else {
+                folderProblem = String(localized: "Access to the chosen folder couldn't be kept. Choose it again.")
+                return
+            }
+            keptFolders[path] = url.standardizedFileURL.path
         }
         folderProblem = nil
-        model.addFolder(url.resolvingSymlinksInPath().path)
+        model.addFolder(path)
+    }
+
+    private func releaseFolder(_ path: String) {
+        if let kept = keptFolders.removeValue(forKey: path) { ChosenFolders.shared.release(kept, for: .appCopies) }
     }
 
     private func sourceTitle(_ source: AppCopy.Source) -> String {

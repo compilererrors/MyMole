@@ -1,4 +1,5 @@
 #if DEBUG
+import MyMoleDesign
 import AppKit
 import CoreTransferable
 import SwiftUI
@@ -6,7 +7,9 @@ import Synchronization
 import Testing
 
 @testable import MyMole
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
+@testable import StorageCleanup
 
 @MainActor @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["MYMOLE_UI_E2E"] == "1"))
 struct UIInteractionEndToEndTests {
@@ -126,7 +129,6 @@ struct UIInteractionEndToEndTests {
 
     @Test func chooseUnusedFollowsTheSettingAndOnlyTicksRows() async throws {
         let files = try EndToEndFixture()
-        let before = try files.contents()
         let defaults = testDefaults(in: files.root)
         defaults.set(DiskFolderView.list.rawValue, forKey: "diskMap.folderView")
         let settings = UIInteractionWindow(UnusedDaysSection().padding(24).defaultAppStorage(defaults), width: 600, height: 240)
@@ -140,15 +142,19 @@ struct UIInteractionEndToEndTests {
         settings.settleTracking()
         #expect(UnusedChoice.days(in: defaults) == 270)
 
-        let day: TimeInterval = 86_400
-        let root = Folder(name: "Map", parent: nil, rootPath: files.home + "/Map")
-        for (name, age) in [("Old", 400.0), ("Middle", 200.0), ("Recent", 3.0)] {
-            let f = Folder(name: name, parent: root)
-            f.ownBytes[.other] = 1 << 20
-            f.latestChange = Date().addingTimeInterval(-age * day)
-            root.subfolders.append(f)
+        let mapPath = files.home + "/Map"
+        for (name, age) in [("Old/item.bin", 400.0), ("Middle/item.bin", 200.0), ("Recent/item.bin", 3.0),
+                            ("Repository/.git/HEAD", 400.0), ("Partial/item.bin", 400.0), ("Partial/Skipped/item.bin", 400.0)] {
+            let path = try files.file("Map/" + name)
+            try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-age * 86_400)], ofItemAtPath: path)
         }
-        root.finish()
+        let before = try files.contents()
+        let root = await Task.detached {
+            StorageScanner.scan(path: mapPath, workers: 1, skip: [mapPath + "/Partial/Skipped"]).root
+        }.value
+        try #require(root.subfolders.first { $0.name == "Old" }?.riskComplete == true)
+        try #require(root.subfolders.first { $0.name == "Partial" }?.riskComplete == false)
+        try #require(root.subfolders.first { $0.name == "Repository" }?.canChooseByAge == false)
         let model = StorageModel()
         model.protections = files.protections
         model.openedSince = { _, _ in [] }
@@ -698,7 +704,7 @@ struct UIInteractionEndToEndTests {
         try ui.drag("storage.list-width", by: NSSize(width: -100, height: 0))
         #expect(state.width > 500)
         try ui.drag("storage.list-width", by: NSSize(width: 1_600, height: 0))
-        #expect(state.width == Double(StorageView.listWidth(saved: 0, total: ui.host.bounds.width)))
+        #expect(state.width == Double(ListSplitController.listWidth(saved: 0, total: ui.host.bounds.width)))
         #expect(try files.contents() == untouched)
         print("ui-e2e storage.divider.mouse-clamping")
     }

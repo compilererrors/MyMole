@@ -2,7 +2,9 @@ import Foundation
 import Testing
 
 @testable import MyMole
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
+@testable import StorageProjects
 
 /// Choose Unused in Disk Map and Projects, on synthetic trees and entries;
 /// Spotlight's answer is the test's and nothing is moved.
@@ -18,6 +20,7 @@ import Testing
 
     private func folder(_ name: String, in parent: Folder, changed: Date) -> Folder {
         let f = Folder(name: name, parent: parent)
+        f.riskListed = true
         f.ownBytes[.other] = 1 << 20
         f.latestChange = changed
         f.ownLatestChange = changed
@@ -96,6 +99,29 @@ import Testing
         model.present(root, rootPath: base, index: ScanIndex(root), large: [], opened: nil)
         model.acceptUnused(offer)
         #expect(model.marked.isEmpty)
+    }
+
+    @Test func enclosingFoldersKeepSensitiveFilesWorkingCopiesAndUnreadSubtrees() async throws {
+        let box = Box()
+        let documents = box.url.appending(path: "Documents")
+        for path in ["Images/guest.vmdk", "Works/Example/.git", "Incomplete/skip/file", "Incomplete/read", "Export/clip.mov"] {
+            let url = documents.appending(path: path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data([1]).write(to: url)
+        }
+        let scan = StorageScanner.scan(path: documents.path, skip: [documents.appending(path: "Incomplete/skip").path])
+        let model = StorageModel()
+        model.protections = box.protections
+        model.openedSince = { _, _ in [] }
+        model.present(scan.root, rootPath: documents.path, index: ScanIndex(scan.root), large: [], opened: nil)
+
+        let rows = scan.root.subfolders.map { entry($0) }
+        await model.chooseUnused(rows, days: 180, now: Date().addingTimeInterval(400 * 86_400))
+        #expect(model.unusedOffer?.paths == [documents.appending(path: "Export").path])
+        let images = try #require(rows.first { $0.name == "Images" })
+        let risk = try #require(model.scannedRisk(for: images.marked))
+        #expect(risk.reason.contains("virtual machine"))
+        #expect(PathRisk.isIrreplaceable(documents.appending(path: "Images/guest.vmdk").path))
     }
 
     @Test func anUnreadableKeepListOffersNothing() async throws {

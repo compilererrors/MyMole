@@ -8,8 +8,8 @@ import ObjectiveC
 /// the defaults wakes every `@AppStorage` in the app and drew the whole
 /// window anew. Widths the list fits itself are not saved here.
 @MainActor
-final class ColumnStore {
-    static let prefix = "table.columns.v1."
+package final class ColumnStore {
+    package static let prefix = "table.columns.v1."
 
     private weak var table: NSTableView?
     private let key: String
@@ -17,17 +17,17 @@ final class ColumnStore {
     /// The width the list gives each column itself, before saved widths are
     /// put back: what Reset returns to, and what tells a width the user
     /// chose from one that was only ever the list's own.
-    let standardWidths: [String: CGFloat]
+    package let standardWidths: [String: CGFloat]
     nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
     private var pending: Task<Void, Never>?
 
-    struct Saved: Equatable {
-        let id: String
-        let width: Double
-        let hidden: Bool
+    package struct Saved: Equatable {
+        package let id: String
+        package let width: Double
+        package let hidden: Bool
     }
 
-    init(table: NSTableView, name: String, defaults: UserDefaults) {
+    package init(table: NSTableView, name: String, defaults: UserDefaults) {
         self.table = table
         key = Self.prefix + name
         self.defaults = defaults
@@ -45,7 +45,7 @@ final class ColumnStore {
     }
 
     /// The saved columns, in their order.
-    var saved: [Saved]? {
+    package var saved: [Saved]? {
         (defaults.array(forKey: key) as? [[String: Any]])?.compactMap { entry in
             guard let id = entry["id"] as? String, let width = entry["width"] as? Double else { return nil }
             return Saved(id: id, width: width, hidden: entry["hidden"] as? Bool ?? false)
@@ -54,7 +54,7 @@ final class ColumnStore {
 
     /// Puts the saved columns back; false when none were saved.
     @discardableResult
-    func restore() -> Bool {
+    package func restore() -> Bool {
         guard let table, let saved, !saved.isEmpty else { return false }
         var position = 0
         for entry in saved {
@@ -69,7 +69,7 @@ final class ColumnStore {
     }
 
     /// A change the user made: saved once they have stopped making it.
-    func changed() {
+    package func changed() {
         guard let table, (table as? any UserColumnTable)?.columnViewport?.isFitting != true else { return }
         pending?.cancel()
         pending = Task { @MainActor [weak self] in
@@ -81,7 +81,7 @@ final class ColumnStore {
         }
     }
 
-    func save() {
+    package func save() {
         guard let table else { return }
         let entries: [[String: Any]] = table.tableColumns.map {
             ["id": $0.identifier.rawValue, "width": Double($0.width), "hidden": $0.isHidden]
@@ -96,7 +96,7 @@ extension NSTableView {
     /// Keeps the columns between launches under `name`, which also names
     /// the list (`autosaveName`). The first time, the columns AppKit kept
     /// for that name are taken over.
-    func persistColumns(as name: String, defaults: UserDefaults = .standard) {
+    package func persistColumns(as name: String, defaults: UserDefaults = .standard) {
         autosaveName = name
         let store = ColumnStore(table: self, name: name, defaults: defaults)
         objc_setAssociatedObject(self, &columnStoreKey, store, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
@@ -107,8 +107,8 @@ extension NSTableView {
         }
     }
 
-    var columnStore: ColumnStore? { objc_getAssociatedObject(self, &columnStoreKey) as? ColumnStore }
+    package var columnStore: ColumnStore? { objc_getAssociatedObject(self, &columnStoreKey) as? ColumnStore }
 
     /// After a menu shows, hides or sizes columns.
-    func columnsChanged() { columnStore?.save() }
+    package func columnsChanged() { columnStore?.save() }
 }

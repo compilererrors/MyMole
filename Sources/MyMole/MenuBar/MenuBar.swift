@@ -1,3 +1,4 @@
+import MyMoleDesign
 import AppKit
 import StorageKit
 import SwiftUI
@@ -160,7 +161,7 @@ struct MenuBarPanel: View {
             guard active == .key else { return }
             while !Task.isCancelled {
                 await app.refreshOverview()
-                if !Task.isCancelled, app.fullDiskAccess { await app.trash.refresh() }
+                if !Task.isCancelled, app.fullDiskAccess { app.trash.refreshSoon() }
                 try? await Task.sleep(for: AppModel.paced(Self.interval))
             }
         }
@@ -205,9 +206,8 @@ struct MenuBarPanel: View {
 
     /// What the last scans found, pane by pane.
     private var finds: [(pane: Pane, text: String)] {
-        [Pane.clean, .projects, .installer, .systemClean].compactMap { pane in
-            pane.isAvailable ? app.badge(for: pane).map { (pane, $0) } : nil
-        }
+        Pane.menuBarFindPanes.filter { $0.descriptor.available(in: app.edition) }
+            .compactMap { pane in app.badge(for: pane).map { (pane, $0) } }
     }
 
     private func row(_ title: String, symbol: String, value: String, help: LocalizedStringKey, action: @escaping () -> Void) -> some View {

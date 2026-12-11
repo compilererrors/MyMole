@@ -2,11 +2,11 @@ import AppKit
 
 /// Linear, bounded work for the usual insert/remove update. Reordering uses
 /// a reload; it never attempts a quadratic diff of a large directory.
-struct TableRowChanges: Sendable {
-    let removed: IndexSet
-    let inserted: IndexSet
+package struct TableRowChanges: Sendable {
+    package let removed: IndexSet
+    package let inserted: IndexSet
 
-    nonisolated static func between(_ old: [String], _ new: [String]) -> Self? {
+    package nonisolated static func between(_ old: [String], _ new: [String]) -> Self? {
         // Large replacements are cheaper as one virtualized reload. Native
         // row insertions otherwise allocate bookkeeping for every new row.
         guard abs(old.count - new.count) <= 256 else { return nil }
@@ -30,11 +30,11 @@ struct TableRowChanges: Sendable {
 
 /// Keep the first surviving visible row at the same pixel, even when a row
 /// above it disappears or changes order. Only the viewport is sampled.
-@MainActor struct TableScrollAnchor {
+@MainActor package struct TableScrollAnchor {
     private let origin: NSPoint
     private let rows: [(String, CGFloat)]
 
-    init(_ table: NSTableView, key: (Int) -> String?) {
+    package init(_ table: NSTableView, key: (Int) -> String?) {
         let origin = table.enclosingScrollView?.contentView.bounds.origin ?? .zero
         self.origin = origin
         let visible = table.rows(in: table.visibleRect)
@@ -45,7 +45,7 @@ struct TableRowChanges: Sendable {
         }
     }
 
-    func restore(in table: NSTableView, row: (String) -> Int?) {
+    package func restore(in table: NSTableView, row: (String) -> Int?) {
         guard let scroll = table.enclosingScrollView else { return }
         table.layoutSubtreeIfNeeded()
         var target = origin
@@ -65,7 +65,7 @@ struct TableRowChanges: Sendable {
 }
 
 extension NSTableView {
-    func withoutRowAnimation(_ update: () -> Void) {
+    package func withoutRowAnimation(_ update: () -> Void) {
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0
             context.allowsImplicitAnimation = false

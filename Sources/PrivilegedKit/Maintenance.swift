@@ -1,6 +1,6 @@
 import Darwin
 import Foundation
-import StorageKit
+import StorageCore
 
 // MyMole's maintenance tasks. Each one is a fixed action with a fixed
 // program and fixed arguments; nothing is built from user input. Tasks that

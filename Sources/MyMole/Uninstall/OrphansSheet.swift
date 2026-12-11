@@ -1,3 +1,4 @@
+import MyMoleDesign
 import AppKit
 import StorageKit
 import SwiftUI
@@ -115,24 +116,38 @@ struct OrphansSheet: View {
         .accessory {
             Group {
                 if model.loading { Button("Stop") { model.stop() } }
+                else if model.trashing, model.canStopMove || model.moveStopping {
+                    Button(model.moveStopping ? "Stopping…" : "Stop", action: model.stopMove)
+                        .disabled(!model.canStopMove)
+                        .help("Stops before the next item. Anything already moved can be undone.")
+                        .accessibilityIdentifier("orphans.stop")
+                }
                 else { Button("Scan Again") { model.load() }.disabled(model.trashing) }
             }
             .fixedSize()
         }
         .status {
-            DSText(
-                String(localized: "\(model.chosen.count.formatted()) chosen · \(ByteSize.format(model.chosenBytes)) to the Trash"),
-                .lead)
+            if model.trashing, let progress = model.moveProgress {
+                HStack(spacing: DS.Space.md) {
+                    Label { DSText(model.moveStopping ? "Stopping…" : "Moving to the Trash…", .lead, lines: 1) } icon: { PulseDot() }
+                    DSItemProgress(done: progress.done, total: progress.total)
+                        .accessibilityIdentifier("orphans.progress")
+                }
+            } else {
+                DSText(
+                    String(localized: "\(model.chosen.count.formatted()) chosen · \(ByteSize.format(model.chosenBytes)) to the Trash"),
+                    .lead)
+            }
         }
-        .dsBottom(showing: false) {
+        .dsBottom(showing: false, feedback: model.notice?.text) {
             EmptyView()
         } toast: {
             VStack(spacing: DS.Space.sm) {
                 if let n = model.notice {
-                    DSUndoToast(text: n.text, canUndo: n.canUndo, undo: { model.undoTrash() }, dismiss: { model.dismissNotice() })
+                    DSUndoToast(text: n.text, canUndo: n.canUndo, undo: { model.undoTrash(run: n.undoRunID) }, dismiss: { model.dismissNotice() })
                 }
                 if let n = apps.notice, n.canUndo {
-                    DSUndoToast(text: n.text, canUndo: apps.canUndo, undo: { apps.undoUninstall() }, dismiss: { apps.dismissNotice() })
+                    DSUndoToast(text: n.text, canUndo: apps.canUndo(n), undo: { apps.undoLatest(target: n.undoTarget) }, dismiss: { apps.dismissNotice() })
                 }
             }
         }
@@ -140,7 +155,7 @@ struct OrphansSheet: View {
             model.loadIfNeeded()
             if model.loading { await model.job?.value }
         }
-        .onChange(of: apps.appListRevision) { _, _ in
+        .onChange(of: apps.inventoryRevision) { _, _ in
             if !model.stopped, !model.loading, !model.trashing { model.load() }
         }
         .task(id: search) {
@@ -159,7 +174,7 @@ struct OrphansSheet: View {
             UninstallSheet(model: apps, app: removed.app, removed: removed)
         }
         .onDisappear {
-            model.stop()
+            model.stopForClosing()
             if removed == nil { releaseAccess(); choosing = false }
         }
         .actionConfirmation(
@@ -203,7 +218,7 @@ struct OrphansSheet: View {
                 detail: "Only the searched Library folders are covered. Shared developer files stay protected. Choose an app in the Trash below for a more specific search.")
         } else if visible.isEmpty && !model.items.isEmpty && presentedSearch != search {
             DSLoading("Preparing the list…")
-        } else if visible.isEmpty && !model.items.isEmpty && !filtered.working {
+        } else if visible.isEmpty && !model.items.isEmpty && filtered.settled && !filtered.working {
             DSDialogEmpty("No Matching Items", symbol: "line.3.horizontal.decrease",
                           detail: "Adjust or clear the filters above to see more files and folders.")
         }

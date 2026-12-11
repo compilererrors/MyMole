@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-@MainActor protocol UserColumnTable: AnyObject {
+@MainActor package protocol UserColumnTable: AnyObject {
     var defaultHiddenColumns: Set<String> { get set }
     var columnViewport: ColumnViewport? { get set }
     /// The Size column doesn't fit beside the others without scrolling,
@@ -10,7 +10,7 @@ import SwiftUI
 }
 
 extension NSTableView {
-    func columnVisibilityMenu() -> NSMenu {
+    package func columnVisibilityMenu() -> NSMenu {
         let menu = NSMenu(title: String(localized: "Columns"))
         menu.autoenablesItems = false
         for column in tableColumns {
@@ -47,14 +47,14 @@ extension NSTableView {
         return menu
     }
 
-    func addColumnSubmenu(to menu: NSMenu) {
+    package func addColumnSubmenu(to menu: NSMenu) {
         if !menu.items.isEmpty { menu.addItem(.separator()) }
         let item = NSMenuItem(title: String(localized: "Columns"), action: nil, keyEquivalent: "")
         item.submenu = columnVisibilityMenu()
         menu.addItem(item)
     }
 
-    func populateColumnHeader(_ menu: NSMenu) {
+    package func populateColumnHeader(_ menu: NSMenu) {
         menu.removeAllItems()
         menu.autoenablesItems = false
         for item in columnVisibilityMenu().items { item.menu?.removeItem(item); menu.addItem(item) }
@@ -63,11 +63,15 @@ extension NSTableView {
 
 /// A visible alternative to the native header menu, scoped to this list
 /// in this window. Only existing table views are inspected, never their data.
-struct TableColumnsButton: NSViewRepresentable {
-    let scope: String
+package struct TableColumnsButton: NSViewRepresentable {
+    package let scope: String
 
-    func makeCoordinator() -> Coordinator { Coordinator(scope) }
-    func makeNSView(context: Context) -> NSPopUpButton {
+    package init(scope: String) {
+        self.scope = scope
+    }
+
+    package func makeCoordinator() -> Coordinator { Coordinator(scope) }
+    package func makeNSView(context: Context) -> NSPopUpButton {
         let button = NSPopUpButton(frame: .zero, pullsDown: true)
         button.bezelStyle = .rounded
         button.autoenablesItems = false
@@ -84,7 +88,7 @@ struct TableColumnsButton: NSViewRepresentable {
         updateNSView(button, context: context)
         return button
     }
-    func updateNSView(_ button: NSPopUpButton, context: Context) {
+    package func updateNSView(_ button: NSPopUpButton, context: Context) {
         context.coordinator.scope = scope
         let identifier = "columns." + scope
         if button.accessibilityIdentifier() != identifier { button.setAccessibilityIdentifier(identifier) }
@@ -93,28 +97,28 @@ struct TableColumnsButton: NSViewRepresentable {
         if button.controlSize != size { button.controlSize = size }
         if button.font != font { button.font = font }
     }
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSPopUpButton, context: Context) -> CGSize? { nsView.fittingSize }
+    package func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSPopUpButton, context: Context) -> CGSize? { nsView.fittingSize }
 
-    static func table(in view: NSView, scope: String) -> NSTableView? {
+    package static func table(in view: NSView, scope: String) -> NSTableView? {
         guard !view.isHidden else { return nil }
         if let table = view as? NSTableView, table.autosaveName == scope { return table }
         for child in view.subviews { if let found = table(in: child, scope: scope) { return found } }
         return nil
     }
 
-    @MainActor final class Coordinator: NSObject, NSMenuDelegate {
-        var scope: String
-        weak var button: NSPopUpButton?
-        init(_ scope: String) { self.scope = scope }
+    @MainActor package final class Coordinator: NSObject, NSMenuDelegate {
+        package var scope: String
+        package weak var button: NSPopUpButton?
+        package init(_ scope: String) { self.scope = scope }
 
-        func setTitle(in menu: NSMenu) {
+        package func setTitle(in menu: NSMenu) {
             let item = NSMenuItem(title: String(localized: "Columns"), action: nil, keyEquivalent: "")
             item.image = NSImage(systemSymbolName: "tablecells", accessibilityDescription: nil)
             item.isHidden = true
             menu.addItem(item)
         }
 
-        func menuNeedsUpdate(_ menu: NSMenu) {
+        package func menuNeedsUpdate(_ menu: NSMenu) {
             menu.removeAllItems()
             setTitle(in: menu)
             guard let root = button?.window?.contentView,

@@ -1,7 +1,12 @@
+import MyMoleDesign
 import AppKit
 import Darwin
 import Foundation
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
+@testable import StorageAppRules
+@testable import StorageProjects
+@testable import StorageDuplicates
 import Synchronization
 import SwiftUI
 import Testing

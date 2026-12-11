@@ -2,7 +2,8 @@ import Darwin
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
 
 /// The plan a destructive job carries out, and the queue that runs one job
 /// at a time.
@@ -98,6 +99,42 @@ import Testing
         #expect(FileManager.default.fileExists(atPath: b))
         #expect(job.plans.first?.items.last?.status == .cancelled)
         #expect(!jobs.isBusy)
+    }
+
+    /// The count reaches every item settled, refused ones included; a stop
+    /// leaves the rest uncounted and in place, and what moved before it can
+    /// be put back.
+    @Test func aMovesCountReachesItsItemsAndStopsWithIt() async throws {
+        let box = try Sandbox()
+        let paths = try (0..<4).map { try box.file("cache/\($0)", bytes: 10).path }
+        let kept = paths[3]
+        let bin = try testBin(box)
+        let jobs = TrashJobs()
+
+        let whole = TrashProgress()
+        let job = await jobs.begin(.moveToTrash)
+        let out = job.moveToTrash(Array(paths.prefix(2)) + [kept, box.path + "/cache/../x"],
+                                  through: TrashGate(still: { _ in true }, protections: { { $0 == kept } }), backend: bin, progress: whole)
+        jobs.end(job)
+        #expect(out.moved.count == 2 && whole.done == 4)
+        #expect(job.putBack(out.moved).isEmpty)
+
+        let part = TrashProgress()
+        let stopping = await jobs.begin(.moveToTrash)
+        // Stopped while the second item is checked right before its move (the
+        // plan asks first): it still goes, the third doesn't.
+        let asked = Counter()
+        let gate = TrashGate(still: { p in
+            if p == paths[1], asked.next() == 2 { stopping.stop() }
+            return true
+        }, protections: TrashGate.keepsNothing)
+        let stopped = stopping.moveToTrash(Array(paths.prefix(3)), through: gate, backend: bin, progress: part)
+        jobs.end(stopping)
+        #expect(stopped.moved.map(\.original.path) == [paths[0], paths[1]])
+        #expect(part.done == 2)
+        #expect(FileManager.default.fileExists(atPath: paths[2]))
+        #expect(stopping.putBack(stopped.moved).isEmpty)
+        #expect(FileManager.default.fileExists(atPath: paths[0]) && FileManager.default.fileExists(atPath: paths[1]))
     }
 
     @Test func jobsNeverOverlap() async {

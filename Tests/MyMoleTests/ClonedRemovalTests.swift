@@ -1,9 +1,10 @@
+import MyMoleDesign
 import Darwin
 import Foundation
 import Testing
 
 @testable import MyMole
-@testable import StorageKit
+import StorageKit
 
 /// Disk Map, Projects and Trash count what a removal frees where APFS
 /// clones share blocks, with real clones in a test's own folder.

@@ -1,7 +1,8 @@
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageAppRules
 
 /// Ground truth is a separate resource: findings, default choices, and paths
 /// that must stay. No real apps are launched and no files are removed.

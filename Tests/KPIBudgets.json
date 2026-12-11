@@ -33,6 +33,7 @@
   "disk-map.prepare.200k-files": 500,
   "disk-map.search.200k-files": 50,
   "disk-map.refresh-folder.100k-folders": 300,
+  "disk-map.refresh-folders.1k-in-100k": 300,
   "memory.disk-map.bytes-per-folder": 650,
   "changes.save-two-scans": 150,
   "changes.load-and-compare": 200,

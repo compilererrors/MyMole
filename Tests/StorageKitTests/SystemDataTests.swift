@@ -1,7 +1,8 @@
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCleanup
 
 /// System Data measured place by place, in folders of the test's own.
 @Suite struct SystemDataTests {

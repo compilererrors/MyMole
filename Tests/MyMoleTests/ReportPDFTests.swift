@@ -3,7 +3,8 @@ import PDFKit
 import Testing
 
 @testable import MyMole
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
 
 @MainActor @Suite struct ReportPDFTests {
     private func report(folders: Int, files: Int) -> ScanReport {
@@ -35,6 +36,20 @@ import Testing
         let text = doc.string ?? ""
         #expect(text.contains(String(localized: "Disk Map Report")) && text.contains("home/Folder 0") && text.contains("home/file 0.bin"))
     }
+
+    /// Drawn off the main actor, as an export does it: the same pages and text.
+    @Test func thePDFIsDrawnOffTheMainActor() async throws {
+        let r = report(folders: 40, files: 30)
+        let (data, onMainThread) = await Task.detached(priority: .userInitiated) { Self.drawn(r) }.value
+        #expect(!onMainThread)
+        let doc = try #require(PDFDocument(data: data))
+        let onMain = try #require(PDFDocument(data: ReportPDF.data(r)))
+        #expect(doc.pageCount == ReportPDF.pages(ReportPDF.lines(r)).count && doc.pageCount == onMain.pageCount)
+        #expect(doc.string == onMain.string)
+        #expect(doc.page(at: 0)?.bounds(for: .mediaBox).size == ReportPDF.page)
+    }
+
+    private nonisolated static func drawn(_ r: ScanReport) -> (Data, Bool) { (ReportPDF.data(r), Thread.isMainThread) }
 
     @Test func oneAndMany() {
         #expect(ReportPDF.files(1) == String(localized: "1 file") && ReportPDF.folders(2) == String(localized: "\(2) folders"))

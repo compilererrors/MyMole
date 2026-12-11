@@ -1,7 +1,9 @@
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
+@testable import StorageProjects
 
 @Suite struct ProjectFinderTests {
     @Test func findsProjectsButNotInsideThem() throws {
@@ -533,6 +535,41 @@ import Testing
         // A .git file that names nothing isn't guessed at.
         try Data("nonsense".utf8).write(to: URL(fileURLWithPath: project + "/wt/.git"))
         #expect(ProjectGuard.reason(for: project + "/wt", project: project, worktree: true, runner: FakeGit().runner) == "Its Git folder couldn't be read, so it wasn't checked.")
+    }
+
+    /// Git opens a section at any `[` outside a value, so a filter hidden
+    /// after another header, in capitals, behind spaces or after a
+    /// byte-order mark is still refused, in every setting file read.
+    @Test func hiddenFilterOrIncludeSectionsAreRefused() throws {
+        let box = try Sandbox()
+        try box.file("app/.git/HEAD", bytes: 10)
+        try box.file("app/dist/bundle.js", bytes: 10)
+        let project = box.path + "/app"
+        let refused = "Its Git settings could run programs, so it wasn't checked."
+        let hidden = [
+            "[core] [filter \"x\"]\n\tclean = touch /tmp/owned\n",
+            "[core]\n[FILTER \"x\"]\n\tclean = touch /tmp/owned\n",
+            "[  filter \"x\"]\n\tclean = touch /tmp/owned\n",
+            "[\tInclude]\n\tpath = elsewhere\n",
+            "\u{FEFF}[filter \"x\"]\n\tclean = touch /tmp/owned\n",
+            "[core]\n\tbare = false [includeIf \"gitdir:/\"]\n",
+        ]
+        for name in ["config", "config.worktree"] {
+            let file = URL(fileURLWithPath: project + "/.git/" + name)
+            for text in hidden {
+                try Data(text.utf8).write(to: file)
+                let git = FakeGit()
+                #expect(ProjectGuard.reason(for: project + "/dist", project: project, runner: git.runner) == refused, "\(name): \(text)")
+                #expect(git.calls.isEmpty)
+            }
+            try FileManager.default.removeItem(at: file)
+        }
+        // An ordinary configuration is still asked about, with the overrides.
+        try Data("[core]\n\trepositoryformatversion = 0\n\tbare = false\n[remote \"origin\"]\n\turl = /Volumes/Synthetic/origin.git\n".utf8)
+            .write(to: URL(fileURLWithPath: project + "/.git/config"))
+        let plain = FakeGit()
+        #expect(ProjectGuard.reason(for: project + "/dist", project: project, runner: plain.runner) == nil)
+        #expect(plain.calls.first?.contains("core.hooksPath=/dev/null") == true)
     }
 
     @Test func unreadableFolderStays() throws {

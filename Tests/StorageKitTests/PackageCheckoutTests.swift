@@ -1,7 +1,9 @@
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
+@testable import StorageProjects
 
 /// A package SwiftPM or Xcode checked out goes with its build output only
 /// when nobody has worked in it. Git is never run: a fake answers for it.

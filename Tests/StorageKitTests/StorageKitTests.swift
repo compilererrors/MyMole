@@ -4,7 +4,8 @@ import Foundation
 import Synchronization
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
 
 /// A throwaway directory tree, removed on deinit.
 final class Sandbox {
@@ -136,6 +137,22 @@ final class Sandbox {
         let r = StorageScanner.scan(path: box.path)
         #expect(r.deniedPaths.contains { $0.hasSuffix("/locked") })
         #expect(r.root.find(path: box.path + "/locked")?.unreadable == true)
+    }
+
+    /// Sparse files can be exabytes long: their lengths add up to the
+    /// largest value an `Int64` holds instead of trapping.
+    @Test func lengthsPastWhatAnInt64HoldsStopAtTheLargest() {
+        let exabytes: Int64 = 6 << 60
+        #expect(Int64(5).addingSaturated(7) == 12)
+        #expect(exabytes.addingSaturated(exabytes) == .max)
+        #expect(Int64.max.addingSaturated(1) == .max)
+        #expect(Int64.min.addingSaturated(-1) == .min)
+        let total = Atomic<Int64>(0)
+        total.addSaturated(exabytes)
+        total.addSaturated(exabytes)
+        #expect(total.load(ordering: .relaxed) == .max)
+        total.addSaturated(1)
+        #expect(total.load(ordering: .relaxed) == .max)
     }
 
     @Test func pruningUpdatesAncestors() throws {
@@ -315,6 +332,25 @@ func testBin(_ box: Sandbox) throws -> TrashBackend {
         #expect(!FileManager.default.fileExists(atPath: f.path))
         #expect(Trasher.restore(out.moved).isEmpty)
         #expect(FileManager.default.fileExists(atPath: f.path))
+    }
+
+    @Test func undoLeavesAReplacementInTheTrashAndRemembersTheOriginal() throws {
+        let box = try Sandbox()
+        let original = try box.file("Document.txt", bytes: 10)
+        let gate = TrashGate(still: { _ in true }, protections: TrashGate.keepsNothing)
+        let record = try #require(Trasher.moveToTrash([original.path], through: gate, backend: try testBin(box)).moved.first)
+        #expect(record.trashedIdentity != nil)
+        let aside = box.url.appending(path: "Bin/Original.txt")
+        try FileManager.default.moveItem(at: record.trashed, to: aside)
+        let replacement = try box.file("Bin/Document.txt", bytes: 53)
+        #expect(Trasher.restore([record]) == [record])
+        #expect(!FileManager.default.fileExists(atPath: original.path))
+        #expect(try Data(contentsOf: replacement).count == 53)
+
+        try FileManager.default.moveItem(at: replacement, to: box.url.appending(path: "Bin/Replacement.txt"))
+        try FileManager.default.moveItem(at: aside, to: record.trashed)
+        #expect(Trasher.restore([record]).isEmpty)
+        #expect(try Data(contentsOf: original).count == 10)
     }
 
     /// The real system Trash, run only on request (MYMOLE_REAL_TRASH=1),

@@ -1,6 +1,6 @@
 import Foundation
 import StorageKit
-import SwiftUI
+import Observation
 
 /// Pictures that look alike in the user's own folders: which are chosen
 /// for the Trash, and what the last move can undo. Nothing is chosen until
@@ -10,20 +10,25 @@ import SwiftUI
 final class SimilarModel {
     static let source = CleanupSource.similar.rawValue
 
-    struct Notice: Equatable {
-        let text: String
-        let canUndo: Bool
-    }
+    typealias Notice = TrashNotice
 
-    private(set) var groups: [SimilarGroup] = []
+    private(set) var groups: [SimilarGroup] = [] { didSet { groupsChanged() } }
     private(set) var unreadable: [String] = []
     private(set) var truncated = false
+    /// The most pictures the shown search looked at; nil when it had no limit.
+    private(set) var pictureLimit: Int?
     private(set) var scanning = false
     private(set) var startedAt: Date?
     private(set) var scannedAt: Date?
     private(set) var step: DuplicateStep?
-    private(set) var notice: Notice?
-    var chosen = Set<String>()
+    private let removal = TrashFlow<Run>()
+    var moveStopping: Bool { removal.moveStopping }
+    var moveProgress: (done: Int, total: Int)? { removal.moveProgress }
+    var canStopMove: Bool { trashing && removal.canStopMove }
+    /// Ends the move before its next item. What already moved can be undone.
+    func stopMove() { removal.stopMove() }
+    var notice: Notice? { removal.notice }
+    var chosen = Set<String>() { didSet { chosenChanged(from: oldValue) } }
     var selection = Set<String>()
     var fileSelection = Set<String>()
     /// What the user keeps elsewhere: Deep Clean's keep list and the paths
@@ -31,16 +36,20 @@ final class SimilarModel {
     var protections: UserProtections = .live { didSet { keep = SharedKeep(protections: protections) } }
     private(set) var keep = SharedKeep(protections: .live)
 
-    private struct Run: UndoableRun {
-        let id: UUID
-        var records: [TrashRecord]
-        var bytes: [String: Int64]
-    }
+    private typealias Run = FileTrashRun<MovedCopy>
 
-    private var shelf = UndoShelf<Run>()
-    private(set) var trashing = false
-    private(set) var scanJob: Task<Void, Never>?
-    private(set) var trashJob: Task<Void, Never>?
+    private(set) var trashing: Bool {
+        get { removal.isRunning }
+        set { removal.isRunning = newValue }
+    }
+    let fileScans = FileScanJobs()
+    private(set) var scanJob: Task<Void, Never>? {
+        didSet { fileScans.track(scanJob) }
+    }
+    private(set) var trashJob: Task<Void, Never>? {
+        get { removal.job }
+        set { removal.job = newValue }
+    }
     private var progress: ScanProgress?
 
     let roots: [String]
@@ -50,15 +59,27 @@ final class SimilarModel {
     private let trash: TrashBackend
     /// Where fingerprints of pictures read before are kept; nil keeps none.
     private let cacheURL: URL?
+    /// Roots, smallest file, workers, the most pictures to look at (nil for
+    /// all), saved fingerprints and progress. Tests give groups of their own.
+    typealias Search = @Sendable ([String], Int64, ScanProgress, Int, Int?, SharedFingerprints?, @escaping @Sendable (DuplicateStep) -> Void) -> DuplicateListing.Similar
+    private let search: Search
+    nonisolated static let liveSearch: Search = { roots, minimum, progress, workers, limit, cache, step in
+        SimilarImages.find(in: roots, minimum: minimum, progress: progress, workers: workers, limit: limit, cache: cache, onStep: step)
+    }
     /// Hears when a keep list is saved anywhere, to mark what's kept at once.
     @ObservationIgnored private var keepWatch: NSObjectProtocol?
-    var jobs: TrashJobs = .shared
+    var jobs: TrashJobs {
+        get { removal.jobs }
+        set { removal.jobs = newValue }
+    }
 
     init(
         home: String = Home.path, roots: [String]? = nil, minimum: Int64 = SimilarImages.standardMinimum,
-        logURL: URL = CleanupLog.defaultURL, trash: TrashBackend = .live, cacheURL: URL? = FingerprintCache.defaultURL
+        logURL: URL = CleanupLog.defaultURL, trash: TrashBackend = .live, cacheURL: URL? = FingerprintCache.defaultURL,
+        search: @escaping Search = SimilarModel.liveSearch
     ) {
         self.cacheURL = cacheURL
+        self.search = search
         self.home = home
         self.roots = roots ?? SimilarImages.standardRoots(home: home)
         self.minimum = minimum
@@ -85,7 +106,9 @@ final class SimilarModel {
         step = nil
         let (roots, minimum, cacheURL) = (roots, minimum, cacheURL)
         let level = PerformanceLevel.inEffect()
+        let limit = level.similarPictureLimit
         let updates = DuplicateScanUpdates()
+        let search = search
         scanJob = Task { [self] in
             // Progress arrives from the search's threads; the views get the
             // newest a few times a second. Cancelled once the search ends.
@@ -99,7 +122,7 @@ final class SimilarModel {
             let found = await Task.detached(priority: level.priority(background: background)) {
                 await ScanBudget.shared.walk(background: background, progress: p) {
                     let cache = cacheURL.map { SharedFingerprints(FingerprintCache.load(from: $0)) }
-                    let found = SimilarImages.find(in: roots, minimum: minimum, progress: p, workers: level.workers(background: background), cache: cache) { s in
+                    let found = search(roots, minimum, p, level.workers(background: background), limit, cache) { s in
                         updates.update(s)
                     }
                     // Only a search that ran to its end adds to what's kept.
@@ -124,9 +147,14 @@ final class SimilarModel {
         groups = found.groups
         unreadable = found.unreadable
         truncated = found.truncated
+        pictureLimit = found.limit
         scannedAt = .now
         let paths = Set(found.groups.flatMap { $0.images.map(\.path) })
-        chosen.formIntersection(paths)
+        var kept = chosen.intersection(paths)
+        for group in groups where group.images.allSatisfy({ kept.contains($0.path) }) {
+            if let best = group.best { kept.remove(best.path) }
+        }
+        chosen = kept
         fileSelection.formIntersection(paths)
         selection.formIntersection(Set(found.groups.map(\.id)))
         if selection.isEmpty, let first = found.groups.first { selection = [first.id] }
@@ -136,10 +164,49 @@ final class SimilarModel {
 
     // MARK: Reading
 
-    var spareBytes: Int64 { groups.reduce(0) { $0 + $1.spare } }
-    var chosenBytes: Int64 { groups.flatMap(\.images).filter { chosen.contains($0.path) }.reduce(0) { $0 + $1.bytes } }
+    private(set) var spareBytes: Int64 = 0
+    private(set) var chosenBytes: Int64 = 0
     var shownGroups: [SimilarGroup] { groups.filter { selection.contains($0.id) } }
-    private func group(of path: String) -> SimilarGroup? { groups.first { $0.images.contains { $0.path == path } } }
+    private func group(of path: String) -> SimilarGroup? { groupOfPath[path].map { groups[$0] } }
+
+    // The totals above are kept with the groups and brought up to date for
+    // the groups whose pictures were chosen or unchosen, so a drawing reads
+    // them for nothing.
+    /// Where each picture's group is in `groups`; the first group holding a
+    /// path answers for it, as a search through them would.
+    @ObservationIgnored private var groupOfPath: [String: Int] = [:]
+    @ObservationIgnored private var chosenByGroup: [Int64] = []
+
+    private func groupsChanged() {
+        groupOfPath = [:]
+        groupOfPath.reserveCapacity(groups.reduce(0) { $0 + $1.images.count })
+        for (i, g) in groups.enumerated() {
+            for image in g.images where groupOfPath[image.path] == nil { groupOfPath[image.path] = i }
+        }
+        let spare = groups.reduce(0) { $0 + $1.spare }
+        if spare != spareBytes { spareBytes = spare }
+        chosenByGroup = Array(repeating: 0, count: groups.count)
+        recount(groups.indices, all: true)
+    }
+
+    private func chosenChanged(from old: Set<String>) {
+        guard !groups.isEmpty else { return }
+        let changed = chosen.symmetricDifference(old)
+        guard !changed.isEmpty else { return }
+        recount(Set(changed.compactMap { groupOfPath[$0] }))
+    }
+
+    /// Works out again what the groups at `indices` add to the chosen
+    /// bytes, or the total from nothing when they're `all` of them.
+    private func recount(_ indices: some Sequence<Int>, all: Bool = false) {
+        var bytes = all ? 0 : chosenBytes
+        for i in indices {
+            let sum = groups[i].images.reduce(0) { $0 + (chosen.contains($1.path) ? $1.bytes : 0) }
+            bytes += sum - chosenByGroup[i]
+            chosenByGroup[i] = sum
+        }
+        if bytes != chosenBytes { chosenBytes = bytes }
+    }
 
     // MARK: Choosing
 
@@ -160,7 +227,43 @@ final class SimilarModel {
         chosen.insert(path)
     }
 
-    func choose(_ paths: some Sequence<String>) { for p in paths where !chosen.contains(p) { toggle(p) } }
+    /// Why a picture wasn't chosen: it's kept, or it's the last of its group not chosen.
+    private enum Refusal { case kept, last }
+
+    /// Chooses `paths` as choosing them one at a time in this order would:
+    /// a kept picture, and the last picture of a group not chosen, are
+    /// passed over, and only the last notice shows. Each group's pictures
+    /// not chosen are counted once, so many pictures take one pass.
+    func choose(_ paths: some Sequence<String>) {
+        var next = chosen
+        var left: [Int: Int] = [:]
+        var refused: Refusal?
+        for p in paths where !next.contains(p) {
+            guard !keep.protects(p) else {
+                refused = .kept
+                continue
+            }
+            guard let i = groupOfPath[p] else {
+                refused = .last
+                continue
+            }
+            // Pictures of the group not chosen, this one among them.
+            let unchosen = left[i] ?? groups[i].images.reduce(0) { $0 + (next.contains($1.path) ? 0 : 1) }
+            guard unchosen > 1 else {
+                left[i] = unchosen
+                refused = .last
+                continue
+            }
+            next.insert(p)
+            left[i] = unchosen - 1
+        }
+        if next.count != chosen.count { chosen = next }
+        switch refused {
+        case .kept: show(Notice(text: String(localized: "This picture is kept, so it stays."), canUndo: false))
+        case .last: show(Notice(text: String(localized: "One picture always stays. Unchoose another first."), canUndo: false))
+        case nil: break
+        }
+    }
 
     func setListedCopies(_ paths: [String], checked: Bool) {
         guard !scanning, !trashing else { return }
@@ -179,11 +282,13 @@ final class SimilarModel {
     /// but the best one, the one with the most pixels.
     func chooseAllButBest(in groupIDs: Set<String>? = nil) {
         let targets = groupIDs.map { ids in groups.filter { ids.contains($0.id) } } ?? (selection.isEmpty ? groups : shownGroups)
+        var next = chosen
         for g in targets {
             guard let best = g.best else { continue }
-            chosen.subtract(g.images.map(\.path))
-            chosen.formUnion(g.images.filter { $0.path != best.path && !keep.protects($0.path) }.map(\.path))
+            next.subtract(g.images.map(\.path))
+            next.formUnion(g.images.filter { $0.path != best.path && !keep.protects($0.path) }.map(\.path))
         }
+        chosen = next
     }
 
     func keepAlways(_ paths: [String]) { changeKeep(keep: paths, stop: []) }
@@ -208,8 +313,8 @@ final class SimilarModel {
         return nil
     }
 
-    var canUndo: Bool { !(shelf.latest?.records.isEmpty ?? true) && !trashing }
-    func canUndo(run id: UUID) -> Bool { !(shelf.run(id)?.records.isEmpty ?? true) && !trashing }
+    var canUndo: Bool { removal.canUndo() }
+    func canUndo(run id: UUID) -> Bool { removal.canUndo(id) }
 
     /// Moves the chosen pictures to the Trash. Each is checked again right
     /// before it moves: unchanged, and with a picture of its group that isn't
@@ -226,10 +331,10 @@ final class SimilarModel {
         let (home, backend, kept) = (home, trash, keep.gate)
         trashing = true
         trashJob = Task {
-            let outcome = await jobs.perform(.moveToTrash) { job in
+            let outcome = await removal.performMove(total: picked.count) { job, progress in
                 job.moveToTrash(picked, through: TrashGate(still: { p in
                     byPath[p].map { SimilarImages.mayGo(p, of: $0, going: going, home: home) } ?? false
-                }, protections: kept), backend: backend)
+                }, protections: kept), backend: backend, progress: progress)
             }
             trashing = false
             let moved = Set(outcome.moved.map(\.original.path))
@@ -243,7 +348,7 @@ final class SimilarModel {
             selection.formIntersection(Set(groups.map(\.id)))
             let total = bytes.values.reduce(0, +)
             let record = CleanupRecord(source: Self.source, items: moved.count, bytes: total, failed: outcome.failed.count)
-            if !outcome.moved.isEmpty { shelf.add(Run(id: record.id, records: outcome.moved, bytes: bytes)) }
+            if !outcome.moved.isEmpty { removal.shelf.add(Run(id: record.id, records: outcome.moved, sizes: bytes)) }
             CleanupLog.submit(record, to: logURL)
             var text = moved.isEmpty
                 ? String(localized: "Nothing was moved")
@@ -255,38 +360,27 @@ final class SimilarModel {
 
     /// Puts a move back: the one of history record `id`, or the latest. The
     /// folders are searched again after, so the groups are as on disk.
-    func undoTrash(run id: UUID? = nil) {
-        guard !trashing, let run = id.flatMap(shelf.run) ?? shelf.latest, !run.records.isEmpty else { return }
+    @discardableResult
+    func undoTrash(run id: UUID? = nil) -> Task<Void, Never>? {
+        guard !trashing, let run = removal.runToRestore(id) else { return nil }
         trashing = true
         trashJob = Task {
-            let failedRecords = await jobs.perform(.putBack) { $0.putBack(run.records) }
+            let result = await removal.restoreFiles(run, path: \.path, bytes: \.bytes, logURL: logURL)
             trashing = false
-            let failed = Set(failedRecords.map(\.original.path))
-            let back = run.records.map(\.original.path).filter { !failed.contains($0) }
-            CleanupLog.submitRestore(run.id, restored: back.count, bytes: back.reduce(0) { $0 + (run.bytes[$1] ?? 0) }, failed: failed.count, in: logURL)
-            if failed.isEmpty {
-                shelf.remove(run.id)
-            } else {
-                shelf.update(run.id) { $0.records = failedRecords }
-            }
             show(Notice(
-                text: failed.isEmpty
-                    ? String(localized: "Restored \(back.count) pictures")
-                    : String(localized: "Restored \(back.count); \(failed.count) couldn't be put back. Undo tries those again."),
-                canUndo: !failed.isEmpty))
+                text: result.failedCount == 0
+                    ? String(localized: "Restored \(result.restored.count) pictures")
+                    : TrashNotice.partialRestore(restored: result.restored.count, failed: result.failedCount),
+                canUndo: result.failedCount > 0,
+                undoTarget: result.failedCount > 0 ? .run(run.id) : nil))
             scan()
         }
+        return trashJob
     }
 
-    private func show(_ n: Notice) {
-        withAnimation(Motion.snappy) { notice = n }
-        guard !n.canUndo else { return }
-        Task {
-            try? await Task.sleep(for: .seconds(4))
-            guard notice == n else { return }
-            withAnimation(Motion.snappy) { notice = nil }
-        }
+    private func show(_ notice: Notice) {
+        removal.show(notice)
     }
 
-    func dismissNotice() { withAnimation(Motion.snappy) { notice = nil } }
+    func dismissNotice() { removal.dismissNotice() }
 }

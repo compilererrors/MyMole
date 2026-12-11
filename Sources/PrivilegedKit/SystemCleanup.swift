@@ -1,6 +1,6 @@
 import Darwin
 import Foundation
-import StorageKit
+import StorageCore
 
 // System-level caches and logs: the parts of /Library and /private/var that
 // only root may remove. The helper scans and removes them; every path it is
@@ -55,11 +55,13 @@ public enum SystemCleanRules {
         }
     }
 
-    public static let roots: [Root] = [
-        Root(path: "/Library/Caches", reason: String(localized: "System-wide cache. Rebuilt by the service that made it.")),
-        Root(path: "/Library/Logs", reason: String(localized: "System-wide logs and crash reports.")),
-        Root(path: "/private/var/log", rotatedLogsOnly: true, reason: String(localized: "An old, rotated system log archive.")),
-    ]
+    public static var roots: [Root] {
+        [
+            Root(path: "/Library/Caches", reason: String(localized: "System-wide cache. Rebuilt by the service that made it.", bundle: ToolLanguage.bundle)),
+            Root(path: "/Library/Logs", reason: String(localized: "System-wide logs and crash reports.", bundle: ToolLanguage.bundle)),
+            Root(path: "/private/var/log", rotatedLogsOnly: true, reason: String(localized: "An old, rotated system log archive.", bundle: ToolLanguage.bundle)),
+        ]
+    }
 
     /// Never offered or removed: these tie into booting or the update
     /// machinery rather than being caches.
@@ -123,8 +125,14 @@ public enum SystemCleanRules {
         guard Trasher.isPlainPath(path) else { return false }
         let parent = (path as NSString).deletingLastPathComponent
         let name = (path as NSString).lastPathComponent
-        guard let root = roots.first(where: { $0.path == parent }), !name.isEmpty, !never.contains(name) else { return false }
+        guard let root = roots.first(where: { $0.path == parent }), !name.isEmpty, !isNever(name) else { return false }
         return allowedType(path, rotatedLogsOnly: root.rotatedLogsOnly, name: name)
+    }
+
+    /// On the never list in any spelling: the startup disk ignores case, so
+    /// another spelling finds the same entry.
+    static func isNever(_ name: String) -> Bool {
+        never.contains { $0.compare(name, options: .caseInsensitive) == .orderedSame }
     }
 
     /// Removes what passes `allowed` and `keep` doesn't protect,

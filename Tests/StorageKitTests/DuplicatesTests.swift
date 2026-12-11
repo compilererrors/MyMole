@@ -4,7 +4,9 @@ import Foundation
 import Synchronization
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
+@testable import StorageDuplicates
 
 /// Looking for identical files in folders of the test's own.
 @Suite struct DuplicatesTests {

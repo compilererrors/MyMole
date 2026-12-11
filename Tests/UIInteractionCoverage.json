@@ -863,7 +863,7 @@
     "Sources/MyMole/Design/PagedFileTable.swift": {
       "columnResize": 2
     },
-    "Sources/MyMole/Design/StatusGrid.swift": {
+    "Sources/MyMole/Status/StatusGrid.swift": {
       "dragSource": 1
     },
     "Sources/MyMole/Design/TableSizing.swift": {
@@ -881,22 +881,22 @@
     "Sources/MyMole/Projects/ProjectsView.swift": {
       "filterField": 1
     },
-    "Sources/MyMole/ScanSpeedControl.swift": {
+    "Sources/MyMole/Settings/ScanSpeedControl.swift": {
       "slider": 1
     },
-    "Sources/MyMole/SettingsView.swift": {
+    "Sources/MyMole/Settings/SettingsView.swift": {
       "filterField": 1
     },
     "Sources/MyMole/Startup/StartupView.swift": {
       "filterField": 1
     },
-    "Sources/MyMole/StatusCardDrag.swift": {
+    "Sources/MyMole/Status/StatusCardDrag.swift": {
       "drop": 1
     },
-    "Sources/MyMole/StatusLayoutEditor.swift": {
+    "Sources/MyMole/Status/StatusLayoutEditor.swift": {
       "reorder": 1
     },
-    "Sources/MyMole/StatusView.swift": {
+    "Sources/MyMole/Status/StatusView.swift": {
       "drop": 1
     },
     "Sources/MyMole/Storage/InspectorList.swift": {
@@ -911,7 +911,7 @@
     "Sources/MyMole/Uninstall/OrphansSheet.swift": {
       "filterField": 1
     },
-    "Sources/MyMole/UninstallView.swift": {
+    "Sources/MyMole/Uninstall/UninstallView.swift": {
       "drag": 1,
       "drop": 1,
       "filterField": 1

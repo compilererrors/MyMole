@@ -1,7 +1,8 @@
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCleanup
 
 /// Simulators and device backups in Deep Clean, in a home folder of the test's own.
 @Suite struct CleanDevicesTests {

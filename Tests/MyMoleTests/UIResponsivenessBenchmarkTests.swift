@@ -1,3 +1,4 @@
+import MyMoleDesign
 import AppKit
 import CoreTransferable
 import Foundation
@@ -134,13 +135,28 @@ struct UIResponsivenessBenchmarkTests {
         try #require(model.opened != nil && !model.canTrash)
         let preferences = UISplitPreferences()
         try await DiskRenderingWarmUp.once(in: root)
+        let previousLayout = ChartLayouts.installed
         let start = UIWorkStamp()
         let ui = UIInteractionWindow(UIDiskRenderingView(preferences: preferences, model: model, chart: chart), width: 1_400)
         defer { ui.close() }
+        let hostTime = start.sample()
         try await ui.settle()
-        report("disk.chart.\(chart.rawValue).first-render", [start.sample()], budget: 500)
+        if chart != .bars {
+            let deadline = ContinuousClock.now + .seconds(2)
+            while ChartLayouts.installed == previousLayout, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            try #require(ChartLayouts.installed != previousLayout)
+            ui.host.layoutSubtreeIfNeeded()
+            ui.window.displayIfNeeded()
+        }
+        let rendered = start.sample()
+        print(String(format: "ui-chart %@ host=%.2fms presentation=%.2fms", chart.rawValue,
+                     hostTime.wall, rendered.wall - hostTime.wall))
+        report("disk.chart.\(chart.rawValue).first-render", [rendered], budget: 500)
         let frames = FrameSamples(limit: 600)
-        frames.work = { step in preferences.width = 340 + Double(step % 90) * 3 }
+        let drag = try diskDividerDrag(in: ui, preferences: preferences)
+        frames.work = drag.step
         frames.render = { ui.host.layoutSubtreeIfNeeded() }
         let link = ui.host.displayLink(target: frames, selector: #selector(FrameSamples.tick(_:)))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60)
@@ -150,6 +166,7 @@ struct UIResponsivenessBenchmarkTests {
         while frames.services.count < 600, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
         link.invalidate()
         try #require(frames.services.count == 600)
+        drag.finish()
         // Cold presentation is measured above; steady resize gets one second
         // to warm glyphs and render resources, then at least 500 observations.
         report("disk.chart.\(chart.rawValue).resize.input", Array(frames.services.dropFirst(60)), budget: 16.7)
@@ -193,11 +210,12 @@ struct UIResponsivenessBenchmarkTests {
         let ui = UIInteractionWindow(UIDiskRenderingView(preferences: preferences, model: model, chart: chart), width: 1_400)
         defer { ui.close() }
         try await ui.settle()
+        let drag = try diskDividerDrag(in: ui, preferences: preferences)
         let scans = try backgroundScans(in: root)
         defer { scans.stop() }
         let frames = FrameSamples(limit: 360)
         frames.work = { step in
-            preferences.width = 340 + Double(step % 90) * 3
+            drag.step(step)
             ui.host.layoutSubtreeIfNeeded()
             ui.host.display()
         }
@@ -211,6 +229,7 @@ struct UIResponsivenessBenchmarkTests {
         scans.stop()
         await scans.done.value
         try #require(frames.services.count == 360)
+        drag.finish()
         report("disk.\(chart.rawValue).resize-step.background-scans", Array(frames.services.dropFirst(60)), budget: 16.7)
         report("disk.\(chart.rawValue).frame-delivery.background-scans", Array(frames.intervals.dropFirst(60)), budget: 25)
     }
@@ -225,9 +244,10 @@ struct UIResponsivenessBenchmarkTests {
         let ui = UIInteractionWindow(UIDiskRenderingView(preferences: preferences, model: model, chart: chart), width: 1_400)
         defer { ui.close() }
         try await ui.settle()
+        let drag = try diskDividerDrag(in: ui, preferences: preferences)
         let frames = FrameSamples(limit: 360)
         frames.work = { step in
-            preferences.width = 340 + Double(step % 90) * 3
+            drag.step(step)
             ui.host.layoutSubtreeIfNeeded()
             ui.host.display()
         }
@@ -239,7 +259,29 @@ struct UIResponsivenessBenchmarkTests {
         while frames.services.count < 360, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
         link.invalidate()
         try #require(frames.services.count == 360)
+        drag.finish()
         report("disk.large.\(chart.rawValue).resize-step", Array(frames.services.dropFirst(60)), budget: 16.7)
+    }
+
+    /// Exercise the live AppKit divider over the same width range as the inspector.
+    /// Its saved preference changes once when the pointer is released.
+    private func diskDividerDrag(in ui: UIInteractionWindow, preferences: UISplitPreferences) throws
+        -> (step: (Int) -> Void, finish: () -> Void) {
+        let handle = try #require(descendants(of: HorizontalDragHandleView.self, in: ui.host).first {
+            $0.accessibilityIdentifier() == "storage.list-width"
+        })
+        let startingWidth = preferences.width
+        let startingX = handle.frame.minX
+        var target = startingWidth
+        return ({ step in
+            target = 340 + Double(step % 90) * 3
+            handle.onChange(CGSize(width: startingWidth - target, height: 0))
+        }, {
+            #expect(preferences.width == startingWidth)
+            #expect(abs(handle.frame.minX - (startingX + startingWidth - target)) < 1)
+            handle.onEnd(CGSize(width: startingWidth - target, height: 0))
+            #expect(preferences.width == target)
+        })
     }
 
     /// A list resized three ways, a frame at a time: the window edge, the

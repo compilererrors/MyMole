@@ -9,7 +9,7 @@ import ObjectiveC
 private nonisolated(unsafe) var hoverHelpKey: UInt8 = 0
 
 extension NSView {
-    var hoverHelp: String? {
+    package var hoverHelp: String? {
         get { objc_getAssociatedObject(self, &hoverHelpKey) as? String }
         set {
             guard hoverHelp != newValue else { return }
@@ -25,14 +25,14 @@ extension NSView {
 /// AppKit keeps to the visible rect, and gives the view under it, and only
 /// that view, its `hoverHelp` as a tooltip.
 @MainActor
-final class HoverHelpTracker: NSResponder {
+package final class HoverHelpTracker: NSResponder {
     private weak var view: NSView?
     private weak var shown: NSView?
     private var area: NSTrackingArea?
 
     /// Installs the tracker on `view`; kept alive by the view.
     @discardableResult
-    static func install(on view: NSView) -> HoverHelpTracker {
+    package static func install(on view: NSView) -> HoverHelpTracker {
         if let existing = objc_getAssociatedObject(view, &trackerKey) as? HoverHelpTracker { return existing }
         let tracker = HoverHelpTracker(view: view)
         objc_setAssociatedObject(view, &trackerKey, tracker, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
@@ -48,11 +48,11 @@ final class HoverHelpTracker: NSResponder {
         self.area = area
     }
 
-    required init?(coder: NSCoder) { fatalError() }
+    package required init?(coder: NSCoder) { fatalError() }
 
-    override func mouseMoved(with event: NSEvent) { follow(event) }
-    override func mouseEntered(with event: NSEvent) { follow(event) }
-    override func mouseExited(with event: NSEvent) { show(nil) }
+    package override func mouseMoved(with event: NSEvent) { follow(event) }
+    package override func mouseEntered(with event: NSEvent) { follow(event) }
+    package override func mouseExited(with event: NSEvent) { show(nil) }
 
     private func follow(_ event: NSEvent) {
         guard let view, let superview = view.superview else { return }

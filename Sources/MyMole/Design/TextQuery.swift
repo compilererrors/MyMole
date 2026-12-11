@@ -1,55 +1,55 @@
 import Foundation
-import StorageKit
+import StorageCore
 
 /// Prepare once per filter change, rather than splitting the query for every row.
-struct TextQuery: Sendable {
-    let query: SearchQuery
-    var isEmpty: Bool { query.isEmpty }
+package struct TextQuery: Sendable {
+    package let query: SearchQuery
+    package var isEmpty: Bool { query.isEmpty }
     /// The words and excluded words, for a search that matches texts itself.
-    var words: WordSearch { query.text }
+    package var words: WordSearch { query.text }
 
     /// Paths in the home folder are searched as the lists show them, from "~" on.
-    init(_ text: String) { query = SearchQuery(text, home: Home.path) }
+    package init(_ text: String) { query = SearchQuery(text, home: Home.path) }
 
-    func matches() -> Bool { matches(texts: []) }
-    func matches(_ a: String, _ b: String, _ c: String) -> Bool { matches(texts: [a, b, c]) }
-    func matches(_ a: String, _ b: String, _ c: String, _ d: String) -> Bool { matches(texts: [a, b, c, d]) }
-    func matches(_ a: String, _ b: String, _ c: String, _ d: String, _ e: String) -> Bool { matches(texts: [a, b, c, d, e]) }
+    package func matches() -> Bool { matches(texts: []) }
+    package func matches(_ a: String, _ b: String, _ c: String) -> Bool { matches(texts: [a, b, c]) }
+    package func matches(_ a: String, _ b: String, _ c: String, _ d: String) -> Bool { matches(texts: [a, b, c, d]) }
+    package func matches(_ a: String, _ b: String, _ c: String, _ d: String, _ e: String) -> Bool { matches(texts: [a, b, c, d, e]) }
 
     /// A row's name, and its folder: the common case, without a list per row.
-    func matches(_ first: String, _ second: String) -> Bool {
+    package func matches(_ first: String, _ second: String) -> Bool {
         query.problems.isEmpty && !query.hasConditions && query.text.matches(first, second)
     }
 
-    func matches(_ text: String) -> Bool {
+    package func matches(_ text: String) -> Bool {
         query.problems.isEmpty && !query.hasConditions && query.text.matches(text, "")
     }
 
     /// Every word is in at least one of the texts and no excluded word in
     /// any. A list whose rows are only texts lets nothing through while the
     /// filter holds a condition, which it couldn't check.
-    func matches(texts: [String]) -> Bool {
+    package func matches(texts: [String]) -> Bool {
         query.problems.isEmpty && !query.hasConditions && query.text.matches(anyOf: texts)
     }
 
     /// As `matches(texts:)`, with the conditions checked against `facts`.
-    func matches(texts: [String], facts: SearchQuery.Facts) -> Bool { query.matches(texts: texts, facts: facts) }
+    package func matches(texts: [String], facts: SearchQuery.Facts) -> Bool { query.matches(texts: texts, facts: facts) }
 
     /// The conditions alone, for a search that matches the words itself.
-    func passes(_ facts: SearchQuery.Facts) -> Bool { query.passes(facts) }
+    package func passes(_ facts: SearchQuery.Facts) -> Bool { query.passes(facts) }
 }
 
 /// How a filter's text was read, in a line under the field: the words,
 /// what's left out and each condition, or what's wrong with it.
-@MainActor enum QueryExplanation {
-    struct Line: Equatable {
-        let text: String
-        let isProblem: Bool
+@MainActor package enum QueryExplanation {
+    package struct Line: Equatable {
+        package let text: String
+        package let isProblem: Bool
     }
 
     /// Nil for plain words, which need no explaining. `conditions` is
     /// whether the list can check size, kind, extension, age and hidden.
-    static func line(for text: String, conditions: Bool) -> Line? {
+    package static func line(for text: String, conditions: Bool) -> Line? {
         let q = SearchQuery(text, home: Home.path)
         guard q.needsExplaining else { return nil }
         if let problem = q.problems.first {
@@ -67,9 +67,9 @@ struct TextQuery: Sendable {
         return Line(text: parts.joined(separator: " · "), isProblem: false)
     }
 
-    static let help = String(localized: "Words find names and folders. Put - before a word to leave out what holds it, and quotes around words to keep spaces. Conditions: size:>500MB, size:1GB-5GB, kind:media, kind:folder, ext:mov,mp4, age:>6m, age:<7d, hidden:yes. Put - before a condition to turn it around.")
+    package static let help = String(localized: "Words find names and folders. Put - before a word to leave out what holds it, and quotes around words to keep spaces. Conditions: size:>500MB, size:1GB-5GB, kind:media, kind:folder, ext:mov,mp4, age:>6m, age:<7d, hidden:yes. Put - before a condition to turn it around.")
 
-    static func describe(_ c: SearchQuery.Condition) -> String {
+    package static func describe(_ c: SearchQuery.Condition) -> String {
         switch c {
         case .size(let lo, let hi):
             let f = FileCellResources.byteCount
@@ -91,7 +91,7 @@ struct TextQuery: Sendable {
         }
     }
 
-    static func describe(_ p: SearchQuery.Problem) -> String {
+    package static func describe(_ p: SearchQuery.Problem) -> String {
         switch p {
         case .unknown(let name):
             return String(localized: "“\(name):” isn't a condition. Use size:, kind:, ext:, age: or hidden:, or put the word in quotes.")
@@ -107,7 +107,7 @@ struct TextQuery: Sendable {
     }
 
     /// "6 months", "1.5 days", in the language of the interface.
-    static func span(_ amount: Double, _ unit: SearchQuery.AgeUnit) -> String {
+    package static func span(_ amount: Double, _ unit: SearchQuery.AgeUnit) -> String {
         let f = DateComponentsFormatter()
         f.unitsStyle = .full
         f.maximumUnitCount = 1

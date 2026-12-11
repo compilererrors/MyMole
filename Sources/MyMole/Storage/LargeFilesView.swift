@@ -1,3 +1,4 @@
+import MyMoleDesign
 import StorageKit
 import SwiftUI
 
@@ -49,9 +50,57 @@ struct LargeFilesView: View {
         }
     }
 
-    /// The files the filters let through, worked out off the main thread.
-    @State private var filtered = OffMain<[LargeFile]>([])
-    private var rows: [LargeFile] { model.largeFiles.isEmpty ? [] : filtered.value }
+    /// The files the filters let through with their table rows and totals,
+    /// worked out off the main thread once per change of the list or the
+    /// filters. The body reads them as they are: a selection change or a tick
+    /// builds nothing per file, and the table is handed the rows it already shows.
+    struct Listed: Sendable {
+        var files: [LargeFile] = []
+        var rows: [FileRow] = []
+        /// Where a row's file is in `files`.
+        var index: [String: Int] = [:]
+        var bytes: Int64 = 0
+        /// What moving them all frees, when any of them shares blocks with a clone.
+        var frees: Int64?
+
+        func file(_ id: String) -> LargeFile? { index[id].map { files[$0] } }
+    }
+
+    /// How a kind's files look in the list: read once per kind, not once per file.
+    struct Look: Sendable {
+        let title: String
+        let symbol: String
+        let tint: NSColor
+    }
+
+    @State private var filtered = OffMain<Listed>(Listed())
+    private var listed: Listed { model.largeFiles.isEmpty ? Listed() : filtered.value }
+    private var rows: [LargeFile] { listed.files }
+
+    static func looks() -> [FileKind: Look] {
+        Dictionary(uniqueKeysWithValues: FileKind.allCases.map {
+            ($0, Look(title: $0.title, symbol: $0.symbol, tint: NSColor(ChartColors.kind($0))))
+        })
+    }
+
+    nonisolated static func listed(_ files: [LargeFile], looks: [FileKind: Look]) -> Listed {
+        var out = Listed(files: files)
+        out.rows.reserveCapacity(files.count)
+        out.index.reserveCapacity(files.count)
+        for (i, f) in files.enumerated() {
+            let look = looks[f.kind]
+            out.rows.append(FileRow(
+                id: f.path, name: f.name, size: f.size, modified: f.modified, kind: look?.title,
+                location: f.folder, symbol: look?.symbol ?? "doc", tint: look?.tint))
+            // The first of two rows with one path answers for it, as the table shows it.
+            if out.index[f.path] == nil { out.index[f.path] = i }
+            out.bytes += f.size
+        }
+        if files.contains(where: { $0.reclaim != nil }) {
+            out.frees = files.reduce(Reclaim()) { $0 + ($1.reclaim ?? Reclaim(bytes: $1.size)) }.bytes
+        }
+        return out
+    }
 
     private struct FilterKey: Equatable {
         let files: [LargeFile]
@@ -62,22 +111,23 @@ struct LargeFilesView: View {
     }
 
     private func refilter() async {
-        let (files, kind, place, date, query) = (model.largeFiles, kind, place, date, query)
+        let (files, kind, place, date, query) = (model.largeFiles, kind, place, date.prepared(), query)
         let search = TextQuery(query)
+        let looks = Self.looks()
         await filtered.update(count: files.count) {
-            files.filter { f in
+            Self.listed(files.filter { f in
                 (kind == nil || f.kind == kind)
                     && place.contains(f)
                     && date.matches(f.modified)
                     && search.matches(texts: [f.name, f.folder], facts: Self.facts(name: f.name, folder: f.folder, size: f.size, modified: f.modified, kind: f.kind))
-            }
+            }, looks: looks)
         }
     }
 
     var body: some View {
-        let shown = rows
-        let byID = Dictionary(shown.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        let picked = shown.filter { selection.contains($0.id) }
+        let listed = listed
+        let shown = listed.files
+        let picked = selection.compactMap { listed.file($0) }
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: DS.Space.sm) {
                 HStack(spacing: DS.Space.sm) {
@@ -106,30 +156,31 @@ struct LargeFilesView: View {
                 spilledList(spill)
             } else {
                 FileTable(
-                    rows: shown.map(fileRow),
+                    rows: listed.rows,
                     columns: [.name, .size, .modified, .kind, .location],
                     hiddenByDefault: [.kind],
                     autosave: "diskMap.largeFiles",
                     selection: $selection,
                     marks: model.opened == nil ? Set(model.marked.keys) : nil,
-                    onToggleMark: { id in byID[id].map { model.toggle($0.marked) } },
+                    onToggleMark: { id in listed.file(id).map { model.toggle($0.marked) } },
                     onOpen: { ids in FileActions.reveal(ids) },
-                    onMark: { ids in model.mark(ids.compactMap { byID[$0] }.map(\.marked)) },
+                    onMark: { ids in model.mark(ids.compactMap { listed.file($0) }.map(\.marked)) },
                     onSetMarks: { ids, checked in
-                        if checked { model.mark(ids.compactMap { byID[$0] }.map(\.marked)) }
+                        if checked { model.mark(ids.compactMap { listed.file($0) }.map(\.marked)) }
                         else { model.unmark(ids) }
                     },
-                    menu: { ids in menu(ids.compactMap { byID[$0] }, rows: shown) })
-                    .dsEmptyOverlay(showing: rows.isEmpty) { emptyState.allowsHitTesting(false) }
+                    menu: { ids in menu(ids.compactMap { listed.file($0) }, rows: shown) })
+                    .dsEmptyOverlay(showing: shown.isEmpty) { emptyState.allowsHitTesting(false) }
                 Divider()
                 DSActionGroup {
                     HStack(spacing: DS.Space.sm) {
                         if model.scanning || filtered.working { PulseDot() }
-                        DSText(counts(shown: shown, picked: picked), .metadata)
+                        DSText(counts(listed, picked: picked), .metadata)
                     }
                 } trailing: {
                     Button("Check All Listed") { model.mark(shown.map(\.marked)) }
-                        .disabled(shown.isEmpty || shown.allSatisfy { model.marked[$0.path] != nil })
+                        // Fewer chosen than listed: some listed file isn't chosen, without asking each.
+                        .disabled(shown.isEmpty || (model.marked.count >= shown.count && shown.allSatisfy { model.marked[$0.path] != nil }))
                         .help("Choose only the files shown by the current filters. Nothing moves until you confirm.")
                     Button(picked.isEmpty ? "Choose Selected" : "Choose \(picked.count) Selected") {
                         if MyMoleApp.sendToTextField(#selector(NSResponder.deleteToBeginningOfLine(_:))) { return }
@@ -159,11 +210,11 @@ struct LargeFilesView: View {
     /// The list kept on disk because it's past the memory budget of Large
     /// results: the same filters and choices, read a page at a time.
     @ViewBuilder private func spilledList(_ spill: SpillTable) -> some View {
-        let (kind, place, date, search, inMap) = (kind, place, date, TextQuery(query), model.spillKeep)
+        let (kind, place, prepared, search, inMap) = (kind, place, date.prepared(), TextQuery(query), model.spillKeep)
         let home = Home.path
         let keep: @Sendable (SpillTable.Row) -> Bool = { r in
             inMap(r) && (kind == nil || r.kind == kind) && place.contains(folder: r.folder, home: home)
-                && date.matches(r.modified)
+                && prepared.matches(r.modified)
                 && search.matches(texts: [r.name, r.folder], facts: Self.facts(name: r.name, folder: r.folder, size: r.size, modified: r.modified, kind: r.kind))
         }
         PagedFileTable(
@@ -223,7 +274,7 @@ struct LargeFilesView: View {
     }
 
     @ViewBuilder private var emptyState: some View {
-            if !model.largeFiles.isEmpty, rows.isEmpty, !filtered.working {
+            if !model.largeFiles.isEmpty, rows.isEmpty, filtered.settled, !filtered.working {
                 ContentUnavailableView("No Matching Files", systemImage: "line.3.horizontal.decrease",
                     description: Text("Try another name, kind, date or location, or clear the filters above."))
             } else if model.largeFiles.isEmpty {
@@ -269,26 +320,22 @@ struct LargeFilesView: View {
         }
     }
 
-    private func fileRow(_ f: LargeFile) -> FileRow {
-        FileRow(
-            id: f.path, name: f.name, size: f.size, modified: f.modified, kind: f.kind.title,
-            location: f.folder, symbol: f.kind.symbol, tint: NSColor(ChartColors.kind(f.kind)))
-    }
-
     /// "1,204 files · 38 GB", "so far" while the scan still adds to them,
-    /// or how many of them are selected.
-    private func counts(shown: [LargeFile], picked: [LargeFile]) -> String {
+    /// or how many of them are selected. The whole list's size was added up
+    /// with the list; only a selection is added up here.
+    private func counts(_ listed: Listed, picked: [LargeFile]) -> String {
         func size(_ files: [LargeFile]) -> String {
             let bytes = files.reduce(0) { $0 + $1.size }
             guard files.contains(where: { $0.reclaim != nil }) else { return ByteSize.format(bytes) }
             return Freeing.phrase(bytes, frees: files.reduce(Reclaim()) { $0 + ($1.reclaim ?? Reclaim(bytes: $1.size)) }.bytes)
         }
-        let all = shown.count.formatted()
+        let count = listed.files.count
         guard picked.isEmpty else {
-            return String(localized: "\(picked.count.formatted()) of \(all) selected · \(size(picked))")
+            return String(localized: "\(picked.count.formatted()) of \(count.formatted()) selected · \(size(picked))")
         }
+        let total = listed.frees.map { Freeing.phrase(listed.bytes, frees: $0) } ?? ByteSize.format(listed.bytes)
         return model.scanning
-            ? String(localized: "\(shown.count) files · \(size(shown)) so far") : String(localized: "\(shown.count) files · \(size(shown))")
+            ? String(localized: "\(count) files · \(total) so far") : String(localized: "\(count) files · \(total)")
     }
 
     private func menu(_ chosen: [LargeFile], rows: [LargeFile]) -> [TableMenuEntry] {
@@ -415,7 +462,12 @@ struct DownloadsReviewSheet: View {
         }
         .task {
             let folder = folder
-            let read = await Task.detached(priority: .userInitiated) { DownloadsReview.list(folder) }.value
+            // The read ends when the sheet closes; a partial listing is never shown.
+            let progress = ScanProgress()
+            let read = await withTaskCancellationHandler {
+                await Task.detached(priority: .userInitiated) { DownloadsReview.list(folder, progress: progress) }.value
+            } onCancel: { progress.cancel() }
+            guard !Task.isCancelled else { return }
             items = read.items
             truncated = read.truncated
         }

@@ -12,13 +12,18 @@ import SwiftUI
 // action); progress and freshness live in the status strip instead.
 
 /// A scrolling workspace, with an explicit readable width for prose.
-struct DSPage<Content: View>: View {
-    enum Width { case readable, full }
+package struct DSPage<Content: View>: View {
+    package enum Width { case readable, full }
 
-    var width: Width = .full
-    @ViewBuilder var content: Content
+    package var width: Width = .full
+    @ViewBuilder package var content: Content
 
-    var body: some View {
+    package init(width: Width = .full, @ViewBuilder content: () -> Content) {
+        self.width = width
+        self.content = content()
+    }
+
+    package var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: DS.Space.section) {
                 content
@@ -33,23 +38,23 @@ struct DSPage<Content: View>: View {
 
 /// A titled group on a card. Its direct children become rows separated by
 /// inset hairlines, like a grouped list in System Settings.
-struct DSSection<Content: View, Accessory: View>: View {
-    var title: Phrase?
-    var footer: Phrase?
+package struct DSSection<Content: View, Accessory: View>: View {
+    package var title: Phrase?
+    package var footer: Phrase?
     /// Rows get the standard padding and dividers; off for free-form content.
-    var rows = true
-    @ViewBuilder var content: Content
-    @ViewBuilder var accessory: Accessory
-    var fills = false
+    package var rows = true
+    @ViewBuilder package var content: Content
+    @ViewBuilder package var accessory: Accessory
+    package var fills = false
 
     /// The card takes the height it's given, so sections side by side end level.
-    func filling() -> DSSection {
+    package func filling() -> DSSection {
         var section = self
         section.fills = true
         return section
     }
 
-    var body: some View {
+    package var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.sm) {
             if title != nil || !(Accessory.self == EmptyView.self) {
                 HStack(alignment: .firstTextBaseline) {
@@ -92,32 +97,32 @@ struct DSSection<Content: View, Accessory: View>: View {
 }
 
 extension DSSection where Accessory == EmptyView {
-    init(_ title: LocalizedStringResource? = nil, footer: LocalizedStringResource? = nil, rows: Bool = true,
+    package init(_ title: LocalizedStringResource? = nil, footer: LocalizedStringResource? = nil, rows: Bool = true,
          @ViewBuilder content: () -> Content) {
         self.init(title: title.map(Phrase.init), footer: footer.map(Phrase.init), rows: rows, content: content, accessory: { EmptyView() })
     }
 
     /// A title made elsewhere, shown as it is.
     @_disfavoredOverload
-    init(_ title: String, rows: Bool = true, @ViewBuilder content: () -> Content) {
+    package init(_ title: String, rows: Bool = true, @ViewBuilder content: () -> Content) {
         self.init(title: Phrase(verbatim: title), footer: nil, rows: rows, content: content, accessory: { EmptyView() })
     }
 
     /// A footer made elsewhere, shown as it is.
     @_disfavoredOverload
-    init(_ title: LocalizedStringResource? = nil, footer: String?, rows: Bool = true, @ViewBuilder content: () -> Content) {
+    package init(_ title: LocalizedStringResource? = nil, footer: String?, rows: Bool = true, @ViewBuilder content: () -> Content) {
         self.init(title: title.map(Phrase.init), footer: footer.map(Phrase.init(verbatim:)), rows: rows, content: content, accessory: { EmptyView() })
     }
 }
 
 extension DSSection {
-    init(_ title: LocalizedStringResource?, footer: LocalizedStringResource? = nil, rows: Bool = true,
+    package init(_ title: LocalizedStringResource?, footer: LocalizedStringResource? = nil, rows: Bool = true,
          @ViewBuilder content: () -> Content, @ViewBuilder accessory: () -> Accessory) {
         self.init(title: title.map(Phrase.init), footer: footer.map(Phrase.init), rows: rows, content: content, accessory: accessory)
     }
 
     @_disfavoredOverload
-    init(_ title: LocalizedStringResource?, footer: String?, rows: Bool = true,
+    package init(_ title: LocalizedStringResource?, footer: String?, rows: Bool = true,
          @ViewBuilder content: () -> Content, @ViewBuilder accessory: () -> Accessory) {
         self.init(title: title.map(Phrase.init), footer: footer.map(Phrase.init(verbatim:)), rows: rows, content: content, accessory: accessory)
     }
@@ -125,19 +130,19 @@ extension DSSection {
 
 extension View {
     /// The one card surface: a faint fill and a hairline, never heavy.
-    func dsCard(radius: CGFloat = DS.Radius.card) -> some View {
+    package func dsCard(radius: CGFloat = DS.Radius.card) -> some View {
         modifier(CardSurface(radius: radius))
     }
 }
 
 /// The card surface in the theme's colours: faint over the workspace, or
 /// opaque when the user asked macOS to reduce transparency.
-struct CardSurface: ViewModifier {
-    let radius: CGFloat
+package struct CardSurface: ViewModifier {
+    package let radius: CGFloat
     @Environment(\.palette) private var palette
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
-    func body(content: Content) -> some View {
+    package func body(content: Content) -> some View {
         content
             .background(
                 palette.card.color.opacity(Palette.cardOpacity(reduceTransparency: reduceTransparency)),
@@ -149,30 +154,30 @@ struct CardSurface: ViewModifier {
 
 /// Something the page needs to say: progress, a tip, a warning. One look for
 /// all of them, so a warning never reads as body text.
-struct DSNotice<Actions: View>: View {
+package struct DSNotice<Actions: View>: View {
     @Environment(\.palette) private var palette
-    enum Kind { case info, working, success, warning, critical }
+    package enum Kind { case info, working, success, warning, critical }
 
-    let kind: Kind
-    let text: Phrase
-    @ViewBuilder var actions: Actions
+    package let kind: Kind
+    package let text: Phrase
+    @ViewBuilder package var actions: Actions
 
-    init(_ kind: Kind, _ text: LocalizedStringResource, @ViewBuilder actions: () -> Actions) {
+    package init(_ kind: Kind, _ text: LocalizedStringResource, @ViewBuilder actions: () -> Actions) {
         self.init(kind, phrase: Phrase(text), actions: actions)
     }
 
     @_disfavoredOverload
-    init(_ kind: Kind, _ text: String, @ViewBuilder actions: () -> Actions) {
+    package init(_ kind: Kind, _ text: String, @ViewBuilder actions: () -> Actions) {
         self.init(kind, phrase: Phrase(verbatim: text), actions: actions)
     }
 
-    init(_ kind: Kind, phrase text: Phrase, @ViewBuilder actions: () -> Actions) {
+    package init(_ kind: Kind, phrase text: Phrase, @ViewBuilder actions: () -> Actions) {
         self.kind = kind
         self.text = text
         self.actions = actions()
     }
 
-    var body: some View {
+    package var body: some View {
         DSActionGroup {
             HStack(alignment: .center, spacing: DS.Space.md) {
                 Group {
@@ -216,22 +221,27 @@ struct DSNotice<Actions: View>: View {
 }
 
 extension DSNotice where Actions == EmptyView {
-    init(_ kind: Kind, _ text: LocalizedStringResource) {
+    package init(_ kind: Kind, _ text: LocalizedStringResource) {
         self.init(kind, phrase: Phrase(text)) { EmptyView() }
     }
 
     @_disfavoredOverload
-    init(_ kind: Kind, _ text: String) {
+    package init(_ kind: Kind, _ text: String) {
         self.init(kind, phrase: Phrase(verbatim: text)) { EmptyView() }
     }
 }
 
 /// Keeps an action's explanation with its buttons, including in narrow sheets.
-struct DSActionGroup<Leading: View, Trailing: View>: View {
-    @ViewBuilder var leading: Leading
-    @ViewBuilder var trailing: Trailing
+package struct DSActionGroup<Leading: View, Trailing: View>: View {
+    @ViewBuilder package var leading: Leading
+    @ViewBuilder package var trailing: Trailing
 
-    var body: some View {
+    package init(@ViewBuilder leading: () -> Leading, @ViewBuilder trailing: () -> Trailing) {
+        self.leading = leading()
+        self.trailing = trailing()
+    }
+
+    package var body: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: DS.Space.md) {
                 leading
@@ -249,11 +259,16 @@ struct DSActionGroup<Leading: View, Trailing: View>: View {
 }
 
 /// The pane's bottom bar: choice summary and the primary action.
-struct DSActionBar<Leading: View, Trailing: View>: View {
-    @ViewBuilder var leading: Leading
-    @ViewBuilder var trailing: Trailing
+package struct DSActionBar<Leading: View, Trailing: View>: View {
+    @ViewBuilder package var leading: Leading
+    @ViewBuilder package var trailing: Trailing
 
-    var body: some View {
+    package init(@ViewBuilder leading: () -> Leading, @ViewBuilder trailing: () -> Trailing) {
+        self.leading = leading()
+        self.trailing = trailing()
+    }
+
+    package var body: some View {
         DSActionGroup {
             leading
         } trailing: {
@@ -267,12 +282,18 @@ struct DSActionBar<Leading: View, Trailing: View>: View {
 }
 
 /// A row's leading icon, in the fixed icon column.
-struct DSIcon: View {
-    let symbol: String
-    var tint: Color = .secondary
-    var large = false
+package struct DSIcon: View {
+    package let symbol: String
+    package var tint: Color = .secondary
+    package var large = false
 
-    var body: some View {
+    package init(symbol: String, tint: Color = .secondary, large: Bool = false) {
+        self.symbol = symbol
+        self.tint = tint
+        self.large = large
+    }
+
+    package var body: some View {
         Image(systemName: symbol)
             .font(large ? .title3 : .body)
             .foregroundStyle(tint)
@@ -281,18 +302,18 @@ struct DSIcon: View {
 }
 
 /// A count with its label, in its status colour: "4 will make changes".
-struct DSCountChip: View {
-    let count: Int
-    let label: String
-    let tint: Color
+package struct DSCountChip: View {
+    package let count: Int
+    package let label: String
+    package let tint: Color
 
-    init(_ count: Int, _ label: String, _ tint: Color) {
+    package init(_ count: Int, _ label: String, _ tint: Color) {
         self.count = count
         self.label = label
         self.tint = tint
     }
 
-    var body: some View {
+    package var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: DS.Space.xs) {
             Text(count.formatted()).font(.title3.weight(.semibold)).monospacedDigit().foregroundStyle(tint)
                 .dsNumericTransition()
@@ -307,14 +328,14 @@ struct DSCountChip: View {
 }
 
 /// A section heading over content that brings its own cards (grids of tiles).
-struct DSSectionHeader: View {
-    let title: Phrase
+package struct DSSectionHeader: View {
+    package let title: Phrase
 
-    init(_ title: LocalizedStringResource) { self.title = Phrase(title) }
+    package init(_ title: LocalizedStringResource) { self.title = Phrase(title) }
     @_disfavoredOverload
-    init(_ title: String) { self.title = Phrase(verbatim: title) }
+    package init(_ title: String) { self.title = Phrase(verbatim: title) }
 
-    var body: some View {
+    package var body: some View {
         DSText(phrase: title, .heading).padding(.horizontal, DS.Space.xs)
     }
 }
@@ -324,25 +345,50 @@ struct DSSectionHeader: View {
 /// The top of a pane: its summary and actions, then a status strip of
 /// capsules at a fixed height so the content below never jumps. Under it
 /// sits anything the user folds open (the output), then the content.
-struct DSPaneHeader<Summary: View, Actions: View, Strip: View, Detail: View>: View {
-    @ViewBuilder var summary: Summary
-    @ViewBuilder var actions: Actions
-    @ViewBuilder var strip: Strip
-    @ViewBuilder var detail: Detail
-    var controlsTitle: LocalizedStringResource?
-    var controlsDetail: LocalizedStringResource?
+package struct DSPaneHeader<Summary: View, Actions: View, Strip: View, Detail: View>: View {
+    @ViewBuilder package var summary: Summary
+    @ViewBuilder package var actions: Actions
+    @ViewBuilder package var strip: Strip
+    @ViewBuilder package var detail: Detail
+    package var controlsTitle: LocalizedStringResource?
+    package var controlsDetail: LocalizedStringResource?
 
-    func contextualControls(_ title: LocalizedStringResource, detail: LocalizedStringResource) -> Self {
+    package init(
+        @ViewBuilder summary: () -> Summary, @ViewBuilder actions: () -> Actions,
+        @ViewBuilder strip: () -> Strip, @ViewBuilder detail: () -> Detail
+    ) {
+        self.summary = summary()
+        self.actions = actions()
+        self.strip = strip()
+        self.detail = detail()
+    }
+
+    package func contextualControls(_ title: LocalizedStringResource, detail: LocalizedStringResource) -> Self {
         var header = self
         header.controlsTitle = title
         header.controlsDetail = detail
         return header
     }
 
-    var body: some View {
+    package var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.md) {
             if controlsTitle != nil {
-                summary
+                // The facts beside the summary when they fit, so the list's
+                // controls follow straight under it.
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .center, spacing: DS.Space.lg) {
+                        summary
+                        HStack(spacing: DS.Space.md) { strip }
+                            .frame(minHeight: DS.Size.stripHeight)
+                        Spacer(minLength: 0)
+                    }
+                    VStack(alignment: .leading, spacing: DS.Space.md) {
+                        summary
+                        DSFlow(spacing: DS.Space.md) { strip }
+                            .frame(minHeight: DS.Size.stripHeight, alignment: .leading)
+                    }
+                }
+                .withoutAlignmentGuides()
             } else {
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .center, spacing: DS.Space.lg) {
@@ -357,10 +403,12 @@ struct DSPaneHeader<Summary: View, Actions: View, Strip: View, Detail: View>: Vi
                 }
                 .withoutAlignmentGuides()
             }
-            // One line as long as the facts fit; a narrow window wraps them
-            // instead of cutting any off.
-            DSFlow(spacing: DS.Space.md) { strip }
-                .frame(minHeight: DS.Size.stripHeight, alignment: .leading)
+            if controlsTitle == nil {
+                // One line as long as the facts fit; a narrow window wraps them
+                // instead of cutting any off.
+                DSFlow(spacing: DS.Space.md) { strip }
+                    .frame(minHeight: DS.Size.stripHeight, alignment: .leading)
+            }
             if let controlsTitle, let controlsDetail {
                 DSControlBar(controlsTitle, detail: controlsDetail) { actions }
             }
@@ -375,7 +423,7 @@ struct DSPaneHeader<Summary: View, Actions: View, Strip: View, Detail: View>: Vi
 }
 
 extension DSPaneHeader where Detail == EmptyView {
-    init(@ViewBuilder summary: () -> Summary, @ViewBuilder actions: () -> Actions, @ViewBuilder strip: () -> Strip) {
+    package init(@ViewBuilder summary: () -> Summary, @ViewBuilder actions: () -> Actions, @ViewBuilder strip: () -> Strip) {
         self.init(summary: summary, actions: actions, strip: strip, detail: { EmptyView() })
     }
 }
@@ -384,12 +432,17 @@ extension DSPaneHeader where Detail == EmptyView {
 /// `minimum`, and the tiles are spread over the rows as evenly as can be:
 /// seven where four fit are four and three, never four, two and a gap. The
 /// tiles of a row share its width, and every tile has the same height.
-struct DSTiles: Layout {
-    var minimum: CGFloat
-    var spacing: CGFloat
+package struct DSTiles: Layout {
+    package var minimum: CGFloat
+    package var spacing: CGFloat
+
+    package init(minimum: CGFloat, spacing: CGFloat) {
+        self.minimum = minimum
+        self.spacing = spacing
+    }
 
     /// How many tiles each row takes.
-    static func rows(count: Int, width: CGFloat, minimum: CGFloat, spacing: CGFloat) -> [Int] {
+    package static func rows(count: Int, width: CGFloat, minimum: CGFloat, spacing: CGFloat) -> [Int] {
         guard count > 0 else { return [] }
         let fit = min(count, max(1, Int((width + spacing) / (minimum + spacing))))
         let rows = (count + fit - 1) / fit
@@ -412,7 +465,7 @@ struct DSTiles: Layout {
         return tallest
     }
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    package func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let count = CGFloat(subviews.count)
         // Without a width to fill, all on one row at their minimum.
         let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? count * minimum + spacing * max(0, count - 1)
@@ -421,7 +474,7 @@ struct DSTiles: Layout {
         return CGSize(width: width, height: height * CGFloat(rows.count) + spacing * CGFloat(max(0, rows.count - 1)))
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    package func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let rows = Self.rows(count: subviews.count, width: bounds.width, minimum: minimum, spacing: spacing)
         let height = tileHeight(subviews, rows: rows, width: bounds.width)
         var first = 0
@@ -439,8 +492,10 @@ struct DSTiles: Layout {
 
 /// A card that goes somewhere: the whole card is the button. Under the
 /// pointer its outline takes the accent, and it dims while pressed.
-struct DSTileButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View { Tile(configuration: configuration) }
+package struct DSTileButtonStyle: ButtonStyle {
+    package init() {}
+
+    package func makeBody(configuration: Configuration) -> some View { Tile(configuration: configuration) }
 
     private struct Tile: View {
         let configuration: Configuration
@@ -460,10 +515,16 @@ struct DSTileButtonStyle: ButtonStyle {
 
 /// Lays its children out in rows, left to right, starting a new row when
 /// the next one doesn't fit. Each child keeps its own size.
-struct DSFlow: Layout {
-    var spacing: CGFloat
-    var alignsToTop = false
-    var alignsToTrailing = false
+package struct DSFlow: Layout {
+    package var spacing: CGFloat
+    package var alignsToTop = false
+    package var alignsToTrailing = false
+
+    package init(spacing: CGFloat, alignsToTop: Bool = false, alignsToTrailing: Bool = false) {
+        self.spacing = spacing
+        self.alignsToTop = alignsToTop
+        self.alignsToTrailing = alignsToTrailing
+    }
 
     private func sizes(_ subviews: Subviews, width: CGFloat?) -> [CGSize] {
         subviews.map { view in
@@ -473,14 +534,14 @@ struct DSFlow: Layout {
         }
     }
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    package func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let rows = Self.rows(sizes(subviews, width: proposal.width), width: proposal.width ?? .infinity, spacing: spacing)
         let width = rows.map(\.width).max() ?? 0
         let height = rows.map(\.height).reduce(0, +) + spacing * CGFloat(max(0, rows.count - 1))
         return CGSize(width: proposal.width.map { min($0, width) } ?? width, height: height)
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    package func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let sizes = sizes(subviews, width: bounds.width)
         var y = bounds.minY
         for row in Self.rows(sizes, width: bounds.width, spacing: spacing) {
@@ -495,15 +556,15 @@ struct DSFlow: Layout {
         }
     }
 
-    struct Row: Equatable {
-        var items: [Int] = []
-        var width: CGFloat = 0
-        var height: CGFloat = 0
+    package struct Row: Equatable {
+        package var items: [Int] = []
+        package var width: CGFloat = 0
+        package var height: CGFloat = 0
     }
 
     /// Which children go on which row: as many as fit in `width`, and at
     /// least one per row, so a child wider than the row still shows.
-    static func rows(_ sizes: [CGSize], width: CGFloat, spacing: CGFloat) -> [Row] {
+    package static func rows(_ sizes: [CGSize], width: CGFloat, spacing: CGFloat) -> [Row] {
         var rows: [Row] = []
         var row = Row()
         for (i, size) in sizes.enumerated() where size.width > 0 || size.height > 0 {
@@ -522,22 +583,22 @@ struct DSFlow: Layout {
 }
 
 /// The big number of a pane and what it counts: "1,24 GB found in 36 items".
-struct DSMetric: View {
-    let value: String
-    let caption: Phrase
+package struct DSMetric: View {
+    package let value: String
+    package let caption: Phrase
 
-    init(_ value: String, _ caption: LocalizedStringResource) {
+    package init(_ value: String, _ caption: LocalizedStringResource) {
         self.value = value
         self.caption = Phrase(caption)
     }
 
     @_disfavoredOverload
-    init<S: StringProtocol>(_ value: String, _ caption: S) {
+    package init<S: StringProtocol>(_ value: String, _ caption: S) {
         self.value = value
         self.caption = Phrase(verbatim: String(caption))
     }
 
-    var body: some View {
+    package var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: DS.Space.sm) {
             Text(value)
                 .font(DS.MetricRole.pane.font)
@@ -551,24 +612,24 @@ struct DSMetric: View {
 
 /// One fact in a status strip: a count, a freshness, a state. Status colour
 /// as a faint fill with a matching hairline; a pulse when it's live.
-struct DSCapsule: View {
-    let text: Phrase
-    var symbol: String?
-    var tint: Color = .secondary
-    var live = false
+package struct DSCapsule: View {
+    package let text: Phrase
+    package var symbol: String?
+    package var tint: Color = .secondary
+    package var live = false
     /// Shown after the phrase as it is, such as a running time.
-    var suffix: String?
+    package var suffix: String?
 
-    init(_ text: LocalizedStringResource, symbol: String? = nil, tint: Color = .secondary, live: Bool = false) {
+    package init(_ text: LocalizedStringResource, symbol: String? = nil, tint: Color = .secondary, live: Bool = false) {
         self.init(phrase: Phrase(text), symbol: symbol, tint: tint, live: live)
     }
 
     @_disfavoredOverload
-    init(_ text: String, symbol: String? = nil, tint: Color = .secondary, live: Bool = false) {
+    package init(_ text: String, symbol: String? = nil, tint: Color = .secondary, live: Bool = false) {
         self.init(phrase: Phrase(verbatim: text), symbol: symbol, tint: tint, live: live)
     }
 
-    init(phrase text: Phrase, symbol: String? = nil, tint: Color = .secondary, live: Bool = false, suffix: String? = nil) {
+    package init(phrase text: Phrase, symbol: String? = nil, tint: Color = .secondary, live: Bool = false, suffix: String? = nil) {
         self.text = text
         self.suffix = suffix
         self.symbol = symbol
@@ -576,7 +637,7 @@ struct DSCapsule: View {
         self.live = live
     }
 
-    var body: some View {
+    package var body: some View {
         HStack(spacing: DS.Space.xs + 2) {
             if live {
                 PulseDot(tint: tint == .secondary ? nil : tint, size: 6)
@@ -598,25 +659,25 @@ struct DSCapsule: View {
 }
 
 /// A count in a status strip, number first: "5 will make changes".
-struct DSCountCapsule: View {
-    let count: Int
-    let label: Phrase
-    var tint: Color = .secondary
+package struct DSCountCapsule: View {
+    package let count: Int
+    package let label: Phrase
+    package var tint: Color = .secondary
 
-    init(_ count: Int, _ label: LocalizedStringResource, tint: Color = .secondary) {
+    package init(_ count: Int, _ label: LocalizedStringResource, tint: Color = .secondary) {
         self.count = count
         self.label = Phrase(label)
         self.tint = tint
     }
 
     @_disfavoredOverload
-    init<S: StringProtocol>(_ count: Int, _ label: S, tint: Color = .secondary) {
+    package init<S: StringProtocol>(_ count: Int, _ label: S, tint: Color = .secondary) {
         self.count = count
         self.label = Phrase(verbatim: String(label))
         self.tint = tint
     }
 
-    var body: some View {
+    package var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: DS.Space.xs) {
             Text(count.formatted()).font(.callout.weight(.semibold)).foregroundStyle(tint == .secondary ? Color.primary : tint)
                 .monospacedDigit().dsNumericTransition()
@@ -632,28 +693,28 @@ struct DSCountCapsule: View {
 }
 
 /// A small text action in a status strip ("Show Output", "Stop").
-struct DSStripButton: View {
+package struct DSStripButton: View {
     @Environment(\.palette) private var palette
-    let title: Phrase
-    var symbol: String?
-    let action: () -> Void
+    package let title: Phrase
+    package var symbol: String?
+    package let action: () -> Void
 
-    init(_ title: LocalizedStringResource, symbol: String? = nil, action: @escaping () -> Void) {
+    package init(_ title: LocalizedStringResource, symbol: String? = nil, action: @escaping () -> Void) {
         self.init(phrase: Phrase(title), symbol: symbol, action: action)
     }
 
     @_disfavoredOverload
-    init(_ title: String, symbol: String? = nil, action: @escaping () -> Void) {
+    package init(_ title: String, symbol: String? = nil, action: @escaping () -> Void) {
         self.init(phrase: Phrase(verbatim: title), symbol: symbol, action: action)
     }
 
-    init(phrase title: Phrase, symbol: String? = nil, action: @escaping () -> Void) {
+    package init(phrase title: Phrase, symbol: String? = nil, action: @escaping () -> Void) {
         self.title = title
         self.symbol = symbol
         self.action = action
     }
 
-    var body: some View {
+    package var body: some View {
         Button(action: action) {
             HStack(spacing: DS.Space.xs) {
                 if let symbol { Image(systemName: symbol).font(.caption2.weight(.semibold)) }
@@ -670,23 +731,23 @@ struct DSStripButton: View {
 }
 
 /// "Scanning… 0:12" while a job runs: the live capsule with its timer.
-struct DSRunningCapsule: View {
+package struct DSRunningCapsule: View {
     @Environment(\.palette) private var palette
-    let text: Phrase
-    let since: Date?
+    package let text: Phrase
+    package let since: Date?
 
-    init(text: LocalizedStringResource, since: Date?) {
+    package init(text: LocalizedStringResource, since: Date?) {
         self.text = Phrase(text)
         self.since = since
     }
 
     @_disfavoredOverload
-    init<S: StringProtocol>(text: S, since: Date?) {
+    package init<S: StringProtocol>(text: S, since: Date?) {
         self.text = Phrase(verbatim: String(text))
         self.since = since
     }
 
-    var body: some View {
+    package var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { ctx in
             let secs = since.map { max(0, Int(ctx.date.timeIntervalSince($0))) } ?? 0
             DSCapsule(phrase: text, tint: palette.accentText.color, live: true,
@@ -697,10 +758,14 @@ struct DSRunningCapsule: View {
 
 /// How far a scan has come, beside its running capsule: a bar and the
 /// percentage. Nil while the amount isn't known yet.
-struct DSScanProgress: View {
-    let fraction: Double?
+package struct DSScanProgress: View {
+    package let fraction: Double?
 
-    var body: some View {
+    package init(fraction: Double?) {
+        self.fraction = fraction
+    }
+
+    package var body: some View {
         HStack(spacing: DS.Space.xs) {
             PulseBar(value: fraction)
                 .frame(width: 120)
@@ -715,28 +780,58 @@ struct DSScanProgress: View {
     }
 }
 
+/// How far a job over a known number of items has come, in a dialog's
+/// footer status: a bar and "3 of 8 items".
+package struct DSItemProgress: View {
+    package let done: Int
+    package let total: Int
+    /// What is counted, when it isn't items: "2 of 5 tasks".
+    package let text: Phrase?
+
+    package init(done: Int, total: Int, text: Phrase? = nil) {
+        self.done = done
+        self.total = total
+        self.text = text
+    }
+
+    package var body: some View {
+        let done = min(max(done, 0), total)
+        HStack(spacing: DS.Space.xs) {
+            PulseBar(value: total > 0 ? Double(done) / Double(total) : nil)
+                .frame(width: 120)
+            Group {
+                if let text { text.text } else { Text("\(done) of \(total) items") }
+            }
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
 /// Digits that roll as a number changes, unless the user asked macOS to
 /// reduce motion.
-struct NumericTransition: ViewModifier {
+package struct NumericTransition: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    func body(content: Content) -> some View {
+    package func body(content: Content) -> some View {
         content.contentTransition(reduceMotion ? .identity : .numericText())
     }
 }
 
 extension View {
-    func dsNumericTransition() -> some View { modifier(NumericTransition()) }
+    package func dsNumericTransition() -> some View { modifier(NumericTransition()) }
 
     /// The outgoing drawing stays in the same bounds while its prepared
     /// replacement fades in. Callers change identity with the prepared data.
-    func dsCrossfade<ID: Hashable>(value: ID) -> some View {
+    package func dsCrossfade<ID: Hashable>(value: ID) -> some View {
         ZStack { self.id(value).transition(.opacity) }
     }
 
     /// Keep the native table and its viewport in place while its empty state
     /// fades in. Only the overlay animates, never the table's rows or sorting.
-    func dsEmptyOverlay<Empty: View>(showing: Bool, @ViewBuilder content: () -> Empty) -> some View {
+    package func dsEmptyOverlay<Empty: View>(showing: Bool, @ViewBuilder content: () -> Empty) -> some View {
         overlay {
             ZStack {
                 if showing { content().transition(.opacity) }
@@ -748,14 +843,15 @@ extension View {
     /// The bottom of a working pane: the feedback of the last job, then the
     /// action bar while something is chosen. Both are docked under the
     /// content, so neither ever covers a row, a control or the other.
-    func dsBottom<Bar: View, Toast: View>(
-        showing bar: Bool, @ViewBuilder bar content: () -> Bar, @ViewBuilder toast: () -> Toast
+    package func dsBottom<Bar: View, Toast: View>(
+        showing bar: Bool, feedback: String? = nil, @ViewBuilder bar content: () -> Bar, @ViewBuilder toast: () -> Toast
     ) -> some View {
         safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
                 toast()
                 if bar { content().transition(.move(edge: .bottom).combined(with: .opacity)) }
             }
+            .animation(Motion.snappy, value: feedback)
         }
         .animation(Motion.content, value: bar)
     }
@@ -764,13 +860,25 @@ extension View {
 /// "Moved 3 items (1,2 GB) to the Trash · Undo", docked at the bottom of a
 /// pane after a move to the Trash. Undo sits beside the text, away from
 /// where the action bar's primary button was.
-struct DSUndoToast: View {
-    let text: String
-    let canUndo: Bool
-    let undo: () -> Void
-    let dismiss: () -> Void
+package struct DSUndoToast: View {
+    package let text: String
+    package let canUndo: Bool
+    package let undo: () -> Void
+    package let dismiss: () -> Void
 
-    var body: some View {
+    package init(
+        text: String,
+        canUndo: Bool,
+        undo: @escaping () -> Void,
+        dismiss: @escaping () -> Void
+    ) {
+        self.text = text
+        self.canUndo = canUndo
+        self.undo = undo
+        self.dismiss = dismiss
+    }
+
+    package var body: some View {
         DSFeedbackBar(symbol: "trash", text: text, dismiss: dismiss) {
             if canUndo {
                 Button("Undo", action: undo)
@@ -783,13 +891,25 @@ struct DSUndoToast: View {
 /// One line of feedback docked at an edge of a pane, in the action bar's
 /// chrome: its own actions follow the text and dismissing is at the far end.
 /// It takes its own room, so it never covers what is under it.
-struct DSFeedbackBar<Actions: View>: View {
-    let symbol: String
-    let text: String
-    let dismiss: () -> Void
-    @ViewBuilder var actions: Actions
+package struct DSFeedbackBar<Actions: View>: View {
+    package let symbol: String
+    package let text: String
+    package let dismiss: () -> Void
+    @ViewBuilder package var actions: Actions
 
-    var body: some View {
+    package init(
+        symbol: String,
+        text: String,
+        dismiss: @escaping () -> Void,
+        @ViewBuilder actions: () -> Actions
+    ) {
+        self.symbol = symbol
+        self.text = text
+        self.dismiss = dismiss
+        self.actions = actions()
+    }
+
+    package var body: some View {
         HStack(spacing: DS.Space.md) {
             Image(systemName: symbol).foregroundStyle(.secondary)
             Text(text).fixedSize(horizontal: false, vertical: true)

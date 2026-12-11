@@ -2,7 +2,9 @@ import Foundation
 import Synchronization
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
+@testable import StorageCleanup
 
 /// Developer tools' own inventories, from synthetic tool output and files in
 /// a home folder of the test's own. What is recommended, offered or only
@@ -287,6 +289,54 @@ import Testing
         #expect(vms.first { $0.name == "Windows 11" }?.detail.contains("running") == true)
     }
 
+    /// Several items of one tool go after one reading of its list. When a
+    /// command fails the list is read again: an item still on it failed,
+    /// and with a list that can't be read nothing more is offered.
+    @Test func aToolsListIsReadOncePerRunAndAgainAfterAFailure() throws {
+        let docker = "/usr/local/bin/docker"
+        let list = [docker, "system", "df", "-v", "--format", "json"]
+        let df = list.joined(separator: " ")
+        let items = try #require(DevTools.docker(json: Self.dockerDF))
+        let chosen = items.filter { $0.canRemove && $0.removal != nil }
+        try #require(chosen.count >= 2)
+        let (first, second) = (chosen[0], chosen[1])
+        func command(_ item: DevTools.Item) -> [String] {
+            if case .command(let arguments) = item.removal { return [docker] + arguments }
+            return []
+        }
+        let tools = DevTools.Tools(docker: docker)
+
+        let fake = Fake([df: (0, Self.dockerDF)], present: [docker])
+        let done = DevTools.remove([first, second], tools: tools, home: "/var/empty", runner: fake.runner)
+        #expect(done.removed == [first.id, second.id])
+        #expect(fake.calls.withLock { $0 } == [list, command(first), command(second)])
+
+        // The first command fails and the item is still listed afterwards: it failed, and the next one goes.
+        let stillThere = Fake([df: (0, Self.dockerDF), command(first).joined(separator: " "): (1, "Error: in use")], present: [docker])
+        let kept = DevTools.remove([first, second], tools: tools, home: "/var/empty", runner: stillThere.runner)
+        #expect(kept.failed[first.id] == "Error: in use" && kept.removed == [second.id] && kept.refused.isEmpty)
+        #expect(stillThere.calls.withLock { $0 } == [list, command(first), list, command(second)])
+
+        // The list can't be read after the failure: nothing is known to be offered any more.
+        let reads = Mutex(0)
+        let log = Mutex<[[String]]>([])
+        let failedCommand = Array(command(first).dropFirst())
+        let unreadable = CommandRunner(run: { exe, arguments in
+            log.withLock { $0.append([exe] + arguments) }
+            if arguments.first == "system" {
+                let read = reads.withLock { count -> Int in
+                    count += 1
+                    return count
+                }
+                return read == 1 ? (0, Self.dockerDF) : (1, "")
+            }
+            return arguments == failedCommand ? (1, "Error: no such object") : (0, "")
+        }, exists: { $0 == docker })
+        let report = DevTools.remove([first, second], tools: tools, home: "/var/empty", runner: unreadable)
+        #expect(report.removed.isEmpty && report.failed.isEmpty && report.refused == [first.id, second.id])
+        #expect(log.withLock { $0 } == [list, command(first), list])
+    }
+
     @Test func aRemovalRunsOnlyIfTheFreshInventoryStillOffersIt() throws {
         let docker = "/usr/local/bin/docker"
         let df = "\(docker) system df -v --format json"
@@ -309,5 +359,71 @@ import Testing
         // A shown item is never removed, whatever is asked.
         let shown = try #require(items.first { $0.name == "pgdata" })
         #expect(DevTools.remove([shown], tools: tools, home: "/var/empty", runner: ok.runner).refused == [shown.id])
+    }
+
+    /// Stop between items: what was removed stays removed, the rest isn't
+    /// begun, and the count reaches every item it handled.
+    @Test func stoppingBetweenItemsLeavesTheLaterItemsUntouched() throws {
+        let docker = "/usr/local/bin/docker"
+        let df = "\(docker) system df -v --format json"
+        let items = try #require(DevTools.docker(json: Self.dockerDF)).filter(\.canRemove)
+        try #require(items.count >= 3)
+        let tools = DevTools.Tools(docker: docker)
+
+        let whole = DevTools.RemovalProgress(total: items.count)
+        let fake = Fake([df: (0, Self.dockerDF)], present: [docker])
+        let done = DevTools.remove(items, tools: tools, home: "/var/empty", runner: fake.runner, progress: whole)
+        #expect(done.removed == items.map(\.id) && !done.wasStopped)
+        #expect(whole.done == whole.total)
+
+        let progress = DevTools.RemovalProgress(total: items.count)
+        let calls = Mutex<[[String]]>([])
+        let stopsAfterFirst = CommandRunner(run: { exe, args in
+            calls.withLock { $0.append([exe] + args) }
+            if args.first == "system" { return (0, Self.dockerDF) }
+            progress.cancel()
+            return (0, "")
+        }, exists: { $0 == docker })
+        let report = DevTools.remove(items, tools: tools, home: "/var/empty", runner: stopsAfterFirst, progress: progress)
+        #expect(report.removed == [items[0].id])
+        #expect(report.stopped == items.dropFirst().map(\.id) && report.interrupted.isEmpty && report.refused.isEmpty)
+        #expect(calls.withLock { $0 }.count == 2)
+        #expect(progress.done == 1)
+    }
+
+    /// Stop while a tool's command runs: the command is ended, the item is
+    /// interrupted, never removed, and no other item begins.
+    @Test func stoppingEndsTheRunningCommand() throws {
+        let docker = "/usr/local/bin/docker"
+        let items = try #require(DevTools.docker(json: Self.dockerDF)).filter(\.canRemove)
+        try #require(items.count >= 2)
+        let started = DispatchSemaphore(value: 0)
+        let ended = Mutex(false)
+        let runner = CommandRunner(run: { _, args in
+            args.first == "system" ? (0, Self.dockerDF) : (0, "")
+        }, exists: { $0 == docker }, runStoppable: { _, args, stop in
+            if args.first == "system" { return (0, Self.dockerDF) }
+            started.signal()
+            // Held a fixed short time at most: a command that isn't ended finishes.
+            for _ in 0..<500 where !stop.isStopped { usleep(10_000) }
+            guard stop.isStopped else { return (0, "") }
+            ended.withLock { $0 = true }
+            return (CommandRunner.stopped, "")
+        })
+        let progress = DevTools.RemovalProgress(total: items.count)
+        let result = Mutex<DevTools.Report?>(nil)
+        let replied = DispatchSemaphore(value: 0)
+        Thread.detachNewThread {
+            let r = DevTools.remove(items, tools: DevTools.Tools(docker: docker), home: "/var/empty", runner: runner, progress: progress)
+            result.withLock { $0 = r }
+            replied.signal()
+        }
+        try #require(started.wait(timeout: .now() + 5) == .success)
+        progress.cancel()
+        try #require(replied.wait(timeout: .now() + 10) == .success)
+        let report = try #require(result.withLock { $0 })
+        #expect(ended.withLock { $0 })
+        #expect(report.removed.isEmpty && report.interrupted == [items[0].id])
+        #expect(report.stopped == items.dropFirst().map(\.id) && report.failed.isEmpty)
     }
 }

@@ -1,7 +1,9 @@
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
+@testable import StorageAppRules
 
 /// Bills of materials made by macOS's own `mkbom` from synthetic file lists,
 /// stored compressed. "big" holds 700 entries, so its path tree has branches.
@@ -81,6 +83,32 @@ enum ReceiptFixture {
         try FileManager.default.createSymbolicLink(atPath: dir + "/com.vendor.pkg.tool.bom", withDestinationPath: box.path + "/elsewhere.bom")
         #expect(InstallerReceipts.receipt("com.vendor.pkg.tool", base: box.path) == nil)
     }
+
+    /// On the real system the base is `/`: a plain path passes, and a link
+    /// anywhere on the way, /var included, still stops it. Nothing is written.
+    @Test func fromTheRootALinkAnywhereOnTheWayIsRefused() throws {
+        #expect(Trasher.noLinksBetween("/", and: "/usr/bin"))
+        #expect(Trasher.noLinksBetween("/", and: "/private/var/db"))
+        #expect(!Trasher.noLinksBetween("/", and: "/var/db"))
+        let box = try Sandbox()
+        try box.folder("plain/inner")
+        try FileManager.default.createSymbolicLink(atPath: box.path + "/link", withDestinationPath: box.path + "/plain")
+        let real = try #require(Trasher.realPath(box.path))
+        #expect(Trasher.noLinksBetween("/", and: real + "/plain/inner"))
+        #expect(!Trasher.noLinksBetween("/", and: real + "/link/inner"))
+    }
+
+    /// A record whose file never names the app isn't read to look for it.
+    @Test func aRecordThatNeverNamesTheAppIsSkippedUnread() throws {
+        let box = try Sandbox()
+        try ReceiptFixture.install("single", id: "com.vendor.pkg.tool", location: "Applications", in: box)
+        let tool = try #require(InstallerReceipts.receipt("com.vendor.pkg.tool", base: box.path))
+        #expect(InstallerReceipts.mayList(tool, anyOf: ["Fixture Tool.app"]))
+        #expect(InstallerReceipts.mayList(tool, anyOf: ["Fixture Other.app", "FIXTURE TOOL.APP"]))
+        #expect(!InstallerReceipts.mayList(tool, anyOf: ["Fixture Other.app"]) && !InstallerReceipts.mayList(tool, anyOf: []))
+        // A name that isn't plain ASCII is always read.
+        #expect(InstallerReceipts.mayList(tool, anyOf: ["Fixture Other.app", "Fixture Öther.app"]))
+    }
 }
 
 @Suite struct VendorRulesTests {
@@ -137,6 +165,27 @@ enum ReceiptFixture {
         #expect(VendorRules.isFree(loops, owners: ["com.apple.garageband10", "com.apple.music"], app: ["com.apple.garageband10"]))
         let own = try #require(VendorRules.parts(for: "us.zoom.xos").first)
         #expect(VendorRules.isFree(own, owners: ["us.zoom.xos", "us.zoom.other"], app: ["us.zoom.xos"]))
+    }
+
+    @Test func anotherEditionTheRuleCoversSharesItsParts() throws {
+        let updater = try #require(VendorRules.parts(for: "com.microsoft.edgemac.Beta").first { $0.path.hasSuffix("/EdgeUpdater") })
+        #expect(VendorRules.isFree(updater, owners: [], app: ["com.microsoft.edgemac.Beta"]))
+        #expect(VendorRules.isFree(updater, owners: ["com.microsoft.edgemac.beta", "com.vendor.other"], app: ["com.microsoft.edgemac.Beta"]))
+        #expect(!VendorRules.isFree(updater, owners: ["com.microsoft.edgemac"], app: ["com.microsoft.edgemac.Beta"]))
+        #expect(!VendorRules.isFree(updater, owners: ["com.microsoft.edgemac.beta"], app: ["com.microsoft.edgemac"]))
+    }
+
+    @Test func anEditionsUninstallLeavesWhatTheStableAppUses() throws {
+        let box = try Sandbox()
+        try box.file("Library/Application Support/Microsoft/EdgeUpdater/state", bytes: 500)
+        let beta = AppBundle(path: "/synthetic/Applications/Microsoft Edge Beta.app", name: "Microsoft Edge Beta",
+                             bundleID: "com.microsoft.edgemac.Beta", version: nil, bytes: 1, fromAppStore: false)
+        let stable = AppBundle(path: "/synthetic/Applications/Microsoft Edge.app", name: "Microsoft Edge",
+                               bundleID: "com.microsoft.edgemac", version: nil, bytes: 1, fromAppStore: false)
+        let updater = box.path + "/Library/Application Support/Microsoft/EdgeUpdater"
+        #expect(AppLeftovers.find(for: beta, home: box.path, installed: [beta]).contains { $0.path == updater && $0.evidence == .knownPart })
+        #expect(!AppLeftovers.find(for: beta, home: box.path, installed: [beta, stable]).contains { $0.path == updater })
+        #expect(!AppLeftovers.isStillLeftover(updater, of: beta, home: box.path, installed: [beta, stable]))
     }
 
     @Test func aBundlePartMustStillCarryItsID() throws {

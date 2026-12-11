@@ -26,6 +26,9 @@ final class HelperServiceController {
         var choose: () async -> Choice
         var perform: @Sendable (String) async -> (code: Int32, output: String)
         var isIdle: @Sendable () async -> Bool?
+        /// The service serves administrators only; anyone else keeps the
+        /// per-action administrator prompt.
+        var isAdministrator: @Sendable () async -> Bool
     }
 
     private(set) var status: Status = .notRegistered
@@ -73,6 +76,7 @@ final class HelperServiceController {
     /// Called only when an already-confirmed action actually needs root.
     /// Declining keeps the existing, explicitly explained per-action prompt.
     func prepare() async throws -> Bool {
+        guard await backend.isAdministrator() else { return false }
         refresh()
         if status == .enabled { return true }
         if status == .requiresApproval { throw Failure.approval }
@@ -116,7 +120,8 @@ final class HelperServiceController {
         }, register: { try service.register() }, unregister: { try await service.unregister() },
             openSettings: { SMAppService.openSystemSettingsLoginItems() }, choose: offer,
             perform: { await HelperConnection.perform($0, identity: identity) },
-            isIdle: { await HelperConnection.isIdle(identity: identity) }), defaults: .standard)
+            isIdle: { await HelperConnection.isIdle(identity: identity) },
+            isAdministrator: { await Task.detached { HelperServiceIdentity.isAdministrator(getuid()) }.value }), defaults: .standard)
         #endif
     }
 

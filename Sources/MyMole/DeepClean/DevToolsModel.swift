@@ -1,3 +1,4 @@
+import MyMoleDesign
 import AppKit
 import Foundation
 import StorageKit
@@ -10,7 +11,7 @@ import SwiftUI
 @MainActor
 @Observable
 final class DevToolsModel {
-    private struct Inventory {
+    private struct Inventory: Sendable {
         let listing: DevTools.Listing
         let rows: [FileRow]
         let itemsByID: [String: DevTools.Item]
@@ -28,6 +29,10 @@ final class DevToolsModel {
     private(set) var loading = false
     private(set) var removing = false
     private(set) var report: DevTools.Report?
+    /// How far the running removal has come, published on the scan clock.
+    private(set) var removalProgress: (done: Int, total: Int)?
+    private(set) var stopping = false
+    @ObservationIgnored private var run: DevTools.RemovalProgress?
     private(set) var chosen = Set<String>()
     var listing: DevTools.Listing? { inventory?.listing }
     var rows: [FileRow] { inventory?.rows ?? [] }
@@ -64,21 +69,24 @@ final class DevToolsModel {
         guard !loading, !removing else { return }
         loading = true
         defer { loading = false }
-        let earlier = inventory
+        // The loading flag keeps the selection fixed while these rows are prepared.
+        let earlier = inventory, previousChoices = chosen
         let (home, runner, running) = (home, runner, running)
-        let fresh = await Task.detached(priority: .userInitiated) {
+        let (updated, choices) = await Task.detached(priority: .userInitiated) {
             let tools = DevTools.Tools.find(home: home, exists: runner.exists)
-            return DevTools.inventory(home: home, tools: tools, runner: runner, running: running(), trash: Self.allowsTrashRemoval)
+            let listing = DevTools.inventory(home: home, tools: tools, runner: runner, running: running(), trash: Self.allowsTrashRemoval)
+            let updated = Inventory(listing)
+            if let earlier {
+                let retained = previousChoices.filter { id in
+                    updated.removableIDs.contains(id) && updated.itemsByID[id]?.removal == earlier.itemsByID[id]?.removal
+                }
+                return (updated, retained)
+            }
+            let recommended = listing.items.filter { $0.handling == .recommend && $0.bytes != nil && $0.canRemove }
+            return (updated, Set(recommended.map(\.id)))
         }.value
-        let updated = Inventory(fresh)
-        if let earlier {
-            chosen = Set(chosen.filter { id in
-                updated.removableIDs.contains(id) && updated.itemsByID[id]?.removal == earlier.itemsByID[id]?.removal
-            })
-        } else {
-            chosen = Set(fresh.items.filter { $0.handling == .recommend && $0.bytes != nil && $0.canRemove }.map(\.id))
-        }
         inventory = updated
+        chosen = choices
     }
 
     var canChangeChoices: Bool { !loading && !removing }
@@ -116,14 +124,43 @@ final class DevToolsModel {
             return
         }
         removing = true
+        let progress = DevTools.RemovalProgress(total: items.count)
+        run = progress
+        removalProgress = (0, items.count)
+        let interval = Responsiveness.current().publishInterval
+        let poller = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, self.run === progress else { return }
+                if self.removalProgress?.done != progress.done { self.removalProgress = (progress.done, progress.total) }
+                try? await Task.sleep(for: interval)
+            }
+        }
         let (home, runner, running) = (home, runner, running)
-        report = await Task.detached(priority: .userInitiated) {
+        let result = await Task.detached(priority: .userInitiated) {
             let tools = DevTools.Tools.find(home: home, exists: runner.exists)
-            return DevTools.remove(items, tools: tools, home: home, runner: runner, running: running, trash: Self.allowsTrashRemoval)
+            return DevTools.remove(items, tools: tools, home: home, runner: runner, running: running,
+                                   trash: Self.allowsTrashRemoval, progress: progress)
         }.value
-        chosen.subtract(report?.removed ?? [])
+        poller.cancel()
+        // Only one removal runs at a time: `canChangeChoices` holds the next
+        // until this one has published its report.
+        run = nil
+        removalProgress = nil
+        stopping = false
+        report = result
+        chosen.subtract(result.removed)
         removing = false
         await load()
+    }
+
+    var canStop: Bool { removing && !stopping }
+
+    /// Ends the removal: the tool command running now stops, no other item
+    /// begins, and what was removed stays removed.
+    func stop() {
+        guard canStop, let run else { return }
+        stopping = true
+        run.cancel()
     }
 }
 

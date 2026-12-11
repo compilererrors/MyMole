@@ -1,7 +1,8 @@
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
 
 @Suite struct WordSearchTests {
     /// What the byte search replaced: lower-cased text, word by word.

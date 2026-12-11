@@ -80,6 +80,7 @@ import Testing
         }
         let receipt = try ApplicationTrash.move(f.request, context: context)
         #expect(receipt.record.trashed.lastPathComponent == "Synthetic Editor.app")
+        #expect(receipt.record.trashedIdentity == f.request.identity)
         #expect(PrivilegedTool.reply(from: PrivilegedTool.output(.applicationTrash(receipt))) == .applicationTrash(receipt))
         #expect(!f.exists && receipt.record.original.path == f.app && receipt.record.trashed.path == f.trash)
         #expect(Trasher.identity(of: f.trash) == f.request.identity)

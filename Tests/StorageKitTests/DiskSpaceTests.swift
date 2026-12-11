@@ -1,7 +1,8 @@
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
 
 /// The disk beyond the map, read with a runner of the test's own.
 @Suite struct DiskSpaceTests {

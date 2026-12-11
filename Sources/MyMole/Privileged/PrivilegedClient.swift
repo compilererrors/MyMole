@@ -248,12 +248,11 @@ final class PrivilegedClient {
 
     /// What a run of the tool came to: its reply, or why there's none.
     nonisolated static func interpret(code: Int32, output: String) throws -> PrivilegedReply {
-        // AppleScript's "user canceled" error, which only a run that failed
-        // prints: a reply may hold the same text in a path or a reason.
-        if code != 0, output.contains("(-128)") { throw Failure.cancelled }
         // Only the prompt is stopped at the time limit; the tool runs as
         // root apart from it and may still be at work.
         if code == CommandRunner.timedOut || code == CommandRunner.stopUnverified { throw Failure.outcomeUnknown }
+        // A completed reply can contain the cancellation code in a path.
+        if code != 0, output.contains("(-128)") { throw Failure.cancelled }
         guard code == 0, let reply = PrivilegedTool.reply(from: output) else {
             throw Failure.failed(String(localized: "The privileged tool didn't finish (code \(code))."))
         }
@@ -279,41 +278,124 @@ final class PrivilegedClient {
         "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
     }
 
-    /// The script that has macOS ask for an administrator's password and run
-    /// the tool with one argument, each quoted for the shell.
-    nonisolated static func script(tool: String, argument: String, prompt: String) -> String {
-        "do shell script (quoted form of \(appleScriptString(tool))) & \" \" & (quoted form of \(appleScriptString(argument)))"
-            + " with prompt \(appleScriptString(prompt)) with administrator privileges without altering line endings"
+    /// Authenticated by the signature of the app that is making the request.
+    /// A universal tool has one digest covering all its slices.
+    struct ApprovedFiles {
+        let tool: String
+        let language: String
+        let strings: String
+        let plurals: String
+
+        init?(digests: [String: String], language: String) {
+            func digest(_ key: String) -> String? {
+                guard let value = digests[key], value.utf8.count == 64,
+                      value.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
+                return value
+            }
+            guard let tool = digest(PrivilegedTool.name), !language.isEmpty, language.utf8.count <= 32,
+                  language.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || (48...57).contains($0) })
+            else { return nil }
+            self.tool = tool
+            self.language = language
+            let table = language + ".lproj/Localizable."
+            for key in [table + "strings", table + "stringsdict"] where digests[key] != nil {
+                guard digest(key) != nil else { return nil }
+            }
+            strings = digest(table + "strings") ?? ""
+            plurals = digest(table + "stringsdict") ?? ""
+        }
     }
 
-    /// Whether the tool at `path` is the one this app was shipped with. A
-    /// copy signed for distribution runs only a tool signed by the same
-    /// team under the helper's identifier, checked right before macOS asks
-    /// for the password: the approved service is checked by macOS as it
-    /// starts, and a tool run through the prompt has no such check of its
-    /// own. A development build has no distribution signature to hold the
-    /// tool to.
-    nonisolated static func toolIsTrusted(_ path: String, identity: HelperServiceIdentity? = .current(helper: false)) -> Bool {
-        guard let identity else { return true }
-        var code: SecStaticCode?
-        var requirement: SecRequirement?
-        guard SecStaticCodeCreateWithPath(URL(fileURLWithPath: path) as CFURL, [], &code) == errSecSuccess, let code,
-              SecRequirementCreateWithString(identity.requirement(helper: true) as CFString, [], &requirement) == errSecSuccess
-        else { return false }
-        let flags = SecCSFlags(rawValue: kSecCSStrictValidate | kSecCSCheckAllArchitectures)
-        return SecStaticCodeCheckValidity(code, flags, requirement) == errSecSuccess
+    /// The app can change while the administrator prompt is open. Copy only
+    /// regular files, bounded in size and time, and authenticate the exact
+    /// bytes in the private folder before executing or formatting anything.
+    nonisolated static let approvedCommand = """
+        set -eu
+        umask 077
+        dir=$(/usr/bin/mktemp -d /private/tmp/mymole-helper-XXXXXXXX)
+        contents="$dir/MyMole.app/Contents"
+        tool="$contents/MacOS/MyMoleHelper"
+        lang="$contents/Resources/$4.lproj"
+        trap '/bin/unlink "$tool" 2>/dev/null || true
+              /bin/unlink "$lang/Localizable.strings" 2>/dev/null || true
+              /bin/unlink "$lang/Localizable.stringsdict" 2>/dev/null || true
+              /bin/unlink "$contents/Info.plist" 2>/dev/null || true
+              /bin/rmdir "$lang" "$contents/Resources" "$contents/MacOS" "$contents" "$dir/MyMole.app" "$dir" 2>/dev/null || true' EXIT
+        copy_checked() {
+            /usr/bin/perl -T -e '
+                BEGIN { @INC = grep { m{^/System/Library/Perl/} } @INC; }
+                use Fcntl qw(O_RDONLY O_NONBLOCK O_NOFOLLOW);
+                use Digest::SHA;
+                alarm 30;
+                sysopen(my $input, $ARGV[0], O_RDONLY | O_NONBLOCK | O_NOFOLLOW) or exit 1;
+                my @info = stat($input);
+                exit 1 unless -f $input && $info[7] > 0 && $info[7] <= $ARGV[2];
+                my $hash = Digest::SHA->new(256);
+                my $total = 0;
+                while (1) {
+                    my $n = sysread($input, my $chunk, 65536);
+                    exit 1 unless defined $n;
+                    last unless $n;
+                    $total += $n;
+                    exit 1 if $total > $info[7];
+                    $hash->add($chunk);
+                    print STDOUT $chunk or exit 1;
+                }
+                exit 1 unless close(STDOUT) && $total == $info[7] && $hash->hexdigest eq $ARGV[1];
+            ' -- "$1" "$2" "$3" > "$4"
+        }
+        /bin/mkdir -p "$contents/MacOS" "$lang"
+        copy_checked "$1" "$3" 67108864 "$tool"
+        source="${1%/MacOS/MyMoleHelper}/Resources/$4.lproj/Localizable"
+        if [ -n "$5" ]; then copy_checked "$source.strings" "$5" 8388608 "$lang/Localizable.strings"; fi
+        if [ -n "$6" ]; then copy_checked "$source.stringsdict" "$6" 8388608 "$lang/Localizable.stringsdict"; fi
+        /bin/chmod 0500 "$tool"
+        /usr/bin/codesign --verify --strict --all-architectures "$tool"
+        /usr/bin/plutil -create xml1 "$contents/Info.plist"
+        /usr/bin/plutil -insert CFBundleExecutable -string MyMoleHelper "$contents/Info.plist"
+        /usr/bin/plutil -insert CFBundleDevelopmentRegion -string en "$contents/Info.plist"
+        "$tool" "$2"
+        """
+
+    nonisolated static func script(tool: String, argument: String, files: ApprovedFiles, prompt: String) -> String {
+        let words = ["/bin/sh", "-c", approvedCommand, "MyMole", tool, argument, files.tool, files.language, files.strings, files.plurals]
+        let command = words.map { "(quoted form of " + appleScriptString($0) + ")" }.joined(separator: " & \" \" & ")
+        return "do shell script " + command + " with prompt " + appleScriptString(prompt)
+            + " with administrator privileges without altering line endings"
+    }
+
+    nonisolated static func approvedFiles(for path: String) -> ApprovedFiles? {
+        guard path == Bundle.main.bundlePath + "/Contents/MacOS/" + PrivilegedTool.name else { return nil }
+        var running: SecCode?
+        var app: SecStaticCode?
+        var info: CFDictionary?
+        let strict = SecCSFlags(rawValue: kSecCSStrictValidate | kSecCSCheckNestedCode)
+        var required: SecRequirement?
+        guard SecCodeCopySelf([], &running) == errSecSuccess, let running,
+              SecCodeCopyStaticCode(running, [], &app) == errSecSuccess, let app,
+              SecStaticCodeCheckValidity(app, strict, nil) == errSecSuccess,
+              SecCodeCopySigningInformation(app, [], &info) == errSecSuccess,
+              let values = info as? [String: Any],
+              let hash = values[kSecCodeInfoUnique as String] as? Data, hash.count == 20,
+              let signed = values[kSecCodeInfoPList as String] as? [String: Any],
+              let digests = signed["MyMoleHelperDigests"] as? [String: String] else { return nil }
+        // Bind the static signature that supplied the manifest to this running process.
+        let pin = "cdhash H\"" + hash.map { String(format: "%02x", $0) }.joined() + "\""
+        guard SecRequirementCreateWithString(pin as CFString, [], &required) == errSecSuccess, let required,
+              SecCodeCheckValidity(running, [], required) == errSecSuccess else { return nil }
+        return ApprovedFiles(digests: digests, language: Bundle.main.preferredLocalizations.first ?? "en")
     }
 
     nonisolated static let adminPrompt: @Sendable (String, String, String) -> (code: Int32, output: String) = { tool, argument, prompt in
         #if SMOKE
         return smokeAnswer(to: argument) ?? (-1, "Administrator execution is disabled in synthetic test builds.")
         #else
-        guard toolIsTrusted(tool) else {
+        guard let files = approvedFiles(for: tool) else {
             return (0, PrivilegedTool.output(.refused(String(localized: "The privileged tool didn't pass its signature check, so nothing was run. Install MyMole again."))))
         }
         // Removal of a large cache can take a while; a stuck run is stopped.
         return CommandRunner.processes(timeLimit: 30 * 60).run(
-            "/usr/bin/osascript", ["-e", script(tool: tool, argument: argument, prompt: prompt)])
+            "/usr/bin/osascript", ["-e", script(tool: tool, argument: argument, files: files, prompt: prompt)])
         #endif
     }
     #else

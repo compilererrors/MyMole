@@ -2,7 +2,8 @@ import Foundation
 import Synchronization
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
 
 @Suite struct ScanBudgetTests {
     @Test func noMoreThanTheSlotsRunAtOnce() async {

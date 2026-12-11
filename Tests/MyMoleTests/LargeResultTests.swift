@@ -1,3 +1,4 @@
+import MyMoleDesign
 import AppKit
 import Foundation
 import StorageKit
@@ -163,6 +164,55 @@ import Testing
         for _ in 0..<500 where ordered.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
         let selectedRow = try #require(view.selectedRowIndexes.first)
         #expect(coordinator.row(selectedRow)?.path == rows[3].path)
+    }
+
+    /// A new table is handed over before its order is in. Until then the
+    /// rows on screen, and what a click acts on, come from the table the
+    /// order was made for; and a large selection is read off the main thread.
+    @Test func aReplacedTableIsReadThroughItsOwnOrderAndALargeSelectionArrives() async throws {
+        let box = try Box()
+        func table(_ name: String, count: Int) throws -> SpillTable {
+            try SpillTable(writing: (0..<count).map { i in
+                SpillTable.Row(path: "/synthetic/\(name)/file-\(i).bin", size: Int64(1_000 + i), modified: .distantPast, kind: .other)
+            }, in: box.root.appending(path: "spill-\(name)"))
+        }
+        let old = try table("old", count: 50)
+        let new = try table("new", count: PagedFileTable.Coordinator.inlineSelection + 500)
+        var selection: Set<String> = []
+        var ordered: [UInt32] = []
+        func paged(_ spill: SpillTable, key: Int) -> PagedFileTable {
+            PagedFileTable(
+                table: spill, columns: [.name, .size], autosave: "test.paged.\(UUID().uuidString)", filterKey: AnyHashable(key), keep: { _ in true },
+                selection: Binding(get: { selection }, set: { selection = $0 }), onOrdered: { ordered = $0 })
+        }
+        let coordinator = paged(old, key: 1).makeCoordinator()
+        let view = NSTableView()
+        for c in [FileColumn.name, .size] { view.addTableColumn(NSTableColumn(identifier: .init(c.rawValue))) }
+        view.allowsMultipleSelection = true
+        view.sortDescriptors = [NSSortDescriptor(key: FileColumn.size.rawValue, ascending: false)]
+        view.dataSource = coordinator
+        view.delegate = coordinator
+        coordinator.view = view
+        coordinator.reorder()
+        for _ in 0..<500 where ordered.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(ordered.count == 50)
+        #expect(coordinator.row(0)?.path == "/synthetic/old/file-49.bin")
+        // The new table is in the view's hands, its order not yet.
+        coordinator.parent = paged(new, key: 2)
+        #expect(coordinator.row(0)?.path == "/synthetic/old/file-49.bin")
+        ordered = []
+        coordinator.reorder()
+        for _ in 0..<500 where ordered.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(ordered.count == new.count)
+        #expect(coordinator.row(0)?.path.hasPrefix("/synthetic/new/") == true)
+        // Everything selected: more rows than are read on the spot.
+        view.selectAll(nil)
+        for _ in 0..<500 where selection.count != new.count { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(selection.count == new.count)
+        #expect(selection.contains("/synthetic/new/file-0.bin"))
+        // A few rows are read at once.
+        view.selectRowIndexes([0, 2], byExtendingSelection: false)
+        #expect(selection.count == 2)
     }
 
     @Test func aChosenMapIsNeverLetGo() async throws {

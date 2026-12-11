@@ -1,22 +1,22 @@
 import AppKit
 
 /// Bulk choices refer to the displayed list, independently of highlighted rows.
-struct ListedChoices: Sendable {
-    enum State { case off, mixed, on }
-    let checkable: Set<String>
-    let clearable: Set<String>
+package struct ListedChoices: Sendable {
+    package enum State { case off, mixed, on }
+    package let checkable: Set<String>
+    package let clearable: Set<String>
 
-    nonisolated init(_ rows: [FileRow]) {
+    package nonisolated init(_ rows: [FileRow]) {
         let editable = rows.filter(\.isChoiceEditable)
         checkable = Set(editable.filter { ($0.bulkCheckable ?? ($0.size != nil)) && !$0.reviewBeforeChoosing }.map(\.id))
         clearable = Set(editable.map(\.id))
     }
 
-    nonisolated func state(_ marks: Set<String>) -> State {
+    package nonisolated func state(_ marks: Set<String>) -> State {
         availability(marks).state
     }
 
-    nonisolated func availability(_ marks: Set<String>) -> (state: State, canCheck: Bool, canUncheck: Bool) {
+    package nonisolated func availability(_ marks: Set<String>) -> (state: State, canCheck: Bool, canUncheck: Bool) {
         let canCheck = !checkable.isSubset(of: marks)
         let canUncheck = !clearable.isDisjoint(with: marks)
         let state: State = !checkable.isEmpty && !canCheck ? .on : canUncheck ? .mixed : .off
@@ -25,12 +25,12 @@ struct ListedChoices: Sendable {
 }
 
 /// A native checkbox stays beside Name while columns scroll, resize or move.
-final class TableChoiceHeader: NSTableHeaderView {
-    let check = HeaderCheckbox(checkboxWithTitle: "", target: nil, action: nil)
+package final class TableChoiceHeader: NSTableHeaderView {
+    package let check = HeaderCheckbox(checkboxWithTitle: "", target: nil, action: nil)
     private var onChange: (() -> Void)?
     private var displayedState: NSControl.StateValue = .off
 
-    override init(frame: NSRect) {
+    package override init(frame: NSRect) {
         super.init(frame: frame)
         check.controlSize = .small
         check.allowsMixedState = true
@@ -41,9 +41,9 @@ final class TableChoiceHeader: NSTableHeaderView {
         addSubview(check)
     }
 
-    required init?(coder: NSCoder) { fatalError() }
+    package required init?(coder: NSCoder) { fatalError() }
 
-    static func install(on table: NSTableView) {
+    package static func install(on table: NSTableView) {
         let header = TableChoiceHeader(frame: table.headerView?.frame ?? NSRect(x: 0, y: 0, width: 0, height: 24))
         table.headerView = header
         if let column = table.tableColumns.first(where: { $0.identifier.rawValue == FileColumn.name.rawValue }) {
@@ -51,7 +51,7 @@ final class TableChoiceHeader: NSTableHeaderView {
         }
     }
 
-    func update(state: ListedChoices.State, visible: Bool, enabled: Bool, help: String?,
+    package func update(state: ListedChoices.State, visible: Bool, enabled: Bool, help: String?,
                 checksOnClick: Bool? = nil, action: @escaping () -> Void) {
         onChange = action
         let value: NSControl.StateValue = switch state { case .off: .off; case .mixed: .mixed; case .on: .on }
@@ -76,18 +76,18 @@ final class TableChoiceHeader: NSTableHeaderView {
         }
     }
 
-    override func layout() {
+    package override func layout() {
         super.layout()
         positionCheck()
     }
 
-    override func accessibilityChildren() -> [Any]? {
+    package override func accessibilityChildren() -> [Any]? {
         var result = super.accessibilityChildren() ?? []
         if !check.isHidden, !result.contains(where: { ($0 as? NSView) === check }) { result.append(check) }
         return result
     }
 
-    override func accessibilityHitTest(_ point: NSPoint) -> Any? {
+    package override func accessibilityHitTest(_ point: NSPoint) -> Any? {
         let target: HeaderCheckbox? = MainActor.assumeIsolated {
             !check.isHidden && check.accessibilityFrame().contains(point) ? check : nil
         }
@@ -95,7 +95,7 @@ final class TableChoiceHeader: NSTableHeaderView {
         return super.accessibilityHitTest(point)
     }
 
-    override func draw(_ dirtyRect: NSRect) {
+    package override func draw(_ dirtyRect: NSRect) {
         positionCheck()
         super.draw(dirtyRect)
     }
@@ -120,8 +120,8 @@ final class TableChoiceHeader: NSTableHeaderView {
     }
 }
 
-final class HeaderCheckbox: NSButton {
-    override func accessibilityFrame() -> NSRect {
+package final class HeaderCheckbox: NSButton {
+    package override func accessibilityFrame() -> NSRect {
         MainActor.assumeIsolated { NSAccessibility.screenRect(fromView: self, rect: bounds) }
     }
 }

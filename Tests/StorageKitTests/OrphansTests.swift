@@ -1,7 +1,9 @@
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
+@testable import StorageAppRules
 
 /// What removed apps left, in a Library of the test's own.
 @Suite struct OrphansTests {
@@ -157,6 +159,18 @@ import Testing
         let listing = Orphans.list(home: box.path, installed: [], known: { _ in false }, running: [])
         #expect(listing.orphans.map(\.bundleID) == ["com.gone.Editor"])
         #expect(listing.unreadable == [box.path + "/Library/Preferences"])
+    }
+
+    @Test func aGroupWhoseTeamIDIsAllLettersIsNeverTakenForARemovedApp() throws {
+        let box = try Sandbox()
+        try box.file("Library/Caches/ABCDEFGHIJ.com.gone.shared/blob", bytes: 100)
+        try box.file("Library/Application Support/ABCDEFGHIJ.com.gone.shared/blob", bytes: 100)
+        try box.file("Library/Caches/com.gone.Editor/blob", bytes: 100)
+        #expect(Orphans.bundleID(of: "ABCDEFGHIJ.com.gone.shared", suffix: "") == nil)
+        let listing = Orphans.list(home: box.path, installed: [], known: { _ in false }, running: [], claimedIDs: [])
+        #expect(listing.orphans.map(\.bundleID) == ["com.gone.Editor"])
+        #expect(!Orphans.isStillOrphan(box.path + "/Library/Caches/ABCDEFGHIJ.com.gone.shared", home: box.path, installed: [],
+                                       known: { _ in false }, running: [], claimedIDs: []))
     }
 
     @Test func theAppsInstalledNowAreReadQuicklyOrNotAtAll() throws {

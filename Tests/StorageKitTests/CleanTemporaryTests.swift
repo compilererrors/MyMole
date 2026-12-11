@@ -2,7 +2,9 @@ import Darwin
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
+@testable import StorageCleanup
 
 /// Temporary folders lie outside the home folder and hold what running
 /// programs work with: only what its owner has left alone is offered.

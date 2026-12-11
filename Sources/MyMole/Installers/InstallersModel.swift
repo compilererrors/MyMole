@@ -1,6 +1,8 @@
+import MyMoleDesign
+import AppKit
 import Foundation
 import StorageKit
-import SwiftUI
+import Observation
 
 /// State of the Installers pane: the installers found, which are chosen for
 /// the Trash, and what the last move can undo. Lives on `AppModel`, so
@@ -8,25 +10,31 @@ import SwiftUI
 @MainActor
 @Observable
 final class InstallersModel {
-    struct Notice: Equatable {
-        let text: String
-        let canUndo: Bool
-    }
+    typealias Notice = TrashNotice
 
-    private(set) var files: [InstallerFile] = []
+    private(set) var files: [InstallerFile] = [] { didSet { dashboardRevision &+= 1 } }
+    private(set) var dashboardRevision: UInt64 = 0
     private(set) var scanning = false
     private(set) var startedAt: Date?
     /// When the shown result was complete; nil before the first full scan.
     private(set) var scannedAt: Date?
     /// The list is the saved result of an earlier launch.
     private(set) var isStale = false
-    private(set) var notice: Notice?
+    private let removal = TrashFlow<Run>()
+    var moveStopping: Bool { removal.moveStopping }
+    var moveProgress: (done: Int, total: Int)? { removal.moveProgress }
+    var canStopMove: Bool { trashing && removal.canStopMove }
+    /// Ends the move before its next item. What already moved can be undone.
+    func stopMove() { removal.stopMove() }
+    var notice: Notice? { removal.notice }
     var chosen = Set<String>()
     var selection = Set<String>()
     /// What the user keeps elsewhere: Deep Clean's keep list and the paths
     /// kept in Projects. Tests use lists of their own.
     var protections: UserProtections = .live { didSet { keep = SharedKeep(protections: protections) } }
-    private(set) var keep = SharedKeep(protections: .live)
+    private(set) var keep = SharedKeep(protections: .live) {
+        didSet { if keep.kept != oldValue.kept { dashboardRevision &+= 1 } }
+    }
 
     private(set) var locations: [InstallerLocation]
 
@@ -47,7 +55,7 @@ final class InstallersModel {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let path = url.standardizedFileURL.path
         // Outside the home folder the sandbox needs the folder kept open.
-        if !path.hasPrefix(Home.path + "/"), !ChosenFolders.shared.keep(url) {
+        if !path.hasPrefix(Home.path + "/"), !ChosenFolders.shared.keep(url, for: .installers) {
             problem = String(localized: "MyMole couldn't keep access to that folder.")
             return
         }
@@ -58,7 +66,7 @@ final class InstallersModel {
     }
 
     func removeFolder(_ path: String) {
-        ChosenFolders.shared.release(path)
+        ChosenFolders.shared.release(path, for: .installers)
         UserDefaults.standard.set(Array(addedFolders.subtracting([path])).sorted(), forKey: Self.extraKey)
         locations.removeAll { $0.path == path }
         files.removeAll { $0.path.hasPrefix(path + "/") }
@@ -71,36 +79,19 @@ final class InstallersModel {
     private let base: URL
     private let logURL: URL
     /// A move that can still be put back, and the installers it took off the list.
-    private struct Run: UndoableRun {
-        let id: UUID
-        var records: [TrashRecord]
-        var files: [InstallerFile]
-    }
-
-    private var shelf = UndoShelf<Run>()
-    /// The move an Undo works on: one History asked for, or else the latest.
-    private var target: UUID?
-    private var undone: Run? { target.flatMap(shelf.run) ?? shelf.latest }
-    private var undoRecords: [TrashRecord] {
-        get { undone?.records ?? [] }
-        set { if let id = undone?.id { shelf.update(id) { $0.records = newValue } } }
-    }
-    private var undoFiles: [InstallerFile] {
-        get { undone?.files ?? [] }
-        set { if let id = undone?.id { shelf.update(id) { $0.files = newValue } } }
-    }
-    /// The history record of the move Undo would put back.
-    var undoLogID: UUID? { undone?.id }
-    /// Something from the last move can still be put back, and nothing else runs.
-    var canUndo: Bool { !undoRecords.isEmpty && !trashing }
-    /// Whether the move of this history record can still be put back.
-    func canUndo(run id: UUID) -> Bool { !(shelf.run(id)?.records.isEmpty ?? true) && !trashing }
+    private typealias Run = FileTrashRun<InstallerFile>
+    var undoLogID: UUID? { removal.latestID }
+    var canUndo: Bool { removal.canUndo() }
+    func canUndo(run id: UUID) -> Bool { removal.canUndo(id) }
     private var progress: ScanProgress?
     private let trash: TrashBackend
     /// Where its moves and Undos wait their turn among every pane's.
     /// Hears when a keep list is saved anywhere, to mark what's kept at once.
     @ObservationIgnored private var keepWatch: NSObjectProtocol?
-    var jobs: TrashJobs = .shared
+    var jobs: TrashJobs {
+        get { removal.jobs }
+        set { removal.jobs = newValue }
+    }
     private var scannedThisLaunch = false
 
     init(
@@ -139,7 +130,10 @@ final class InstallersModel {
     /// pane opens; Rescan always scans.
     static let freshFor: TimeInterval = 10 * 60
 
-    private(set) var scanJob: Task<Void, Never>?
+    let fileScans = FileScanJobs()
+    private(set) var scanJob: Task<Void, Never>? {
+        didSet { fileScans.track(scanJob) }
+    }
 
     func scanIfNeeded() {
         guard !scanning else { return }
@@ -244,9 +238,15 @@ final class InstallersModel {
         return nil
     }
 
-    private(set) var trashing = false
+    private(set) var trashing: Bool {
+        get { removal.isRunning }
+        set { removal.isRunning = newValue }
+    }
     /// The running move or Undo, so a caller can wait for it.
-    private(set) var trashJob: Task<Void, Never>?
+    private(set) var trashJob: Task<Void, Never>? {
+        get { removal.job }
+        set { removal.job = newValue }
+    }
 
     /// Moves the chosen installers to the Trash off the main thread. Each one
     /// is checked again right before it moves, so a file replaced or moved
@@ -264,11 +264,10 @@ final class InstallersModel {
         let byPath = Dictionary(picked.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
         trashing = true
         trashJob = Task {
-            let outcome = await jobs.perform(.moveToTrash) { job in
-                job.moveToTrash(picked.map(\.path), through: TrashGate(still: { p in
-                    byPath[p].map { InstallerFinder.isStillInstaller($0, in: locations) } ?? false
-                }, protections: kept), backend: backend)
-            }
+            let gate = TrashGate(still: { path in
+                byPath[path].map { InstallerFinder.isStillInstaller($0, in: locations) } ?? false
+            }, protections: kept)
+            let outcome = await removal.move(picked.map(\.path), gate: gate, backend: backend)
             applyTrash(outcome, picked: picked)
         }
     }
@@ -291,7 +290,7 @@ final class InstallersModel {
         chosen.subtract(picked.map(\.path))
         let record = CleanupRecord(
             source: CleanupSource.installers.rawValue, items: gone.count, bytes: gone.reduce(0) { $0 + $1.bytes }, failed: outcome.failed.count)
-        if !outcome.moved.isEmpty { shelf.add(Run(id: record.id, records: outcome.moved, files: gone)) }
+        if !outcome.moved.isEmpty { removal.shelf.add(Run(id: record.id, records: outcome.moved, items: gone)) }
         CleanupLog.submit(record, to: logURL)
         let skipped = picked.count - gone.count
         var text = gone.isEmpty && !outcome.failed.isEmpty
@@ -303,58 +302,30 @@ final class InstallersModel {
 
     /// Puts a move back, off the main thread: the one of history record
     /// `id`, or the latest.
-    func undoTrash(run id: UUID? = nil) {
-        guard !trashing else { return }
-        target = id ?? shelf.latest?.id
-        guard target.flatMap(shelf.run) != nil, !undoRecords.isEmpty else {
-            target = nil
-            return
-        }
-        let records = undoRecords
+    @discardableResult
+    func undoTrash(run id: UUID? = nil) -> Task<Void, Never>? {
+        guard !trashing, let run = removal.runToRestore(id) else { return nil }
         trashing = true
         trashJob = Task {
-            let failedRecords = await jobs.perform(.putBack) { $0.putBack(records) }
+            let result = await removal.restoreFiles(run, path: \.path, bytes: \.bytes, logURL: logURL)
             trashing = false
             defer { startScanAfterTrash() }
-            let failed = Set(failedRecords.map(\.original.path))
-            let back = undoFiles.filter { !failed.contains($0.path) }
-            files = (files + back).sorted { $0.bytes != $1.bytes ? $0.bytes > $1.bytes : $0.path < $1.path }
-            if let id = undoLogID {
-                CleanupLog.submitRestore(id, restored: back.count, bytes: back.reduce(0) { $0 + $1.bytes }, failed: failed.count, in: logURL)
-            }
-            // What couldn't come back stays ready for another try.
-            undoRecords = failedRecords
-            undoFiles = undoFiles.filter { failed.contains($0.path) }
-            if failed.isEmpty, let id = undone?.id { shelf.remove(id) }
-            target = nil
+            files = (files + result.restored).sorted { $0.bytes != $1.bytes ? $0.bytes > $1.bytes : $0.path < $1.path }
             show(Notice(
-                text: failed.isEmpty
-                    ? String(localized: "Restored \(back.count) installers")
-                    : String(localized: "Restored \(back.count); \(failed.count) couldn't be put back. Undo tries those again."),
-                canUndo: !failed.isEmpty))
+                text: result.failedCount == 0
+                    ? String(localized: "Restored \(result.restored.count) installers")
+                    : TrashNotice.partialRestore(restored: result.restored.count, failed: result.failedCount),
+                canUndo: result.failedCount > 0,
+                undoTarget: result.failedCount > 0 ? .run(run.id) : nil))
         }
+        return trashJob
     }
 
-    /// The last move's notice with its Undo, shown again after a passing
-    /// notice while there's still something to put back.
-    private var undoNotice: Notice?
-
-    /// A notice with Undo stays until it's used, closed or replaced; any
-    /// other passes after a few seconds.
-    private func show(_ n: Notice) {
-        withAnimation(Motion.snappy) { notice = n }
-        if n.canUndo {
-            undoNotice = n
-            return
-        }
-        Task {
-            try? await Task.sleep(for: .seconds(4))
-            guard notice == n else { return }
-            withAnimation(Motion.snappy) { notice = undoRecords.isEmpty ? nil : undoNotice }
-        }
+    private func show(_ notice: Notice) {
+        removal.show(notice, resumeUndo: true)
     }
 
-    func dismissNotice() { withAnimation(Motion.snappy) { notice = nil } }
+    func dismissNotice() { removal.dismissNotice() }
 }
 
 private func fmt(_ b: Int64) -> String { ByteCountFormatter.string(fromByteCount: b, countStyle: .file) }

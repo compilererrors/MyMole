@@ -1,7 +1,9 @@
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
+@testable import StorageAppRules
 
 /// Writes a minimal app bundle with an Info.plist.
 func makeApp(_ box: Sandbox, _ rel: String, id: String?, name: String? = nil, bytes: Int = 20_000) throws {
@@ -127,6 +129,33 @@ func makeApp(_ box: Sandbox, _ rel: String, id: String?, name: String? = nil, by
         #expect(try own("Applications/Plain.app") == nil)
         try box.file("Library/Application Support/Vendor/Viewer Uninstaller.app/Contents/Info.plist", bytes: 10)
         #expect(try own("Applications/Viewer.app")?.hasSuffix("/Vendor/Viewer Uninstaller.app") == true)
+    }
+
+    @Test func anotherVendorsUninstallerInASharedFolderIsNotTheApps() throws {
+        let box = try Sandbox()
+        let apps = box.path + "/Applications"
+        try makeApp(box, "Applications/Utilities/Viewer.app", id: "com.vendor.Viewer", name: "Viewer")
+        try makeApp(box, "Applications/Utilities/Other.app", id: "com.other.Other", name: "Other")
+        try makeApp(box, "Applications/Utilities/Uninstall Other.app", id: "com.other.uninstall")
+        try makeApp(box, "Applications/Vendor Tools/Viewer Pro.app", id: "com.vendor.ViewerPro", name: "Viewer Pro")
+        try makeApp(box, "Applications/Vendor Tools/Other.app", id: "com.vendor.Other", name: "Other")
+        try makeApp(box, "Applications/Vendor Tools/Uninstall.app", id: "com.vendor.uninstall")
+        func own(_ rel: String) throws -> String? {
+            AppFinder.ownUninstaller(of: try #require(AppFinder.metadata(box.path + "/" + rel)), folders: [apps])
+        }
+
+        #expect(try own("Applications/Utilities/Viewer.app") == nil)
+        #expect(try own("Applications/Utilities/Other.app")?.hasSuffix("/Utilities/Uninstall Other.app") == true)
+        // A folder named after the maker is its own.
+        #expect(try own("Applications/Vendor Tools/Viewer Pro.app")?.hasSuffix("/Vendor Tools/Uninstall.app") == true)
+        try makeApp(box, "Applications/Utilities/Viewer Uninstaller.app", id: "com.vendor.Viewer.uninstall")
+        #expect(try own("Applications/Utilities/Viewer.app")?.hasSuffix("/Utilities/Viewer Uninstaller.app") == true)
+        // Utilities is shared even when one app is all it holds beside another maker's uninstaller.
+        let alone = try Sandbox()
+        try makeApp(alone, "Applications/Utilities/Viewer.app", id: "com.vendor.Viewer", name: "Viewer")
+        try makeApp(alone, "Applications/Utilities/Uninstall Other.app", id: "com.other.uninstall")
+        let viewer = try #require(AppFinder.metadata(alone.path + "/Applications/Utilities/Viewer.app"))
+        #expect(AppFinder.ownUninstaller(of: viewer, folders: [alone.path + "/Applications"]) == nil)
     }
 
     @Test func onlyReverseDNSBundleIDsAreMatched() {
@@ -268,6 +297,24 @@ func makeApp(_ box: Sandbox, _ rel: String, id: String?, name: String? = nil, by
         // Without Pro installed, its data is Editor's to offer.
         let alone = AppLeftovers.find(for: editor, home: box.path, installed: [editor])
         #expect(alone.contains { $0.path.hasSuffix("/HTTPStorages/com.vendor.Editor.Pro") })
+    }
+
+    @Test func aFolderMacOSKeepsInTheLibraryIsNeverTheMakers() throws {
+        let box = try Sandbox()
+        let lib = box.path + "/Library"
+        try box.file("Library/Mail/V10/mailbox", bytes: 1_000)
+        try box.file("Library/Messages/chat.db", bytes: 1_000)
+        try box.file("Library/Vendor/Updater/agent", bytes: 1_000)
+        let agent = AppBundle(path: "/synthetic/Applications/Agent.app", name: "Agent", bundleID: "ru.mail.agent", version: nil, bytes: 1, fromAppStore: false)
+        let chat = AppBundle(path: "/synthetic/Applications/Chat.app", name: "Chat", bundleID: "com.messages.chat", version: nil, bytes: 1, fromAppStore: false)
+        let thing = AppBundle(path: "/synthetic/Applications/Thing.app", name: "Thing", bundleID: "com.vendor.Thing", version: nil, bytes: 1, fromAppStore: false)
+        #expect(AppLeftovers.find(for: agent, home: box.path, installed: [agent]).isEmpty)
+        #expect(AppLeftovers.find(for: chat, home: box.path, installed: [chat]).isEmpty)
+        #expect(!AppLeftovers.isStillLeftover(lib + "/Mail", of: agent, home: box.path, installed: [agent]))
+        #expect(!AppLeftovers.isStillLeftover(lib + "/Messages", of: chat, home: box.path, installed: [chat]))
+        let found = AppLeftovers.find(for: thing, home: box.path, installed: [thing])
+        #expect(found.map(\.path) == [lib + "/Vendor"] && found.first?.evidence == .vendor)
+        #expect(AppLeftovers.isStillLeftover(lib + "/Vendor", of: thing, home: box.path, installed: [thing]))
     }
 
     @Test func checkAgainRefusesWhatAnotherCopyOrTwinNowUses() throws {

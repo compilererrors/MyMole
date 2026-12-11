@@ -38,7 +38,9 @@ final class HelperService: NSObject, NSXPCListenerDelegate, @unchecked Sendable 
         func perform(_ argument: String, reply: @escaping (String) -> Void) {
             guard HelperServiceIdentity.acceptsRequest(argument, uid: uid),
                   HelperServiceIdentity.acceptsUser(uid, consoleUID: HelperService.consoleUID()) else {
-                reply(PrivilegedTool.output(.refused("The request or active user could not be verified."))); return
+                reply(PrivilegedTool.output(.refused("The request or active user could not be verified.")))
+                if HelperServiceIdentity.isFromAnotherVersion(argument) { Self.endForTheBundledCopy() }
+                return
             }
             let acquired = Self.gate.withLock {
                 guard !Self.running else { return false }
@@ -59,6 +61,26 @@ final class HelperService: NSObject, NSXPCListenerDelegate, @unchecked Sendable 
                 Self.gate.withLock { Self.running = false }
                 response.send(PrivilegedTool.output(result))
             }
+        }
+
+        /// The app was updated while this copy kept running: ending lets
+        /// launchd start the copy now in the bundle on the next request.
+        /// Never while a request runs or a one-shot tool holds the lock. The
+        /// flag stays taken until the end, so a request arriving meanwhile
+        /// is refused as busy instead of being started and cut off, and the
+        /// short wait lets the refusal reach the app first.
+        private static func endForTheBundledCopy() {
+            let acquired = gate.withLock {
+                guard !running else { return false }
+                running = true
+                return true
+            }
+            guard acquired else { return }
+            guard PrivilegedTool.isIdle() else {
+                gate.withLock { running = false }
+                return
+            }
+            worker.asyncAfter(deadline: .now() + 1) { exit(0) }
         }
 
         func status(reply: @escaping (String) -> Void) {

@@ -26,26 +26,26 @@ private struct SecondaryActionStyle: PrimitiveButtonStyle {
 
 extension View {
     /// Apply at a window, sheet, or popover's content boundary.
-    func dsControls() -> some View { modifier(ContentControls()) }
+    package func dsControls() -> some View { modifier(ContentControls()) }
 
     /// Use for the main action in a group. The enclosing surface supplies its size and corners.
-    func primaryAction(expanding: Bool = false) -> some View {
+    package func primaryAction(expanding: Bool = false) -> some View {
         buttonStyle(.borderedProminent)
             .multilineTextAlignment(.center)
             .fixedSize(horizontal: !expanding, vertical: true)
     }
 
     /// Done or Close is the main action when the sheet offers nothing else to do.
-    @ViewBuilder func primaryAction(when active: Bool) -> some View {
+    @ViewBuilder package func primaryAction(when active: Bool) -> some View {
         if active { primaryAction() } else { self }
     }
 
     /// A compact action group embedded in a notice, list row, or status region.
-    func compactControls() -> some View { controlSize(.small) }
+    package func compactControls() -> some View { controlSize(.small) }
 }
 
 extension ControlSize {
-    var appKitSize: NSControl.ControlSize {
+    package var appKitSize: NSControl.ControlSize {
         switch self {
         case .mini: .mini
         case .small: .small

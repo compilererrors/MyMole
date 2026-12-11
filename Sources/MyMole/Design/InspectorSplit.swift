@@ -1,48 +1,79 @@
 import AppKit
 import SwiftUI
 
-struct InspectorSplit<Content: View, Inspector: View>: NSViewControllerRepresentable {
-    @ViewBuilder var content: () -> Content
-    @ViewBuilder var inspector: () -> Inspector
+package struct InspectorSplit<Content: View, Inspector: View>: NSViewControllerRepresentable {
+    /// Where the inspector's width is kept between sessions; nil keeps none.
+    package var widthKey: String?
+    @ViewBuilder package var content: () -> Content
+    @ViewBuilder package var inspector: () -> Inspector
 
-    func makeNSViewController(context: Context) -> InspectorSplitController {
-        InspectorSplitController(content: AnyView(content().environment(\.self, context.environment)),
-                                 inspector: AnyView(inspector().environment(\.self, context.environment)))
+    package init(
+        widthKey: String? = nil,
+        @ViewBuilder content: @escaping () -> Content,
+        @ViewBuilder inspector: @escaping () -> Inspector
+    ) {
+        self.widthKey = widthKey
+        self.content = content
+        self.inspector = inspector
     }
 
-    func updateNSViewController(_ controller: InspectorSplitController, context: Context) {
+    package func makeNSViewController(context: Context) -> InspectorSplitController {
+        InspectorSplitController(content: AnyView(content().environment(\.self, context.environment)),
+                                 inspector: AnyView(inspector().environment(\.self, context.environment)),
+                                 widthKey: widthKey)
+    }
+
+    package func updateNSViewController(_ controller: InspectorSplitController, context: Context) {
         controller.content.rootView = AnyView(content().environment(\.self, context.environment))
         controller.inspector.rootView = AnyView(inspector().environment(\.self, context.environment))
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, nsViewController: InspectorSplitController, context: Context) -> CGSize? {
+    package func sizeThatFits(_ proposal: ProposedViewSize, nsViewController: InspectorSplitController, context: Context) -> CGSize? {
         CGSize(width: proposal.width.flatMap { $0.isFinite ? max(0, $0) : nil } ?? 1_000,
                height: proposal.height.flatMap { $0.isFinite ? max(0, $0) : nil } ?? 600)
     }
 }
 
-final class InspectorSplitController: NSViewController, NSSplitViewDelegate {
-    let splitView = NSSplitView()
-    let content: NSHostingController<AnyView>
-    let inspector: NSHostingController<AnyView>
-    private var inspectorWidth: CGFloat = 440
+package final class InspectorSplitController: NSViewController, NSSplitViewDelegate {
+    package let splitView = NSSplitView()
+    package let content: NSHostingController<AnyView>
+    package let inspector: NSHostingController<AnyView>
+    private var inspectorWidth: CGFloat
     private var arranging = false
+    private let widthKey: String?
+    private var pendingSave: DispatchWorkItem?
+
+    package static let standardInspector: CGFloat = 440
 
     /// The narrowest each pane may be. The inspector may take the rest.
-    static let minContent: CGFloat = 380
-    static let minInspector: CGFloat = 340
+    package static let minContent: CGFloat = 380
+    package static let minInspector: CGFloat = 340
 
-    init(content: AnyView, inspector: AnyView) {
+    package init(content: AnyView, inspector: AnyView, widthKey: String? = nil) {
         self.content = NSHostingController(rootView: content)
         self.inspector = NSHostingController(rootView: inspector)
+        self.widthKey = widthKey
+        let saved = widthKey.map { UserDefaults.standard.double(forKey: $0) } ?? 0
+        inspectorWidth = saved >= Self.minInspector ? saved : Self.standardInspector
         super.init(nibName: nil, bundle: nil)
     }
 
-    required init?(coder: NSCoder) { fatalError() }
+    /// Written once the divider has rested, not on every step of a drag:
+    /// a write per frame would wake every observer of the defaults.
+    private func saveSoon() {
+        pendingSave?.cancel()
+        guard let key = widthKey else { return }
+        let width = Double(inspectorWidth)
+        let save = DispatchWorkItem { UserDefaults.standard.set(width, forKey: key) }
+        pendingSave = save
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: save)
+    }
 
-    override func loadView() { view = splitView }
+    package required init?(coder: NSCoder) { fatalError() }
 
-    override func viewDidLoad() {
+    package override func loadView() { view = splitView }
+
+    package override func viewDidLoad() {
         super.viewDidLoad()
         splitView.isVertical = true
         splitView.dividerStyle = .thin
@@ -57,7 +88,7 @@ final class InspectorSplitController: NSViewController, NSSplitViewDelegate {
         splitView.addSubview(inspector.view)
     }
 
-    func splitView(_ splitView: NSSplitView, resizeSubviewsWithOldSize oldSize: NSSize) {
+    package func splitView(_ splitView: NSSplitView, resizeSubviewsWithOldSize oldSize: NSSize) {
         arranging = true
         defer { arranging = false }
         let divider = min(splitView.dividerThickness, splitView.bounds.width)
@@ -69,20 +100,23 @@ final class InspectorSplitController: NSViewController, NSSplitViewDelegate {
                                       width: width, height: splitView.bounds.height)
     }
 
-    func splitView(_ splitView: NSSplitView, constrainSplitPosition proposedPosition: CGFloat,
+    package func splitView(_ splitView: NSSplitView, constrainSplitPosition proposedPosition: CGFloat,
                    ofSubviewAt dividerIndex: Int) -> CGFloat {
         let available = splitView.bounds.width - splitView.dividerThickness
         let position = min(max(Self.minContent, available - Self.minInspector), max(Self.minContent, proposedPosition))
-        if !arranging { inspectorWidth = max(Self.minInspector, available - position) }
+        if !arranging {
+            inspectorWidth = max(Self.minInspector, available - position)
+            saveSoon()
+        }
         return position
     }
 
-    func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposedMinimumPosition: CGFloat,
+    package func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposedMinimumPosition: CGFloat,
                    ofSubviewAt dividerIndex: Int) -> CGFloat {
         Self.minContent
     }
 
-    func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposedMaximumPosition: CGFloat,
+    package func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposedMaximumPosition: CGFloat,
                    ofSubviewAt dividerIndex: Int) -> CGFloat {
         max(Self.minContent, splitView.bounds.width - splitView.dividerThickness - Self.minInspector)
     }

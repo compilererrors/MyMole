@@ -1,3 +1,4 @@
+import MyMoleDesign
 import AppKit
 import StorageKit
 import SwiftUI
@@ -84,7 +85,7 @@ struct BatchUninstallSheet: View {
         DSDialog(
             "Uninstall \(apps.count) Apps",
             message: "Each app goes to the Trash with the leftovers you choose. What certainly belongs to an app starts chosen. Name matches, what the maker's other apps may use, temporary data and folders that look like documents or projects are marked Review and stay unless you choose them.",
-            symbol: "square.stack.3d.up", scrollHeight: 460, canClose: !model.uninstalling
+            symbol: "square.stack.3d.up", scrollHeight: 460, canClose: !submitted && !model.uninstalling
         ) {
             if !problems.isEmpty {
                 DSNotice(.warning, problems.map { "\($0.name): \($0.reason)" }.joined(separator: "\n"))
@@ -136,7 +137,7 @@ struct BatchUninstallSheet: View {
         } actions: {
             Button(ran ? "Done" : "Cancel") { dismiss() }
                 .keyboardShortcut(.cancelAction)
-                .disabled(model.uninstalling)
+                .disabled(submitted || model.uninstalling)
             if !ran {
                 Button(
                     model.uninstalling ? String(localized: "Uninstalling…") : String(localized: "Uninstall \(chosenApps.count)"),
@@ -152,11 +153,25 @@ struct BatchUninstallSheet: View {
                 .disabled(chosenApps.isEmpty || model.uninstalling || submitted || keepsUnreadable)
             }
         }
+        .accessory {
+            if submitted, model.batchProgress != nil {
+                Button(model.batchStopping ? "Stopping…" : "Stop") { model.stopBatch() }
+                    .disabled(!model.canStopBatch)
+                    .help("Stops before the next item. Anything already moved can be undone.")
+                    .accessibilityIdentifier("batchUninstall.stop")
+                    .fixedSize()
+            }
+        }
         .status {
-            DSText(
-                String(
-                    localized: "\(chosenApps.count) apps · \(ByteSize.format(total)) to the Trash"),
-                .lead)
+            if submitted, let progress = model.batchProgress {
+                VStack(alignment: .leading, spacing: DS.Space.xs) {
+                    DSText(model.batchStopping ? "Stopping after the current item…" : "Uninstalling…", .lead)
+                    DSScanProgress(fraction: progress.fraction)
+                        .accessibilityValue("\(progress.completed) of \(progress.total) items")
+                }
+            } else {
+                DSText(String(localized: "\(chosenApps.count) apps · \(ByteSize.format(total)) to the Trash"), .lead)
+            }
         }
         .task(id: searchRequest) { if !submitted { await load() } }
         .liveRefresh { refreshRunning() }
@@ -172,7 +187,9 @@ struct BatchUninstallSheet: View {
 
     private var confirmText: String {
         let leftovers = chosenApps.reduce(0) { $0 + chosenLeftovers(of: $1).count }
-        var text = String(localized: "\(chosenApps.map(\.name).joined(separator: ", ")) and \(leftovers) leftovers are moved to the Trash. You can undo right after.")
+        let names = chosenApps.map(\.name).joined(separator: ", ")
+        var text = String(localized: "\(names) and \(leftovers) leftovers are moved to the Trash. You can undo right after.")
+        if chosenApps.count > UndoLimit.runs { text += " " + AppsModel.batchUndoLimit(UndoLimit.runs) }
         let going = Set(chosenApps.map(\.path) + chosenApps.flatMap { chosenLeftovers(of: $0).map(\.path) })
         let n = locked.intersection(going).count
         if n > 0 { text += " " + String(localized: "\(n) of them are locked in Finder and unlocked to move.") }

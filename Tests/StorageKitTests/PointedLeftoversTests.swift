@@ -1,7 +1,9 @@
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
+@testable import StorageAppRules
 
 /// Leftovers tied by what their own file names (a launch job's program, a
 /// browser's native messaging host), by the IDs crash reporters and macOS

@@ -1,3 +1,4 @@
+import MyMoleDesign
 import Foundation
 import StorageKit
 import SwiftUI
@@ -26,11 +27,13 @@ final class TrashModel {
 
     @ObservationIgnored private var measuredAt: Date?
     @ObservationIgnored private var measureJob: Task<TrashEmptier.Listing?, Never>?
+    private let edition: Edition
     private let folder: String
     private let jobs: TrashJobs
     private let logURL: URL
 
-    init(folder: String = Home.path + "/.Trash", jobs: TrashJobs = .shared, logURL: URL = CleanupLog.defaultURL) {
+    init(folder: String = Home.path + "/.Trash", jobs: TrashJobs = .shared, logURL: URL = CleanupLog.defaultURL, edition: Edition = .current) {
+        self.edition = edition
         self.folder = folder
         self.jobs = jobs
         self.logURL = logURL
@@ -43,17 +46,40 @@ final class TrashModel {
     /// Something lies in the Trash and nothing is working on it.
     var canEmpty: Bool { count > 0 && !emptying }
 
+    /// The emptying under way, for its Stop.
+    private var activeEmpty: TrashJob?
+    private(set) var emptyStopping = false
+    /// Items deleted or left of those confirmed, while it empties.
+    private(set) var emptyProgress: (done: Int, total: Int)?
+    var canStopEmpty: Bool { emptying && activeEmpty != nil && !emptyStopping }
+
+    /// Ends the emptying before its next item. What was deleted is gone;
+    /// what wasn't reached stays in the Trash, and the notice says which.
+    func stopEmpty() {
+        guard canStopEmpty else { return }
+        emptyStopping = true
+        activeEmpty?.stop()
+    }
+
     /// Measures the Trash off the main thread, unless it was measured within the last minute.
     func refresh(force: Bool = false) async {
         guard !measuring, !emptying else { return }
-        if !force, let measuredAt, Date().timeIntervalSince(measuredAt) < Self.freshFor { return }
-        listing = await measure()
+        // A clock set back makes the age negative; that isn't fresh, or the Trash would go unread until the clock caught up.
+        if !force, let measuredAt, case let age = Date().timeIntervalSince(measuredAt), age >= 0, age < Self.freshFor { return }
+        _ = await measure()
+    }
+
+    /// The same, without waiting for it: a live reading's turn isn't held
+    /// up by the walk of a full Trash, which would freeze the meters beside it.
+    func refreshSoon() {
+        guard !measuring, !emptying else { return }
+        Task { await refresh() }
     }
 
     /// Only History shows the Trash on other volumes, which can be slow to read.
     func refreshOtherVolumes() async {
         #if !SMOKE
-        guard !Edition.current.isSandboxed else { return }
+        guard edition.readsOtherVolumesTrash else { return }
         let found = await otherTrashReading.value(maxAge: Self.freshFor)
         if !Task.isCancelled, otherTrashes != found { otherTrashes = found }
         #endif
@@ -68,21 +94,22 @@ final class TrashModel {
 
     /// One listing at a time. A caller that comes while one runs waits for
     /// it and then lists again, so what it gets is the Trash as it is now.
-    private func measure() async -> TrashEmptier.Listing? {
+    private func measure(forEmptying: Bool = false) async -> TrashEmptier.Listing? {
         while let running = measureJob {
             _ = await running.value
             if measureJob == running { break }
         }
         let folder = folder
-        let job = Task.detached(priority: .utility) { TrashEmptier.list(folder) }
+        let job = Task.detached(priority: .utility) { TrashEmptier.list(folder, forEmptying: forEmptying) }
         measureJob = job
         measuring = true
         let found = await job.value
         if measureJob == job {
+            listing = found?.measurement
+            measuredAt = Date()
             measureJob = nil
             measuring = false
         }
-        measuredAt = Date()
         return found
     }
 
@@ -91,8 +118,7 @@ final class TrashModel {
     func askToEmpty() async {
         guard !emptying else { return }
         notice = nil
-        listing = await measure()
-        guard let listing else {
+        guard let listing = await measure(forEmptying: true) else {
             notice = String(localized: "MyMole couldn't read the Trash.")
             return
         }
@@ -110,21 +136,40 @@ final class TrashModel {
         guard !emptying else { return }
         confirming = nil
         emptying = true
-        let out = await jobs.perform(.deleteForGood) { job in
-            TrashEmptier.empty(confirmed, stop: { job.isStopped })
+        let jobs = jobs
+        let job = jobs.prepare(.deleteForGood)
+        activeEmpty = job
+        let progress = TrashProgress()
+        emptyProgress = (0, confirmed.count)
+        let interval = Responsiveness.current().publishInterval
+        let poller = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, let shown = self.emptyProgress else { return }
+                if shown.done != progress.done { self.emptyProgress = (min(progress.done, shown.total), shown.total) }
+                try? await Task.sleep(for: interval)
+            }
         }
+        _ = await jobs.begin(job)
+        let out = await Task.detached(priority: .userInitiated) {
+            TrashEmptier.empty(confirmed, stop: { job.isStopped }, progress: progress)
+        }.value
+        poller.cancel()
+        jobs.end(job)
+        activeEmpty = nil
+        emptyStopping = false
+        emptyProgress = nil
         CleanupLog.submit(
             CleanupRecord(source: Self.source, items: 0, bytes: out.frees, failed: out.failed, deleted: out.removed), to: logURL)
         emptying = false
         notice = Self.report(out)
-        listing = await measure()
+        _ = await measure()
     }
 
     static func report(_ out: TrashEmptier.Outcome) -> String {
         var parts: [String] = []
         if out.removed > 0 {
             parts.append(String(localized: "Deleted \(out.removed) items (\(Freeing.phrase(out.bytes, frees: out.frees))) for good"))
-        } else {
+        } else if out.partly == 0 && !out.removedContents {
             parts.append(String(localized: "Nothing was deleted"))
         }
         if out.failed > 0 { parts.append(String(localized: "\(out.failed) couldn't be removed (locked, or not yours to remove)")) }

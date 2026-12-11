@@ -1,3 +1,4 @@
+import MyMoleDesign
 import StorageKit
 import SwiftUI
 
@@ -7,25 +8,23 @@ struct BarsChart: View {
     @Environment(\.palette) private var palette
     @Bindable var model: StorageModel
 
-    private static let limit = 40
-
     var body: some View {
         if let cur = model.current {
-            let parts = chartParts(of: cur, include: model.isReady)
-            let biggest = Double(parts.first?.size ?? 1)
-            let total = Double(max(parts.reduce(0) { $0 + $1.size }, 1))
+            let ranks = model.barRanks(in: cur)
+            let biggest = Double(ranks.shown.first?.size ?? 1)
+            let total = Double(max(ranks.bytes, 1))
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: DS.Space.sm) {
                     // The ranked rows stay in place when a folder opens. Their
                     // contents and actions follow the segment now at that rank.
-                    ForEach(0..<min(parts.count, Self.limit), id: \.self) { i in
-                        let p = parts[i]
+                    ForEach(ranks.shown.indices, id: \.self) { i in
+                        let p = ranks.shown[i]
                         bar(p, color: ChartColors.color(for: p, branch: i, depth: 1, byKind: model.colorByKind),
                             fraction: Double(p.size) / biggest, share: Double(p.size) / total)
                             .accessibilityIdentifier("disk-map.bar.\(i)")
                     }
-                    if parts.count > Self.limit {
-                        DSText("\(parts.count - Self.limit) smaller items not shown — see the list on the right.", .metadata)
+                    if ranks.count > ranks.shown.count {
+                        DSText("\(ranks.count - ranks.shown.count) smaller items not shown — see the list on the right.", .metadata)
                     }
                 }
                 .animation(model.showingLive ? nil : Motion.content, value: model.revision)

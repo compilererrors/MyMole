@@ -1,3 +1,4 @@
+import MyMoleDesign
 import Testing
 
 @testable import MyMole

@@ -129,6 +129,65 @@ extension ProjectsModel {
         chosen = c
     }
 
+    /// The same as `toggle(path:)` for each of `paths`, with the choices
+    /// read and written once however many there are: a selection of
+    /// thousands of rows is ticked in one pass, not one pass per row.
+    ///
+    /// Only for paths that don't depend on each other: none inside another,
+    /// and all going the same way. Then each ends as it would one at a time,
+    /// since a path's state hangs on itself, what's above it and what's
+    /// inside it, and none of that is another of the paths. False, with
+    /// nothing changed, when they do depend on each other; the caller takes
+    /// them one at a time, in order.
+    @discardableResult
+    func toggle(paths: [String]) -> Bool {
+        let all = Set(paths)
+        guard all.count == paths.count else { return false }
+        var plans: [(path: String, top: String, wasOff: Bool, aboveChosen: Bool)] = []
+        plans.reserveCapacity(paths.count)
+        for path in paths {
+            // What Deep Clean keeps is never chosen here.
+            guard !isKeptElsewhere(path), let o = owner(of: path) else { continue }
+            let top = o.entry.path
+            // Up to the root, not only to its own entry: an entry can lie inside another entry.
+            var up = path
+            while true {
+                let parent = (up as NSString).deletingLastPathComponent
+                if parent == up || parent.isEmpty { break }
+                if all.contains(parent) { return false }
+                up = parent
+            }
+            plans.append((path, top, state(of: path) != .on, marker(above: path, top: top)?.chosen == true))
+        }
+        guard let first = plans.first, plans.allSatisfy({ $0.wasOff == first.wasOff }) else { return plans.isEmpty }
+        // Only what's above a path decides; what was inside it starts over.
+        let toggled = Set(plans.map(\.path))
+        func isInside(_ p: String) -> Bool {
+            var up = p
+            while true {
+                let parent = (up as NSString).deletingLastPathComponent
+                if parent == up || parent.isEmpty { return false }
+                if toggled.contains(parent) { return true }
+                up = parent
+            }
+        }
+        var c = chosen.filter { !isInside($0) }
+        var x = excluded.filter { !isInside($0) }
+        for plan in plans {
+            if plan.wasOff {
+                x.remove(plan.path)
+                if !plan.aboveChosen { c.insert(plan.path) }
+            } else {
+                c.remove(plan.path)
+                if plan.aboveChosen { x.insert(plan.path) }
+            }
+            note(plan.path, in: plan.top)
+        }
+        excluded = x
+        chosen = c
+        return true
+    }
+
     /// Whether the small files of `folder`, counted together in the list, go.
     func smallFilesState(in folder: String) -> Check {
         guard !isKeptElsewhere(folder), let o = owner(of: folder) else { return .off }
@@ -145,7 +204,7 @@ extension ProjectsModel {
         let version = contentsVersions[top, default: 0]
         let read = readSmallFiles
         readingSmallFiles.insert(folder)
-        return Task { [weak self] in
+        let job = Task { [weak self] in
             let found = await Task.detached(priority: .userInitiated) { read(folder) }.value
             guard let self else { return }
             readingSmallFiles.remove(folder)
@@ -153,6 +212,8 @@ extension ProjectsModel {
             guard contentsVersions[top, default: 0] == version, !trashing, owner(of: folder)?.entry.path == top else { return }
             setSmallFiles(found ?? [], in: folder, top: top, on: on)
         }
+        fileScans.track(job)
+        return job
     }
 
     private func setSmallFiles(_ found: [FootprintEntry], in folder: String, top: String, on: Bool) {
@@ -211,27 +272,42 @@ extension ProjectsModel {
         // Its entry wasn't opened: read and measured off the main thread,
         // where a disk that stops answering can't hold up the window, and
         // the totals catch up when it's done. Until then it counts nothing.
+        // A folder is walked as the other walks are, in a slot of the scan
+        // budget on a thread of its own, and a change to its entry or Stop
+        // ends the walk.
         partInfo[p] = FootprintEntry(path: p, bytes: 0, modified: .distantPast)
-        Task.detached(priority: .userInitiated) { [weak self] in
+        let progress = ScanProgress()
+        partProgress[p]?.cancel()
+        partProgress[p] = progress
+        let job = Task.detached(priority: .userInitiated) { [weak self] in
             var st = stat()
             guard lstat(p, &st) == 0 else {
-                await self?.measuredPart(p, nil)
+                await self?.measuredPart(p, nil, run: progress)
                 return
             }
-            let measured: FootprintEntry
+            let measured: FootprintEntry?
             if st.st_mode & S_IFMT == S_IFDIR {
-                let f = StorageScanner.scan(path: p, workers: 2).root
-                measured = FootprintEntry(path: p, bytes: f.size, modified: f.latestChange, isDirectory: true, reclaim: f.reclaim)
+                let r = await ScanBudget.shared.walk(background: false, progress: progress) {
+                    StorageScanner.scan(path: p, progress: progress, workers: 2)
+                }
+                measured = r.flatMap { r in
+                    r.cancelled ? nil : FootprintEntry(path: p, bytes: r.root.size, modified: r.root.latestChange, isDirectory: true, reclaim: r.root.reclaim)
+                }
             } else {
                 measured = FootprintEntry(path: p, bytes: listedSize ?? Int64(st.st_blocks) * 512,
                                           modified: Date(timeIntervalSince1970: TimeInterval(st.st_mtimespec.tv_sec)),
                                           isDirectory: false, reclaim: listedReclaim ?? Reclaim.file(at: p))
             }
-            await self?.measuredPart(p, measured)
+            // Stopped: the size isn't known, and the part is measured again when it's next chosen.
+            await self?.measuredPart(p, progress.isCancelled ? nil : measured, run: progress)
         }
+        fileScans.track(job)
     }
 
-    private func measuredPart(_ path: String, _ e: FootprintEntry?) {
+    /// Only the newest measure of a part lands.
+    private func measuredPart(_ path: String, _ e: FootprintEntry?, run: ScanProgress) {
+        guard partProgress[path] === run else { return }
+        partProgress[path] = nil
         partInfo[path] = e
         choiceIndex = nil
         partSizes += 1
@@ -245,17 +321,32 @@ extension ProjectsModel {
         contentsVersions[path] = contentsVersions[path, default: 0]
         let level = PerformanceLevel.inEffect()
         let workers = level.workers(background: false)
-        let read = readContents
-        Task.detached(priority: level.priority(background: false)) { [weak self] in
-            let tree = read(path, workers)
-            await self?.contentsLoaded(path, tree, run: run)
+        let read = readContentsStopping
+        // In a slot of the scan budget, on a thread of its own; a change to
+        // the entry or Stop ends the walk.
+        let progress = ScanProgress()
+        contentsProgress[path]?.cancel()
+        contentsProgress[path] = progress
+        let job = Task.detached(priority: level.priority(background: false)) { [weak self] in
+            let tree = await ScanBudget.shared.walk(background: false, progress: progress) { read(path, workers, progress) } ?? nil
+            await self?.contentsLoaded(path, progress.isCancelled ? nil : tree, run: run)
         }
+        fileScans.track(job)
     }
 
-    private func contentsLoaded(_ path: String, _ tree: Folder, run: UUID) {
+    /// A stopped measure leaves the entry unmeasured: opening it again measures it.
+    private func contentsLoaded(_ path: String, _ tree: Folder?, run: UUID) {
         guard loadingContents[path] == run else { return }
         loadingContents[path] = nil
+        contentsProgress[path] = nil
+        guard let tree else { return }
         keepContents(tree, at: path)
+    }
+
+    /// Ends every walk measuring an opened entry or a chosen part.
+    func stopReadingContents() {
+        for p in contentsProgress.values { p.cancel() }
+        for p in partProgress.values { p.cancel() }
     }
 
     /// An open native branch can retain its tree after cache eviction. Bring
@@ -276,12 +367,18 @@ extension ProjectsModel {
 
     /// Forgets measured contents that changed, so they're measured again.
     func dropContents(touching paths: some Collection<String>) {
-        let stale = Set(contents.keys).union(loadingContents.keys).union(contentsVersions.keys).filter { e in paths.contains { $0 == e || $0.hasPrefix(e + "/") || e.hasPrefix($0 + "/") } }
+        let touches = { (e: String) in paths.contains { $0 == e || $0.hasPrefix(e + "/") || e.hasPrefix($0 + "/") } }
+        // A part that changed and is no longer chosen or left out needs no size.
+        for (part, progress) in partProgress where touches(part) && !chosen.contains(part) && !excluded.contains(part) {
+            progress.cancel()
+        }
+        let stale = Set(contents.keys).union(loadingContents.keys).union(contentsVersions.keys).filter(touches)
         for folder in smallFiles.keys where stale.contains(where: { folder == $0 || folder.hasPrefix($0 + "/") }) {
             smallFiles[folder] = nil
         }
         for e in stale {
             contents.removeValue(forKey: e)
+            contentsProgress.removeValue(forKey: e)?.cancel()
             loadingContents[e] = nil
             contentsVersions[e, default: 0] += 1
         }

@@ -1,7 +1,8 @@
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
 
 @Suite struct SpillTableTests {
     private func rows(_ n: Int) -> [SpillTable.Row] {
@@ -71,6 +72,16 @@ import Testing
         #expect(table.row(at: 0) == nil)
     }
 
+    @Test func invalidPathOffsetsAreRejectedBeforeReadingText() throws {
+        let box = try Sandbox()
+        let table = try SpillTable(writing: rows(1), in: box.url)
+        let handle = try FileHandle(forWritingTo: table.folder.appending(path: "records"))
+        defer { try? handle.close() }
+        try handle.seek(toOffset: 16)
+        try handle.write(contentsOf: Data(repeating: 0xff, count: 8))
+        #expect(table.row(at: 0) == nil)
+    }
+
     @Test func aTableNobodyHoldsTakesItsFilesWithIt() throws {
         let box = try Sandbox()
         var table: SpillTable? = try SpillTable(writing: rows(10), in: box.url)
@@ -82,15 +93,47 @@ import Testing
         #expect(SpillTable.bytes(in: box.url) == 0)
     }
 
-    @Test func clearingAtLaunchRemovesOnlyTables() throws {
+    @Test func automaticCleanupPreservesTablesWhileTheyAreWrittenAndInUse() throws {
+        let box = try Sandbox()
+        let input = rows(1)
+        let table = try SpillTable(writing: input, in: box.url, stop: {
+            SpillTable.removeAbandoned(in: box.url)
+            return false
+        })
+        let foreign = UUID().uuidString, abandoned = UUID().uuidString, legacy = UUID().uuidString
+        for id in [foreign, abandoned, legacy] { try box.file("\(id)/records", bytes: 32) }
+        for id in [foreign, abandoned] { try box.file("\(id)/owner-v1", bytes: 0) }
+        let owner = try FileHandle(forReadingFrom: box.url.appending(path: "\(foreign)/owner-v1"))
+        try #require(flock(owner.fileDescriptor, LOCK_EX | LOCK_NB) == 0)
+        defer { try? owner.close() }
+
+        SpillTable.removeAbandoned(in: box.url)
+        #expect(table.row(at: 0) == input.first)
+        #expect(FileManager.default.fileExists(atPath: table.folder.path))
+        #expect(FileManager.default.fileExists(atPath: box.path + "/\(foreign)/records"))
+        #expect(FileManager.default.fileExists(atPath: box.path + "/\(legacy)/records"))
+        #expect(!FileManager.default.fileExists(atPath: box.path + "/\(abandoned)"))
+
+        SpillTable.removeLiveTables(in: box.url)
+        #expect(!FileManager.default.fileExists(atPath: table.folder.path))
+        #expect(table.row(at: 0) == nil)
+        #expect(FileManager.default.fileExists(atPath: box.path + "/\(foreign)/records"))
+        try #require(flock(owner.fileDescriptor, LOCK_UN) == 0)
+        SpillTable.removeAbandoned(in: box.url)
+        #expect(!FileManager.default.fileExists(atPath: box.path + "/\(foreign)"))
+    }
+
+    @Test func explicitlyClearingTheCacheRemovesOnlyTables() throws {
         let box = try Sandbox()
         let table = try SpillTable(writing: rows(10), in: box.url)
         defer { withExtendedLifetime(table) {} }
         try box.file("notes/kept.txt", bytes: 10)
-        try box.folder("\(UUID().uuidString)/inner")
+        let unrelated = UUID().uuidString
+        try box.file("\(unrelated)/records/kept.txt", bytes: 10)
         SpillTable.removeAll(in: box.url)
         #expect(!FileManager.default.fileExists(atPath: table.folder.path))
         #expect(FileManager.default.fileExists(atPath: box.path + "/notes/kept.txt"), "Not a table: stays")
+        #expect(FileManager.default.fileExists(atPath: box.path + "/\(unrelated)/records/kept.txt"))
         // A UUID folder holding something other than a table's files stays too.
         #expect(((try? FileManager.default.contentsOfDirectory(atPath: box.path)) ?? []).count == 2)
     }

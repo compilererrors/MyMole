@@ -1,12 +1,17 @@
 import SwiftUI
 
 /// Contextual help works with a pointer, keyboard and VoiceOver.
-struct DSInfoButton: View {
-    let title: String
-    let detail: String
+package struct DSInfoButton: View {
+    package let title: String
+    package let detail: String
+
+    package init(title: String, detail: String) {
+        self.title = title
+        self.detail = detail
+    }
     @State private var showing = false
 
-    var body: some View {
+    package var body: some View {
         Button { showing.toggle() } label: {
             Image(systemName: "questionmark.circle")
                 .frame(minWidth: 24, minHeight: 24)

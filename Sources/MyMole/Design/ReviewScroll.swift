@@ -1,12 +1,22 @@
 import SwiftUI
 
 /// A review's changing content scrolls inside a viewport sized when the sheet opens.
-struct DSReviewScroll<Content: View>: View {
-    var height: CGFloat = DS.Size.reviewBodyMaxHeight
-    var shortContentAnchor: UnitPoint = .top
-    @ViewBuilder var content: Content
+package struct DSReviewScroll<Content: View>: View {
+    package var height: CGFloat = DS.Size.reviewBodyMaxHeight
+    package var shortContentAnchor: UnitPoint = .top
+    @ViewBuilder package var content: Content
 
-    var body: some View {
+    package init(
+        height: CGFloat = DS.Size.reviewBodyMaxHeight,
+        shortContentAnchor: UnitPoint = .top,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.height = height
+        self.shortContentAnchor = shortContentAnchor
+        self.content = content()
+    }
+
+    package var body: some View {
         ScrollView {
             content.frame(maxWidth: .infinity, alignment: .leading)
         }

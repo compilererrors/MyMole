@@ -6,7 +6,7 @@ private struct DialogCloseKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-    var closeDialog: (@MainActor @Sendable () -> Void)? {
+    package var closeDialog: (@MainActor @Sendable () -> Void)? {
         get { self[DialogCloseKey.self] }
         set { self[DialogCloseKey.self] = newValue }
     }
@@ -14,8 +14,8 @@ extension EnvironmentValues {
 
 /// Route app-local Command-W to the active presentation. Native menus and
 /// unregistered windows retain their own responder chain.
-@MainActor final class DialogKeyboardRegistry {
-    static let shared = DialogKeyboardRegistry()
+@MainActor package final class DialogKeyboardRegistry {
+    package static let shared = DialogKeyboardRegistry()
     private struct Entry {
         weak var window: NSWindow?
         let canClose: Bool
@@ -25,7 +25,9 @@ extension EnvironmentValues {
     private var entries: [UUID: Entry] = [:]
     private var monitor: Any?
 
-    func start() {
+    package init() {}
+
+    package func start() {
         guard monitor == nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             let handled = MainActor.assumeIsolated {
@@ -37,19 +39,19 @@ extension EnvironmentValues {
         }
     }
 
-    static func isClose(_ event: NSEvent) -> Bool {
+    package static func isClose(_ event: NSEvent) -> Bool {
         event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command
             && event.charactersIgnoringModifiers?.lowercased() == "w"
     }
 
-    func register(_ id: UUID, window: NSWindow?, canClose: Bool, confirmation: Bool = false, close: @escaping () -> Void) {
+    package func register(_ id: UUID, window: NSWindow?, canClose: Bool, confirmation: Bool = false, close: @escaping () -> Void) {
         entries[id] = window.map { Entry(window: $0, canClose: canClose, confirmation: confirmation, close: close) }
     }
 
-    func remove(_ id: UUID) { entries[id] = nil }
+    package func remove(_ id: UUID) { entries[id] = nil }
 
     /// Consume a blocked close too, so it cannot close the parent window.
-    @discardableResult func close(in window: NSWindow) -> Bool {
+    @discardableResult package func close(in window: NSWindow) -> Bool {
         var front = window
         var owner = window.sheetParent
         while true {
@@ -69,25 +71,25 @@ extension EnvironmentValues {
     }
 }
 
-struct DialogWindowReader: NSViewRepresentable {
-    static let controlsSize = CGSize(width: 60, height: 20)
-    let canClose: Bool
-    let close: () -> Void
-    var active = true
-    var confirmation = false
-    var showsWindowControls = false
+package struct DialogWindowReader: NSViewRepresentable {
+    package static let controlsSize = CGSize(width: 60, height: 20)
+    package let canClose: Bool
+    package let close: () -> Void
+    package var active = true
+    package var confirmation = false
+    package var showsWindowControls = false
 
-    final class Reader: NSView {
-        let token = UUID()
-        var registry = DialogKeyboardRegistry.shared
+    package final class Reader: NSView {
+        package let token = UUID()
+        package var registry = DialogKeyboardRegistry.shared
         private weak var attachedWindow: NSWindow?
         private weak var closeButton: NSButton?
-        var canClose = true
-        var close: () -> Void = {}
-        var active = true
-        var confirmation = false
+        package var canClose = true
+        package var close: () -> Void = {}
+        package var active = true
+        package var confirmation = false
 
-        func addWindowControls() {
+        package func addWindowControls() {
             let style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable]
             let types: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
             for (index, type) in types.enumerated() {
@@ -112,12 +114,12 @@ struct DialogWindowReader: NSViewRepresentable {
             if let window = attachedWindow { registry.close(in: window) }
         }
 
-        override func viewWillMove(toWindow newWindow: NSWindow?) {
+        package override func viewWillMove(toWindow newWindow: NSWindow?) {
             super.viewWillMove(toWindow: newWindow)
             attachedWindow = newWindow
             update()
         }
-        func update() {
+        package func update() {
             // SwiftUI can update a departing popover while NSView.window still
             // points at its deallocating window. Use the zeroing reference
             // captured during attachment, never form a new weak reference to it.
@@ -126,19 +128,19 @@ struct DialogWindowReader: NSViewRepresentable {
         }
     }
 
-    func makeNSView(context: Context) -> Reader {
+    package func makeNSView(context: Context) -> Reader {
         let reader = Reader()
         if showsWindowControls { reader.addWindowControls() }
         return reader
     }
-    func updateNSView(_ view: Reader, context: Context) {
+    package func updateNSView(_ view: Reader, context: Context) {
         view.canClose = canClose
         view.close = close
         view.active = active
         view.confirmation = confirmation
         view.update()
     }
-    static func dismantleNSView(_ view: Reader, coordinator: ()) {
+    package static func dismantleNSView(_ view: Reader, coordinator: ()) {
         view.registry.remove(view.token)
     }
 }
@@ -177,13 +179,13 @@ private struct DialogKeyboard: ViewModifier {
 extension View {
     /// The shared close control, Escape and Command-W for custom sheets and popovers.
     /// A popover or palette has no window controls; Escape and ⌘W close it.
-    func dialogKeyboard(canClose: Bool = true, windowControls: Bool = true) -> some View {
+    package func dialogKeyboard(canClose: Bool = true, windowControls: Bool = true) -> some View {
         modifier(DialogKeyboard(canClose: canClose, windowControls: windowControls))
     }
 
     /// Keep the native Cancel button's Escape equivalent. Register only
     /// while presented, and only for a confirmation attached to this window.
-    func confirmationKeyboard(isPresented: Binding<Bool>) -> some View {
+    package func confirmationKeyboard(isPresented: Binding<Bool>) -> some View {
         background {
             DialogWindowReader(canClose: true, close: { isPresented.wrappedValue = false },
                                active: isPresented.wrappedValue, confirmation: true)

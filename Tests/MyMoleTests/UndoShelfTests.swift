@@ -21,6 +21,7 @@ import Testing
         #expect(shelf.run(first.id)?.note == "partly back" && shelf.latest?.id == second.id)
         shelf.remove(second.id)
         #expect(shelf.latest?.id == first.id)
+        #expect(shelf.run(nil)?.id == first.id && shelf.run(second.id) == nil)
         for _ in 0..<UndoShelf<Run>.limit { shelf.add(Run()) }
         #expect(shelf.runs.count == UndoShelf<Run>.limit && shelf.run(first.id) == nil)
     }

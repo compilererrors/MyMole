@@ -1,3 +1,4 @@
+import MyMoleDesign
 import Foundation
 import StorageKit
 
@@ -155,6 +156,11 @@ final class LayoutMemo<Key: Hashable, Value> {
         map = nil
     }
 
+    /// Lets go of the layouts of `map`, if those are the ones kept: they hold its folders.
+    func forget(map: ObjectIdentifier) {
+        if self.map == map { removeAll() }
+    }
+
     private func trim() {
         while order.count > max(limit, 0) { values[order.removeFirst()] = nil }
     }
@@ -176,4 +182,7 @@ enum ChartLayouts {
     }
 
     static func removeAll() { sunburst.removeAll() }
+
+    /// A map was replaced or let go: its layouts must not keep it in memory.
+    static func forget(map: ObjectIdentifier) { sunburst.forget(map: map) }
 }

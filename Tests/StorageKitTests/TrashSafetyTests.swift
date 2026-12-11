@@ -3,7 +3,11 @@
 import Darwin
 import Foundation
 import Testing
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
+@testable import StorageAppRules
+@testable import StorageCleanup
+@testable import StorageProjects
 
 final class TrashSafetyFixture {
  let root: URL

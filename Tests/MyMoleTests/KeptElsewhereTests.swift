@@ -142,7 +142,7 @@ import Testing
         model.load()
         await model.job?.value
 
-        model.chooseLeftovers()
+        model.chooseLeftovers(in: model.items)
         model.toggle(path)
         #expect(model.chosen.isEmpty)
         model.chosen = [path]

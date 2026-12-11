@@ -1,7 +1,8 @@
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
 
 /// Emptying a Trash folder of the test's own: only what was listed goes, and
 /// nothing outside it.
@@ -56,6 +57,25 @@ import Testing
         #expect(box.exists(box.trash + "/.DS_Store"))
     }
 
+    /// The count reaches every listed item settled; a stop leaves the rest
+    /// uncounted and in the Trash.
+    @Test func theCountFollowsTheItemsSettled() throws {
+        let box = try Box()
+        for name in ["a.txt", "b.txt", "c.txt"] { try box.file(box.trash + "/" + name) }
+        let progress = TrashProgress()
+        let asked = Counter()
+        // Asked before each item: the second ask stops it, so only the first goes.
+        let out = TrashEmptier.empty(try #require(TrashEmptier.list(box.trash)), stop: { asked.next() == 2 }, progress: progress)
+        #expect(out.removed == 1 && out.skipped == 2 && progress.done == 1)
+        #expect(!box.exists(box.trash + "/a.txt") && box.exists(box.trash + "/b.txt") && box.exists(box.trash + "/c.txt"))
+
+        try box.file(box.trash + "/d.txt", bytes: 10)
+        let listing = try #require(TrashEmptier.list(box.trash))
+        let whole = TrashProgress()
+        #expect(TrashEmptier.empty(listing, progress: whole).removed == 3)
+        #expect(whole.done == listing.count)
+    }
+
     @Test func aLinkGoesButNotWhatItPointsTo() throws {
         let box = try Box()
         try box.file(box.outside + "/keep/notes.txt")
@@ -99,6 +119,35 @@ import Testing
         #expect(!box.exists(box.trash + "/a") && box.exists(box.trash + "/b") && box.exists(box.trash + "/c"))
     }
 
+    @Test func nestedArrivalsAndReplacementsStayUntilConfirmedAgain() throws {
+        let box = try Box()
+        let folder = box.trash + "/folder/nested"
+        try box.file(folder + "/listed")
+        try box.file(folder + "/replaced")
+        let listing = try #require(TrashEmptier.list(box.trash))
+
+        try FileManager.default.moveItem(atPath: folder + "/replaced", toPath: box.outside + "/original")
+        try box.file(folder + "/replaced")
+        try box.file(folder + "/new")
+        let first = TrashEmptier.empty(listing)
+        #expect(first.skipped == 1 && first.removed == 0 && first.removedContents)
+        #expect(!box.exists(folder + "/listed"))
+        #expect(box.exists(folder + "/replaced") && box.exists(folder + "/new"))
+
+        let second = TrashEmptier.empty(try #require(TrashEmptier.list(box.trash)))
+        #expect(second.removed == 1 && !box.exists(box.trash + "/folder"))
+        #expect(box.exists(box.outside + "/original"))
+    }
+
+    @Test func aMeasurementAloneCannotEmptyTheTrash() throws {
+        let box = try Box()
+        try box.file(box.trash + "/folder/file")
+        let reading = try #require(TrashEmptier.list(box.trash, forEmptying: false))
+        #expect(reading.count == 1 && reading.bytes >= 4_096)
+        #expect(TrashEmptier.empty(reading).removed == 0)
+        #expect(box.exists(box.trash + "/folder/file"))
+    }
+
     @Test func aReadOnlyFolderIsOpenedUpAndRemoved() throws {
         let box = try Box()
         try box.file(box.trash + "/module-cache/pkg/v1/lib.go")
@@ -108,6 +157,21 @@ import Testing
         let out = TrashEmptier.empty(try #require(TrashEmptier.list(box.trash)))
         #expect(out.removed == 1 && out.failed == 0)
         #expect(!box.exists(box.trash + "/module-cache"))
+    }
+
+    @Test func aReadOnlyFolderRetainsItsModeWhenANewChildKeepsItInTheTrash() throws {
+        let box = try Box()
+        let folder = box.trash + "/saved"
+        try box.file(folder + "/confirmed")
+        let listing = try #require(TrashEmptier.list(box.trash))
+        try box.file(folder + "/new")
+        #expect(chmod(folder, 0o550) == 0)
+
+        let out = TrashEmptier.empty(listing)
+        #expect(out.removedContents && out.skipped == 1)
+        #expect(box.exists(folder + "/new") && !box.exists(folder + "/confirmed"))
+        var st = stat()
+        #expect(lstat(folder, &st) == 0 && st.st_mode & 0o7777 == 0o550)
     }
 
     @Test func aLockedFileIsReportedAndStays() throws {
@@ -128,6 +192,8 @@ import Testing
         let link = box.root.appending(path: "LinkedTrash").path
         try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: box.outside + "/real")
         #expect(TrashEmptier.list(link) == nil)
+        try box.file(box.outside + "/real/subfolder/item")
+        #expect(TrashEmptier.list(link + "/subfolder") == nil)
         #expect(TrashEmptier.list(box.root.appending(path: "nowhere").path) == nil)
         #expect(TrashEmptier.list("relative/path") == nil)
 

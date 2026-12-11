@@ -3,7 +3,9 @@ import Foundation
 import Synchronization
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
+@testable import StorageAppRules
 
 @Suite struct AppCopiesTests {
     private func app(_ box: Sandbox, _ path: String, id: String = "com.example.Editor", name: String = "Editor", version: String = "1.0", build: String = "100", extra: [String: Any] = [:]) throws -> String {

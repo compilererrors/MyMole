@@ -1,7 +1,8 @@
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageAppRules
 
 /// The deeper search, in a Library and home folder of the test's own.
 @Suite struct DeepLeftoversTests {

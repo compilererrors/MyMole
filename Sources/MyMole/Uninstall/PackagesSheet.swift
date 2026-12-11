@@ -1,3 +1,4 @@
+import MyMoleDesign
 import AppKit
 import StorageKit
 import SwiftUI
@@ -51,7 +52,15 @@ struct PackagesSheet: View {
         .status {
             if let listing { DSText(String(localized: "\(listing.packages.count) packages"), .lead) }
         }
-        .task { listing = await Task.detached(priority: .userInitiated) { Packages.list() }.value }
+        .task {
+            // The read ends when the sheet closes; a partial listing is never shown.
+            let progress = ScanProgress()
+            let read = await withTaskCancellationHandler {
+                await Task.detached(priority: .userInitiated) { Packages.list(progress: progress) }.value
+            } onCancel: { progress.cancel() }
+            guard !Task.isCancelled else { return }
+            listing = read
+        }
     }
 
     private func row(_ p: InstalledPackage) -> FileRow {

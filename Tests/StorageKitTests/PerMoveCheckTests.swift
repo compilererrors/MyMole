@@ -2,7 +2,9 @@ import Darwin
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
+@testable import StorageCleanup
 
 /// Checks made right before every single move, and results that couldn't
 /// read everything.

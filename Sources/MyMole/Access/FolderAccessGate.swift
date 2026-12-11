@@ -1,3 +1,4 @@
+import MyMoleDesign
 import SwiftUI
 
 /// The App Store edition's first step for a pane: choose the folder it

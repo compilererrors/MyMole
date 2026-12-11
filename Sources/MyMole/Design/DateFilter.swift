@@ -2,14 +2,14 @@ import SwiftUI
 
 /// A Finder-style date criterion: recent, older than, or a custom range.
 /// Every list that filters by date uses this one type and control.
-struct DateFilter: Hashable, Codable {
-    enum Preset: String, CaseIterable, Identifiable, Codable {
+package struct DateFilter: Hashable, Codable {
+    package enum Preset: String, CaseIterable, Identifiable, Codable {
         case any, today, week, month, year
         case olderMonth, olderHalfYear, olderYear, olderTwoYears
         case before, after, between
-        var id: String { rawValue }
+        package var id: String { rawValue }
 
-        var title: String {
+        package var title: String {
             switch self {
             case .any: String(localized: "Any Time")
             case .today: String(localized: "Today")
@@ -26,7 +26,7 @@ struct DateFilter: Hashable, Codable {
             }
         }
 
-        static let groups: [[Preset]] = [
+        package static let groups: [[Preset]] = [
             [.any],
             [.today, .week, .month, .year],
             [.olderMonth, .olderHalfYear, .olderYear, .olderTwoYears],
@@ -34,16 +34,26 @@ struct DateFilter: Hashable, Codable {
         ]
     }
 
-    var preset: Preset = .any
+    package var preset: Preset = .any
     /// The date for Before/After, and the first day for Between.
-    var start = Calendar.current.date(byAdding: .year, value: -1, to: .now) ?? .now
+    package var start = Calendar.current.date(byAdding: .year, value: -1, to: .now) ?? .now
     /// The last day (inclusive) for Between.
-    var end = Date.now
+    package var end = Date.now
 
-    var isActive: Bool { preset != .any }
-    var isCustom: Bool { [.before, .after, .between].contains(preset) }
+    package init(
+        preset: Preset = .any,
+        start: Date = Calendar.current.date(byAdding: .year, value: -1, to: .now) ?? .now,
+        end: Date = Date.now
+    ) {
+        self.preset = preset
+        self.start = start
+        self.end = end
+    }
 
-    var summary: String {
+    package var isActive: Bool { preset != .any }
+    package var isCustom: Bool { [.before, .after, .between].contains(preset) }
+
+    package var summary: String {
         let first = start.formatted(date: .abbreviated, time: .omitted)
         switch preset {
         case .before: return String(localized: "Before \(first)")
@@ -56,37 +66,60 @@ struct DateFilter: Hashable, Codable {
         }
     }
 
-    nonisolated func matches(_ date: Date) -> Bool {
+    package nonisolated func matches(_ date: Date) -> Bool { prepared().matches(date) }
+
+    /// The filter's bounds worked out once, at `now`, for every row of a list.
+    package nonisolated func prepared(now: Date = .now) -> Prepared {
         let cal = Calendar.current
-        let now = Date.now
         func ago(_ c: Calendar.Component, _ n: Int) -> Date { cal.date(byAdding: c, value: -n, to: now) ?? now }
         switch preset {
-        case .any: return true
-        case .today: return date >= cal.startOfDay(for: now)
-        case .week: return date >= ago(.day, 7)
-        case .month: return date >= ago(.day, 30)
-        case .year: return date >= ago(.year, 1)
-        case .olderMonth: return date < ago(.month, 1)
-        case .olderHalfYear: return date < ago(.month, 6)
-        case .olderYear: return date < ago(.year, 1)
-        case .olderTwoYears: return date < ago(.year, 2)
-        case .before: return date < cal.startOfDay(for: start)
-        case .after: return date >= cal.startOfDay(for: start)
+        case .any: return Prepared(from: nil, until: nil)
+        case .today: return Prepared(from: cal.startOfDay(for: now), until: nil)
+        case .week: return Prepared(from: ago(.day, 7), until: nil)
+        case .month: return Prepared(from: ago(.day, 30), until: nil)
+        case .year: return Prepared(from: ago(.year, 1), until: nil)
+        case .olderMonth: return Prepared(from: nil, until: ago(.month, 1))
+        case .olderHalfYear: return Prepared(from: nil, until: ago(.month, 6))
+        case .olderYear: return Prepared(from: nil, until: ago(.year, 1))
+        case .olderTwoYears: return Prepared(from: nil, until: ago(.year, 2))
+        case .before: return Prepared(from: nil, until: cal.startOfDay(for: start))
+        case .after: return Prepared(from: cal.startOfDay(for: start), until: nil)
         case .between:
             let lo = cal.startOfDay(for: min(start, end))
             let hi = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: max(start, end))) ?? now
-            return date >= lo && date < hi
+            return Prepared(from: lo, until: hi)
+        }
+    }
+
+    /// A date filter ready to test rows: on or after `from` and before
+    /// `until`, where each is given.
+    package struct Prepared: Hashable, Sendable {
+        package let from: Date?
+        package let until: Date?
+
+        package nonisolated func matches(_ date: Date) -> Bool {
+            (from.map { date >= $0 } ?? true) && (until.map { date < $0 } ?? true)
         }
     }
 }
 
 /// The date filter as a menu, with labelled date fields below for a custom range.
-struct DateFilterControl: View {
-    @Binding var filter: DateFilter
-    var label = String(localized: "Modified")
-    var showsLabel = true
+package struct DateFilterControl: View {
+    @Binding package var filter: DateFilter
+    package var label = String(localized: "Modified")
+    package var showsLabel = true
 
-    var body: some View {
+    package init(
+        filter: Binding<DateFilter>,
+        label: String = String(localized: "Modified"),
+        showsLabel: Bool = true
+    ) {
+        _filter = filter
+        self.label = label
+        self.showsLabel = showsLabel
+    }
+
+    package var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.xs) {
             Menu {
                 Picker(label, selection: $filter.preset) {
@@ -124,4 +157,16 @@ struct DateFilterControl: View {
     }
 
     private var value: String { filter.summary }
+}
+
+extension Date {
+    /// Finder's list style: "Today 08:42", "Yesterday 17:03", else the date.
+    package var listText: String {
+        guard self > .distantPast else { return "—" }
+        let cal = Calendar.current
+        let time = formatted(date: .omitted, time: .shortened)
+        if cal.isDateInToday(self) { return String(localized: "Today \(time)") }
+        if cal.isDateInYesterday(self) { return String(localized: "Yesterday \(time)") }
+        return formatted(date: .abbreviated, time: .omitted)
+    }
 }

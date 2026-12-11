@@ -1,3 +1,4 @@
+import MyMoleDesign
 import StorageKit
 import SwiftUI
 
@@ -33,7 +34,7 @@ struct StorageView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .dsBottom(showing: !model.marked.isEmpty || model.trashing) {
+        .dsBottom(showing: !model.marked.isEmpty || model.trashing, feedback: model.notice?.text) {
             BasketBar(model: model)
         } toast: {
             NoticeToast(model: model)
@@ -61,6 +62,7 @@ struct StorageView: View {
         if let opened = model.opened {
             return String(localized: "Saved scan \(opened.file), made \(opened.date.formatted(date: .abbreviated, time: .shortened)) · only to look at")
         }
+        if model.exportingReport { return String(localized: "Saving the report…") }
         if model.scanning {
             return String(localized: "Scanning… \(model.liveFiles) files · \(ByteCountFormatter.string(fromByteCount: model.liveBytes, countStyle: .file))")
         }
@@ -129,15 +131,6 @@ struct StorageView: View {
                 ListSplit(width: $listWidth) { chart } list: { InspectorList(model: model) }
             }
         }
-    }
-
-    /// The list's width: as saved, kept between the narrowest readable list
-    /// and the narrowest chart; nil (never dragged) is 44 % of the pane.
-    static func listWidth(saved: Double, total: CGFloat) -> CGFloat {
-        let narrowest = DS.Size.inspectorWidth
-        let widest = max(narrowest, total - DS.Size.chartMinWidth - DS.Size.splitHandle)
-        let wanted = saved > 0 ? CGFloat(saved) : min(max(narrowest, total * 0.44), 500)
-        return min(max(wanted, narrowest), widest)
     }
 
     private var chart: some View {
@@ -414,6 +407,10 @@ struct BasketBar: View {
             if model.trashing {
                 PulseDot()
                 DSText(activity, .body)
+                if model.removalPhase == .moving, let progress = model.moveProgress {
+                    DSItemProgress(done: progress.done, total: progress.total)
+                        .accessibilityIdentifier("disk-map.move.progress")
+                }
             } else {
                 DSIcon(symbol: "checklist")
                 DSText("\(model.marked.count) chosen · \(Freeing.phrase(model.markedBytes, frees: model.markedFrees))", .body)
@@ -457,7 +454,8 @@ struct ReviewSheet: View {
     @Bindable var model: StorageModel
     @Environment(\.dismiss) private var dismiss
     @State private var resultsHeight: CGFloat
-    private var items: [Marked] { model.marked.values.sorted { $0.size > $1.size } }
+    /// Largest first; sorted once for each drawing.
+    private var sortedItems: [Marked] { model.marked.values.sorted { $0.size > $1.size } }
     private var hints: RemovalHints.Value? { model.currentRemovalHints }
     private var keepsUnreadable: Bool { hints?.keepsUnreadable == true }
 
@@ -467,6 +465,7 @@ struct ReviewSheet: View {
     }
 
     var body: some View {
+        let items = sortedItems
         DSDialog(
             "Move \(items.count) items to the Trash?",
             message: "\(Freeing.phrase(model.markedBytes, frees: model.markedFrees)). Everything goes to the Trash, so you can undo right after or put things back from the Trash later.",
@@ -551,7 +550,7 @@ struct NoticeToast: View {
 
     var body: some View {
         if let n = model.notice {
-            DSUndoToast(text: n.text, canUndo: n.canUndo && model.canUndo, undo: { model.undoTrash() }, dismiss: { model.dismissNotice() })
+            DSUndoToast(text: n.text, canUndo: n.canUndo && model.canUndo, undo: { model.undoTrash(run: n.undoRunID) }, dismiss: { model.dismissNotice() })
         }
     }
 }
@@ -587,4 +586,18 @@ private struct PlacesMenuItems: View {
             }
         }
     }
+}
+
+extension PaneDescriptor {
+    static let diskMap = Self(
+        title: { String(localized: "Disk Map") }, symbol: "chart.pie", group: .insight, shortcut: "8", needsDiskAccess: true, hasSearch: true,
+        fileModels: { [$0.storage] }, busy: { $0.storage.scanning },
+        refresh: { app, access in
+            let model = app.storage
+            let readOnly = model.opened != nil ? String(localized: "Saved scans are read-only.") : nil
+            return (model.refreshTitle, scanBlocker(access ?? readOnly, busy: model.scanning || model.trashing), { @MainActor in model.refreshCurrent() })
+        },
+        undo: { trashUndo($0.storage) },
+        view: { app in AnyView(StorageView(model: app.storage, limited: app.mapsLimited, open: { app.pane = $0 })) }
+    )
 }

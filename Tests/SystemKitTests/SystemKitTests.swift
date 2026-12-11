@@ -177,6 +177,29 @@ import Testing
         #expect(second.network.first?.sent == 250)
     }
 
+    @Test func ratesRestartAfterTheClockMovesBack() {
+        let fake = Fake()
+        var readers = fake.readers()
+        let hardwareReads = Atomic<Int>(0)
+        let hardware = readers.hardware
+        readers.hardware = {
+            hardwareReads.add(1, ordering: .relaxed)
+            return hardware()
+        }
+        let sampler = SystemSampler(readers: readers, warmup: .zero)
+        let times = Mutex<[TimeInterval]>([100, 102, 50, 52])
+        let clock: @Sendable () -> Date = {
+            fake.step.add(1, ordering: .relaxed)
+            return Date(timeIntervalSince1970: times.withLock { $0.removeFirst() })
+        }
+        _ = sampler.sample(clock: clock)
+        let adjusted = sampler.sample(clock: clock)
+        #expect(adjusted.disk?.read == 0 && adjusted.network.first?.received == 0)
+        let next = sampler.sample(clock: clock)
+        #expect(next.disk?.read == 1_000 && next.network.first?.received == 2_000)
+        #expect(hardwareReads.load(ordering: .relaxed) == 2)
+    }
+
     @Test func liveReadersAnswer() {
         // Reads only kernel counters and process names, never files.
         let s = SystemSampler(warmup: .milliseconds(100)).sample()

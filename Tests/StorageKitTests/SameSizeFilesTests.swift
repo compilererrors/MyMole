@@ -2,7 +2,8 @@ import Dispatch
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
 
 @Suite struct SameSizeFilesTests {
     @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMOLE_GUARDED_TEST"] == "1"))

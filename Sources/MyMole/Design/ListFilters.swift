@@ -2,15 +2,15 @@ import AppKit
 import SwiftUI
 
 /// Filters sit next to their results. Opening this never starts a scan.
-struct DSFilterButton<Content: View>: View {
-    let title: LocalizedStringResource
-    let detail: LocalizedStringResource
-    let count: Int
-    let clear: () -> Void
-    @ViewBuilder var content: Content
+package struct DSFilterButton<Content: View>: View {
+    package let title: LocalizedStringResource
+    package let detail: LocalizedStringResource
+    package let count: Int
+    package let clear: () -> Void
+    @ViewBuilder package var content: Content
     @State private var presented = false
 
-    init(_ title: LocalizedStringResource, detail: LocalizedStringResource, count: Int, clear: @escaping () -> Void,
+    package init(_ title: LocalizedStringResource, detail: LocalizedStringResource, count: Int, clear: @escaping () -> Void,
          @ViewBuilder content: () -> Content) {
         self.title = title
         self.detail = detail
@@ -19,7 +19,7 @@ struct DSFilterButton<Content: View>: View {
         self.content = content()
     }
 
-    var body: some View {
+    package var body: some View {
         Button { presented.toggle() } label: {
             Label(count == 0 ? String(localized: "Filters") : String(localized: "Filters (\(count))"),
                   systemImage: count == 0 ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
@@ -53,10 +53,14 @@ struct DSFilterButton<Content: View>: View {
 
 /// Short forms keep their natural height; large collections only create
 /// controls as they enter the viewport.
-struct DSFilterBody<Content: View>: View {
-    @ViewBuilder var content: Content
+package struct DSFilterBody<Content: View>: View {
+    @ViewBuilder package var content: Content
 
-    var body: some View {
+    package init(@ViewBuilder content: () -> Content) {
+        self.content = content()
+    }
+
+    package var body: some View {
         Group(subviews: content) { fields in
             if fields.count > 12 {
                 List {
@@ -100,12 +104,12 @@ private struct MeasuredFilterBody<Content: View>: NSViewRepresentable {
     }
 }
 
-final class FilterBodyScroll: NSScrollView {
-    var content = AnyView(EmptyView())
+package final class FilterBodyScroll: NSScrollView {
+    package var content = AnyView(EmptyView())
     private let host = NSHostingController(rootView: AnyView(EmptyView()))
     private var reportedHeight: CGFloat = -1
 
-    override init(frame frameRect: NSRect) {
+    package override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         hasVerticalScroller = true
         autohidesScrollers = true
@@ -114,9 +118,9 @@ final class FilterBodyScroll: NSScrollView {
         documentView = host.view
     }
 
-    required init?(coder: NSCoder) { fatalError() }
+    package required init?(coder: NSCoder) { fatalError() }
 
-    func invalidateContent() {
+    package func invalidateContent() {
         host.rootView = AnyView(content.frame(maxWidth: .infinity, alignment: .topLeading)
             .fixedSize(horizontal: false, vertical: true)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [weak self] height in
@@ -129,11 +133,11 @@ final class FilterBodyScroll: NSScrollView {
         invalidateIntrinsicContentSize()
     }
 
-    func contentHeight(width: CGFloat) -> CGFloat {
+    package func contentHeight(width: CGFloat) -> CGFloat {
         host.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height
     }
 
-    override func layout() {
+    package override func layout() {
         super.layout()
         let width = contentView.bounds.width
         guard width > 0 else { return }
@@ -142,11 +146,16 @@ final class FilterBodyScroll: NSScrollView {
 }
 
 /// Every active criterion stays visible after its editor is closed.
-struct DSFilterChip: View {
-    let title: String
-    let remove: () -> Void
+package struct DSFilterChip: View {
+    package let title: String
+    package let remove: () -> Void
 
-    var body: some View {
+    package init(title: String, remove: @escaping () -> Void) {
+        self.title = title
+        self.remove = remove
+    }
+
+    package var body: some View {
         Button(action: remove) {
             HStack(spacing: DS.Space.xs) {
                 Text(title).lineLimit(1)

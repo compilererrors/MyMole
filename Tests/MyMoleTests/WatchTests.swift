@@ -109,6 +109,29 @@ import Testing
         #expect(alerts.first?.pane == Pane.uninstall.rawValue && alerts.first?.action == Alert.showOrphans)
     }
 
+    /// Adding up what every pane found is main-thread work, and the check
+    /// runs every minute: it happens only when the alert is about to speak.
+    @Test func findsAreAddedUpOnlyWhenTheDiskAlertSpeaks() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "watch-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let defaults = testDefaults(in: dir)
+        let watch = Watch(defaults: defaults, notifier: Notifier(authorize: { true }, post: { _ in }))
+        let low = SystemSnapshot.Volume(name: "Disk", mount: "/", total: 500 * gb, available: 12 * gb, isInternal: true)
+        var read = 0
+        func finds() -> [(pane: Pane, bytes: Int64)] {
+            read += 1
+            return [(.projects, 48 * gb)]
+        }
+        await watch.check(low, finds: finds(), now: t0)
+        #expect(read == 0)
+        defaults.set(true, forKey: WatchSettings.diskKey)
+        await watch.check(low, finds: finds(), now: t0)
+        #expect(read == 1)
+        // Said once: a minute later there is nothing to say, and nothing is added up.
+        await watch.check(low, finds: finds(), now: t0.addingTimeInterval(60))
+        #expect(read == 1)
+    }
+
     @Test func nothingIsPostedUnlessTurnedOnAndTheStateIsKept() async throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: "watch-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }

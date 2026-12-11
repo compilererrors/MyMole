@@ -1,3 +1,4 @@
+import MyMoleDesign
 import StorageKit
 import SwiftUI
 
@@ -24,6 +25,8 @@ struct DiskEntry: Identifiable, Sendable {
 /// ⇧-arrows or ⌘A, and act on the selection from the context menu. Selected
 /// folders light up in the chart; hover a row and its segment does too.
 struct InspectorList: View {
+    /// The narrowest a choose button gets: room for "Reading Contents…".
+    static let choiceMinimum: CGFloat = 170
     @Environment(\.palette) private var palette
     @AppStorage("diskMap.folderView") private var folderView = DiskFolderView.tree
     @AppStorage(UnusedChoice.daysKey) private var unusedDays = UnusedChoice.daysStandard
@@ -43,9 +46,9 @@ struct InspectorList: View {
                 } else if folderView == .tree, !model.browseFilter.isActive {
                     tree(cur)
                 } else {
-                    let all = entries(cur)
-                    let rows = all.filter(model.browseFilter.matcher())
-                    table(rows)
+                    let listed = listed(cur)
+                    let (rows, all) = (listed.shown, listed.all)
+                    table(listed)
                         .dsEmptyOverlay(showing: rows.isEmpty && !model.scanning || model.currentIsEmpty) {
                             if rows.isEmpty, !all.isEmpty, !model.scanning {
                                 ContentUnavailableView("No Matching Items", systemImage: "line.3.horizontal.decrease",
@@ -56,7 +59,7 @@ struct InspectorList: View {
                             }
                         }
                     Divider()
-                    footer(cur, rows: rows, all: all)
+                    footer(cur, rows: rows, all: all, selection: model.selection.compactMap { listed.byID[$0] })
                 }
             }
             .sheet(item: Binding(get: { smallFilesOf.map(SmallFilesSheet.Target.init) }, set: { smallFilesOf = $0?.path })) { t in
@@ -68,6 +71,49 @@ struct InspectorList: View {
     }
 
     // MARK: Rows
+
+    /// The list as it was last put together: the folder's entries, the ones
+    /// the filter lets through, their table rows and the look-up from a row
+    /// to its entry.
+    private struct Listed {
+        var all: [DiskEntry] = []
+        var shown: [DiskEntry] = []
+        var rows: [FileRow] = []
+        var byID: [String: DiskEntry] = [:]
+    }
+
+    /// Kept with the map, between drawings. Selecting a row or ticking a box
+    /// draws the pane again; that reads the list as it is and hands the
+    /// table the rows it already shows. It is put together again only when
+    /// the folder, the map, the filter, the theme or the day changed.
+    private final class ListedMemo {
+        struct Key: Equatable {
+            let folder: ObjectIdentifier
+            let revision: Int
+            let scanning: Bool
+            let refreshing: Bool
+            let filter: BrowseFilter
+            let theme: ThemeFamily
+            let day: Date
+        }
+        var key: Key?
+        var value = Listed()
+    }
+
+    private func listed(_ cur: Folder) -> Listed {
+        let key = ListedMemo.Key(
+            folder: ObjectIdentifier(cur), revision: model.revision, scanning: model.scanning, refreshing: model.refreshing,
+            filter: model.browseFilter, theme: palette.family, day: Calendar.current.startOfDay(for: .now))
+        let memo = (model.mapPresentation as? ListedMemo) ?? ListedMemo()
+        if memo.key == key { return memo.value }
+        let all = entries(cur)
+        let shown = all.filter(model.browseFilter.matcher())
+        memo.key = key
+        memo.value = Listed(all: all, shown: shown, rows: shown.map(fileRow),
+                            byID: Dictionary(shown.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }))
+        model.mapPresentation = memo
+        return memo.value
+    }
 
     private func entries(_ cur: Folder) -> [DiskEntry] {
         let base = cur.path == "/" ? "" : cur.path
@@ -263,7 +309,7 @@ struct InspectorList: View {
                 menu: menu, onSmallFiles: { smallFilesOf = $0 }, sortRequest: model.browseSort)
             .dsEmptyOverlay(showing: model.currentIsEmpty) { emptyFolder }
             Divider()
-            footer(root, rows: visible, all: visible, treeSelection: selected,
+            footer(root, rows: visible, all: visible, selection: selected,
                    allChosen: !current || allChosen)
         }
     }
@@ -274,10 +320,10 @@ struct InspectorList: View {
             .allowsHitTesting(false)
     }
 
-    private func table(_ rows: [DiskEntry]) -> some View {
-        let byID = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+    private func table(_ listed: Listed) -> some View {
+        let (rows, byID) = (listed.shown, listed.byID)
         return FileTable(
-            rows: rows.map(fileRow),
+            rows: listed.rows,
             columns: [.name, .size, .modified, .kind, .items, .location],
             hiddenByDefault: [.kind, .items, .location],
             autosave: "diskMap.browse.2",
@@ -378,10 +424,10 @@ struct InspectorList: View {
 
     // MARK: Footer
 
-    private func footer(_ cur: Folder, rows: [DiskEntry], all: [DiskEntry], treeSelection: [DiskEntry]? = nil, allChosen: Bool? = nil)
+    private func footer(_ cur: Folder, rows: [DiskEntry], all: [DiskEntry], selection: [DiskEntry], allChosen: Bool? = nil)
         -> some View
     {
-        let selected = treeSelection ?? rows.filter { model.selection.contains($0.id) }
+        let selected = selection
         let outer = Set(Trasher.outermost(selected.map(\.path)))
         let selectedBytes = selected.filter { outer.contains($0.path) }.reduce(0) { $0 + $1.size }
         return VStack(alignment: .leading, spacing: DS.Space.sm) {
@@ -402,51 +448,45 @@ struct InspectorList: View {
                     }
                 }
             }
-            DSFlow(spacing: DS.Space.sm) {
-                Button(model.choosingContents ? "Reading Contents…" : "Choose All Contents") {
+            // Equal widths in an even grid, two or four to a row, rather than
+            // a ragged wrap that leaves one button alone on a line.
+            DSTiles(minimum: Self.choiceMinimum, spacing: DS.Space.sm) {
+                Button {
                     Task { await model.chooseAllContents() }
+                } label: {
+                    Text(model.choosingContents ? "Reading Contents…" : "Choose All Contents").frame(maxWidth: .infinity)
                 }
                 .disabled(model.opened != nil || model.choosingContents || model.trashing)
                 .help("Choose every direct item in this folder, including hidden and smaller files. Filters don't limit this choice. The folder itself stays; nothing moves until you review and confirm.")
-                .fixedSize()
                 // Choosing ticks rows for the Trash; selecting (⌘A, ⇧-click) only highlights them.
-                Button("Check All Listed") { model.mark(rows.filter { !$0.pending }.map(\.marked)) }
+                Button { model.mark(rows.filter { !$0.pending }.map(\.marked)) } label: {
+                    Text("Check All Listed").frame(maxWidth: .infinity)
+                }
                     .disabled(model.opened != nil || (allChosen ?? rows.allSatisfy { $0.pending || model.isMarked($0.path) }))
                     .help("Tick every item listed here for the Trash. Nothing moves until you review and confirm.")
-                    .fixedSize()
                 let days = UnusedChoice.days(saved: unusedDays)
-                Button("Choose Unused") { Task { await model.chooseUnused(rows, days: days) } }
+                Button { Task { await model.chooseUnused(rows, days: days) } } label: {
+                    Text("Choose Unused").frame(maxWidth: .infinity)
+                }
                     .disabled(model.opened != nil || model.choosingUnused || model.trashing || rows.allSatisfy(\.pending))
                     .help(UnusedChoice.help(days: days))
                     .accessibilityIdentifier("disk.choose-unused")
-                    .fixedSize()
-                Button(selected.isEmpty ? "Choose Selected" : "Choose \(selected.count) Selected") {
+                Button {
                     // ⌘⌫ in the filter field deletes the text, as everywhere else.
                     if MyMoleApp.sendToTextField(#selector(NSResponder.deleteToBeginningOfLine(_:))) { return }
                     model.mark(selected.filter { !$0.pending }.map(\.marked))
+                } label: {
+                    Text(selected.isEmpty ? "Choose Selected" : "Choose \(selected.count) Selected").frame(maxWidth: .infinity)
                 }
                 .keyboardShortcut(.delete, modifiers: .command)
                 .disabled(model.opened != nil || selected.allSatisfy(\.pending))
                 .help("Tick the highlighted rows for the Trash (⌘⌫). Select rows with a click, ⇧ or ⌘, or ⌘A for all.")
-                .fixedSize()
             }
         }
         .compactControls()
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, DS.Space.md)
         .padding(.vertical, DS.Space.sm)
-    }
-}
-
-extension Date {
-    /// Finder's list style: "Today 08:42", "Yesterday 17:03", else the date.
-    var listText: String {
-        guard self > .distantPast else { return "—" }
-        let cal = Calendar.current
-        let time = formatted(date: .omitted, time: .shortened)
-        if cal.isDateInToday(self) { return String(localized: "Today \(time)") }
-        if cal.isDateInYesterday(self) { return String(localized: "Yesterday \(time)") }
-        return formatted(date: .abbreviated, time: .omitted)
     }
 }
 
@@ -483,7 +523,19 @@ private struct WholeScanSearch: View {
     @Bindable var model: StorageModel
     let index: ScanIndex
     /// The matches in memory, or on disk once they're past the memory set in Large results.
-    @State private var result = OffMain<(hits: [ScanHit], more: Bool, spill: SpillTable?)>(([], false, nil))
+    @State private var result = OffMain<Found>(Found())
+
+    /// The matches with their table rows and the look-up from a row to its
+    /// match, made together off the main thread, so drawing builds nothing per match.
+    private struct Found: Sendable {
+        var hits: [ScanHit] = []
+        var rows: [FileRow] = []
+        var index: [String: Int] = [:]
+        var more = false
+        var spill: SpillTable?
+
+        func hit(_ id: String) -> ScanHit? { index[id].map { hits[$0] } }
+    }
 
     private struct Key: Equatable {
         let filter: BrowseFilter
@@ -492,23 +544,23 @@ private struct WholeScanSearch: View {
 
     var body: some View {
         // What a move since took out of the map isn't offered.
-        let hits = result.value.hits
-        let byID = Dictionary(hits.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let found = result.value
+        let hits = found.hits
         VStack(spacing: 0) {
-            if let spill = result.value.spill {
+            if let spill = found.spill {
                 spilledMatches(spill)
             } else {
                 FileTable(
-                    rows: hits.map(row),
+                    rows: found.rows,
                     columns: [.name, .size, .modified, .kind, .location],
                     hiddenByDefault: [.modified, .kind],
                     autosave: "diskMap.search",
                     sortRequest: model.browseSort,
                     selection: $model.selection,
                     marks: model.opened == nil ? Set(model.marked.keys) : nil,
-                    onToggleMark: { id in byID[id].map { model.toggle($0.marked) } },
+                    onToggleMark: { id in found.hit(id).map { model.toggle($0.marked) } },
                     onOpen: { ids in
-                        let chosen = ids.compactMap { byID[$0] }
+                        let chosen = ids.compactMap { found.hit($0) }
                         if chosen.count == 1, chosen[0].isFolder {
                             model.browseFilter = BrowseFilter()
                             model.show(folder: chosen[0].path)
@@ -516,13 +568,13 @@ private struct WholeScanSearch: View {
                             FileActions.reveal(chosen.map(\.path))
                         }
                     },
-                    onMark: { ids in model.mark(ids.compactMap { byID[$0] }.map(\.marked)) },
+                    onMark: { ids in model.mark(ids.compactMap { found.hit($0) }.map(\.marked)) },
                     onSetMarks: { ids, checked in
-                        if checked { model.mark(ids.compactMap { byID[$0] }.map(\.marked)) }
-                        else { model.setListedMarks(ids.compactMap { byID[$0]?.marked }, checked: false) }
+                        if checked { model.mark(ids.compactMap { found.hit($0) }.map(\.marked)) }
+                        else { model.setListedMarks(ids.compactMap { found.hit($0)?.marked }, checked: false) }
                     },
                     menu: { ids in
-                        let chosen = ids.compactMap { byID[$0] }
+                        let chosen = ids.compactMap { found.hit($0) }
                         guard !chosen.isEmpty else { return [] }
                         return [
                             .quickLook,
@@ -537,7 +589,7 @@ private struct WholeScanSearch: View {
                         ] + FileActions.menu(chosen.map(\.path))
                     })
                 .overlay {
-                    if hits.isEmpty, result.value.spill == nil, !result.working {
+                    if hits.isEmpty, result.value.spill == nil, result.settled, !result.working {
                         ContentUnavailableView("No Matching Items", systemImage: "line.3.horizontal.decrease",
                             description: Text("Adjust or clear the filters above to see more files and folders."))
                             .allowsHitTesting(false)
@@ -554,21 +606,22 @@ private struct WholeScanSearch: View {
             .padding(.vertical, DS.Space.sm)
         }
         .task(id: Key(filter: model.browseFilter, revision: model.revision)) {
-            let (index, filter, root) = (index, model.browseFilter, model.root)
+            // What a move took out since the index was made is left out by its path: the map isn't read here.
+            let (index, filter, moved, hasMap) = (index, model.browseFilter, model.movedSinceIndex, model.root != nil)
             let (budget, base) = (model.largeResultBudget(), model.spillBase)
             await result.update(count: index.entries.count) {
                 // Every match, however many; only what's still in the map
                 // after a move, checked here rather than on every redraw.
-                let search = TextQuery(filter.query)
+                let (search, date) = (TextQuery(filter.query), filter.date.prepared())
                 let r = index.search(search.words, limit: .max) { e, hidden in
-                    (filter.kind == nil || e.kind == filter.kind) && filter.date.matches(e.modified)
+                    (filter.kind == nil || e.kind == filter.kind) && date.matches(e.modified)
                         && search.passes(SearchQuery.Facts(name: e.name, size: e.size, modified: e.modified, kind: e.kind,
                                                            isFolder: e.isFolder, hidden: hidden))
                 }
                 let hits = r.found.compactMap { i -> ScanHit? in
                     let e = index.entries[i]
                     let path = index.path(i)
-                    guard let root, StorageModel.holds(root, path) else { return nil }
+                    guard hasMap, moved.isEmpty || !(moved.contains(path) || Marked.parent(of: path, in: moved) != nil) else { return nil }
                     return ScanHit(path: path, name: e.name, size: e.size, modified: e.modified, kind: e.kind, isFolder: e.isFolder)
                 }
                 // Past the budget the matches go to disk; a failed write keeps them in memory.
@@ -576,9 +629,12 @@ private struct WholeScanSearch: View {
                    let spill = try? SpillTable(writing: hits.lazy.map {
                        SpillTable.Row(path: $0.path, size: $0.size, modified: $0.modified, kind: $0.kind, isFolder: $0.isFolder)
                    }, in: base) {
-                    return ([], r.more, spill)
+                    return Found(more: r.more, spill: spill)
                 }
-                return (hits, r.more, nil)
+                var index: [String: Int] = [:]
+                index.reserveCapacity(hits.count)
+                for (i, hit) in hits.enumerated() where index[hit.path] == nil { index[hit.path] = i }
+                return Found(hits: hits, rows: Self.rows(hits), index: index, more: r.more)
             }
         }
     }
@@ -622,12 +678,18 @@ private struct WholeScanSearch: View {
         }
     }
 
-    private func row(_ h: ScanHit) -> FileRow {
-        FileRow(
-            id: h.path, name: h.name, size: h.size, modified: h.modified == .distantPast ? nil : h.modified,
-            kind: h.isFolder ? String(localized: "Folder") : h.kind.title,
-            location: (h.path as NSString).deletingLastPathComponent,
-            symbol: h.isFolder ? "folder.fill" : h.kind.symbol)
+    /// A row per match; a kind's title and symbol are read once, not once per match.
+    nonisolated private static func rows(_ hits: [ScanHit]) -> [FileRow] {
+        let folder = String(localized: "Folder")
+        let looks = Dictionary(uniqueKeysWithValues: FileKind.allCases.map { ($0, (title: $0.title, symbol: $0.symbol)) })
+        return hits.map { h in
+            let look = looks[h.kind]
+            return FileRow(
+                id: h.path, name: h.name, size: h.size, modified: h.modified == .distantPast ? nil : h.modified,
+                kind: h.isFolder ? folder : look?.title,
+                location: (h.path as NSString).deletingLastPathComponent,
+                symbol: h.isFolder ? "folder.fill" : look?.symbol ?? "doc")
+        }
     }
 }
 

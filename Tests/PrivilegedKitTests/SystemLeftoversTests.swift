@@ -213,6 +213,133 @@ import StorageKit
         #expect(box.exists("Library/PrivilegedHelperTools/com.vendor.Editor.Helper"))
     }
 
+    /// macOS links Safari into /Applications from its own volume, and keeps
+    /// ApplePushService in Application Support for root alone: neither
+    /// leaves the map unknown. A link to any other app still does.
+    @Test func macOSsOwnLinkedAppAndRootOnlyFolderLeaveTheMapKnown() throws {
+        let box = try system()
+        let real = try #require(realpath(box.path, nil).map { p in defer { free(p) }; return String(cString: p) })
+        try box.file("System/Applications/Safari.app/Contents/Info.plist", try PropertyListSerialization.data(
+            fromPropertyList: ["CFBundleIdentifier": "com.apple.Safari"], format: .xml, options: 0))
+        try FileManager.default.createSymbolicLink(
+            atPath: box.path + "/Applications/Safari.app", withDestinationPath: real + "/System/Applications/Safari.app")
+        try box.folder("Library/Application Support/ApplePushService")
+        #expect(chmod(box.path + "/Library/Application Support/ApplePushService", 0) == 0)
+        defer { _ = chmod(box.path + "/Library/Application Support/ApplePushService", 0o755) }
+        #expect(SystemLeftovers.installedOwners(base: box.path) == [])
+
+        try box.file("Vendor/Editor.app/Contents/Info.plist", try PropertyListSerialization.data(
+            fromPropertyList: ["CFBundleIdentifier": "com.vendor.Editor"], format: .xml, options: 0))
+        try FileManager.default.createSymbolicLink(atPath: box.path + "/Applications/Editor.app", withDestinationPath: real + "/Vendor/Editor.app")
+        #expect(SystemLeftovers.installedOwners(base: box.path) == nil)
+    }
+
+    /// One app keeping its plug-ins in a sibling app: known when the map
+    /// reads that sibling itself, unknown when the link leads anywhere else.
+    @Test func aBundleLinkIntoAnotherListedAppLeavesTheMapKnown() throws {
+        func app(_ box: Box, _ rel: String, _ id: String) throws {
+            try box.file(rel + "/Contents/Info.plist", try PropertyListSerialization.data(
+                fromPropertyList: ["CFBundleIdentifier": id], format: .xml, options: 0))
+        }
+        func linkPlugIns(_ box: Box, to target: String) throws {
+            try box.folder("Applications/Suite/Tool.app/Contents")
+            try FileManager.default.createSymbolicLink(atPath: box.path + "/Applications/Suite/Tool.app/Contents/PlugIns", withDestinationPath: target)
+        }
+        let sibling = try system()
+        try app(sibling, "Applications/Suite/Main.app", "com.vendor.Main")
+        try sibling.file("Applications/Suite/Main.app/Contents/PlugIns/codec/lib")
+        try app(sibling, "Applications/Suite/Tool.app", "com.vendor.Tool")
+        try linkPlugIns(sibling, to: "../../Main.app/Contents/PlugIns")
+        let tool = sibling.path + "/Applications/Suite/Tool.app"
+        #expect(AppIdentity.carried(atPath: tool) == nil)
+        #expect(AppIdentity.carriedAndLinksOut(atPath: tool)?.linksOut.count == 1)
+        #expect(SystemLeftovers.installedOwners(base: sibling.path) == ["com.vendor.main", "com.vendor.tool"])
+
+        // A folder outside every app, reached directly or through another link.
+        let outside = try system()
+        try outside.file("Other/codec/lib")
+        try app(outside, "Applications/Suite/Tool.app", "com.vendor.Tool")
+        try linkPlugIns(outside, to: outside.path + "/Other")
+        #expect(SystemLeftovers.installedOwners(base: outside.path) == nil)
+        try FileManager.default.removeItem(atPath: outside.path + "/Applications/Suite/Tool.app/Contents/PlugIns")
+        try FileManager.default.createSymbolicLink(atPath: outside.path + "/hop", withDestinationPath: outside.path + "/Other")
+        try linkPlugIns(outside, to: outside.path + "/hop")
+        #expect(SystemLeftovers.installedOwners(base: outside.path) == nil)
+
+        // Another listed app, but a folder of it no identity is read from.
+        let unread = try system()
+        try app(unread, "Applications/Suite/Main.app", "com.vendor.Main")
+        try unread.file("Applications/Suite/Main.app/Contents/Resources/codec/lib")
+        try app(unread, "Applications/Suite/Tool.app", "com.vendor.Tool")
+        try linkPlugIns(unread, to: "../../Main.app/Contents/Resources")
+        #expect(SystemLeftovers.installedOwners(base: unread.path) == nil)
+        try FileManager.default.removeItem(atPath: unread.path + "/Applications/Suite/Tool.app/Contents/PlugIns")
+        try linkPlugIns(unread, to: "../../Main.app")
+        #expect(SystemLeftovers.installedOwners(base: unread.path) == nil)
+
+        // An app the map doesn't list.
+        let unlisted = try system()
+        try app(unlisted, "Elsewhere/Main.app", "com.vendor.Main")
+        try unlisted.folder("Elsewhere/Main.app/Contents/PlugIns")
+        try app(unlisted, "Applications/Suite/Tool.app", "com.vendor.Tool")
+        try linkPlugIns(unlisted, to: unlisted.path + "/Elsewhere/Main.app/Contents/PlugIns")
+        #expect(SystemLeftovers.installedOwners(base: unlisted.path) == nil)
+    }
+}
+
+/// Staging only where nobody else can change the folder or one above it.
+@Suite struct StagingFolderTests {
+    func system() throws -> (Box, [SystemCleanRules.Root], String) {
+        let box = try Box()
+        try box.file("Library/Caches/com.vendor.Agent/data")
+        return (box, [SystemCleanRules.Root(path: box.path + "/Library/Caches", reason: "cache")], box.path + "/Library/Caches/com.vendor.Agent")
+    }
+
+    @Test func aFolderOthersCanWriteToIsRefused() throws {
+        for mode: mode_t in [0o775, 0o757] {
+            let (box, roots, item) = try system()
+            #expect(chmod(box.path + "/Library/Caches", mode) == 0)
+            defer { _ = chmod(box.path + "/Library/Caches", 0o755) }
+            let report = SystemCleanRules.remove([item], roots: roots)
+            #expect(report.removed.isEmpty && report.failed[item] == "No safe place to remove it from.")
+            #expect(box.exists("Library/Caches/com.vendor.Agent/data") && !box.exists("Library/Caches/.mymole-removing"))
+        }
+    }
+
+    @Test func aFolderAboveOthersCanWriteToIsRefused() throws {
+        let (box, roots, item) = try system()
+        #expect(chmod(box.path + "/Library", 0o777) == 0)
+        defer { _ = chmod(box.path + "/Library", 0o755) }
+        let report = SystemCleanRules.remove([item], roots: roots)
+        #expect(report.removed.isEmpty && report.failed[item] == "No safe place to remove it from.")
+        #expect(box.exists("Library/Caches/com.vendor.Agent/data"))
+    }
+
+    @Test func aStickyOrPlainFolderStillWorks() throws {
+        for mode: mode_t in [0o1777, 0o755] {
+            let (box, roots, item) = try system()
+            #expect(chmod(box.path + "/Library/Caches", mode) == 0)
+            defer { _ = chmod(box.path + "/Library/Caches", 0o755) }
+            let report = SystemCleanRules.remove([item], roots: roots)
+            #expect(report.removed == [item], "\(String(mode, radix: 8))")
+            #expect(!box.exists("Library/Caches/com.vendor.Agent") && !box.exists("Library/Caches/.mymole-removing"))
+        }
+    }
+
+    @Test func aRemainderGoesBackThroughTheOpenFolders() throws {
+        let (box, _, item) = try system()
+        var staging = Staging()
+        defer { staging.finish() }
+        let folder = staging.folder(in: box.path + "/Library/Caches")
+        let dir = try #require(folder)
+        let staged = try staging.stage(item, in: dir).get()
+        #expect(!box.exists("Library/Caches/com.vendor.Agent") && FileManager.default.fileExists(atPath: staged + "/data"))
+        #expect(FileManager.default.contents(atPath: staged + Staging.noteSuffix) == Data(item.utf8))
+        #expect(staging.putBack(staged, to: item) == item)
+        #expect(box.exists("Library/Caches/com.vendor.Agent/data") && !FileManager.default.fileExists(atPath: staged + Staging.noteSuffix))
+        staging.finish()
+        #expect(!box.exists("Library/Caches/.mymole-removing"))
+    }
 }
 
 /// Removal that a link inside the tree can't send elsewhere.

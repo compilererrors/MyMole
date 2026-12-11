@@ -164,12 +164,21 @@ public final class SystemSampler: Sendable {
             let now = counters(at: clock())
             // The time of this reading, not a second look at the clock.
             let at = now.at
-            let hardware = s.hardware.flatMap { at.timeIntervalSince(s.hardwareAt) < Self.hardwareFor ? $0 : nil } ?? readers.hardware()
-            if s.hardware != hardware || at.timeIntervalSince(s.hardwareAt) >= Self.hardwareFor { s.hardwareAt = at }
-            s.hardware = hardware
+            let hardwareAge = at.timeIntervalSince(s.hardwareAt)
+            let hardware: SystemSnapshot.Hardware
+            if let cached = s.hardware, hardwareAge >= 0, hardwareAge < Self.hardwareFor {
+                hardware = cached
+            } else {
+                hardware = readers.hardware()
+                s.hardware = hardware
+                s.hardwareAt = at
+            }
             let prev = s.previous!
             s.previous = now
-            let seconds = max(0.001, now.at.timeIntervalSince(prev.at))
+            let seconds = now.at.timeIntervalSince(prev.at)
+            func rate<T: BinaryInteger>(_ bytes: T) -> Double {
+                seconds > 0 ? Double(bytes) / max(0.001, seconds) : 0
+            }
 
             let cpu = cpuReading(from: prev.cores, to: now.cores, includeTopology: true)
 
@@ -177,8 +186,8 @@ public final class SystemSampler: Sendable {
             if let a = prev.disk, let b = now.disk {
                 // A disk detached in between can make a total go down.
                 disk = SystemSnapshot.Throughput(
-                    read: b.read >= a.read ? Double(b.read - a.read) / seconds : 0,
-                    write: b.written >= a.written ? Double(b.written - a.written) / seconds : 0)
+                    read: b.read >= a.read ? rate(b.read - a.read) : 0,
+                    write: b.written >= a.written ? rate(b.written - a.written) : 0)
             }
 
             let network = now.interfaces.values
@@ -188,8 +197,8 @@ public final class SystemSampler: Sendable {
                     let old = prev.interfaces[i.name]
                     return SystemSnapshot.Interface(
                         name: i.name, address: i.address,
-                        received: old.map { Double(i.received &- $0.received) / seconds } ?? 0,
-                        sent: old.map { Double(i.sent &- $0.sent) / seconds } ?? 0)
+                        received: old.map { rate(i.received &- $0.received) } ?? 0,
+                        sent: old.map { rate(i.sent &- $0.sent) } ?? 0)
                 }
 
             return SystemSnapshot(

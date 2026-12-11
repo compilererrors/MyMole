@@ -1,3 +1,4 @@
+import MyMoleDesign
 import ServiceManagement
 import StorageKit
 import SwiftUI
@@ -19,14 +20,16 @@ struct StartupView: View {
     }
 
     var body: some View {
+        let listed = shown
         VStack(spacing: 0) {
-            header
+            header(listed)
             Divider()
-            table
+            table(listed)
         }
-        .dsBottom(showing: !model.chosen.isEmpty) {
+        .dsBottom(showing: !model.chosen.isEmpty, feedback: model.notice?.text) {
             DSActionBar {
-                DSText("\(model.chosen.count.formatted()) chosen", .lead)
+                DSText(String(localized: "\(model.chosen.count.formatted()) chosen")
+                       + DSFilterField.hiddenNote(chosen: model.chosen, shown: Set(listed.map(\.path))), .lead)
             } trailing: {
                 Button("Unchoose All") { model.chosen = [] }
                 Button("Move to Trash…") { confirming = true }
@@ -36,7 +39,7 @@ struct StartupView: View {
             }
         } toast: {
             if let n = model.notice {
-                DSUndoToast(text: n.text, canUndo: n.canUndo, undo: { model.undoTrash() }, dismiss: { model.dismissNotice() })
+                DSUndoToast(text: n.text, canUndo: n.canUndo, undo: { model.undoTrash(run: n.undoRunID) }, dismiss: { model.dismissNotice() })
             }
         }
         .paneToolbar("Startup Items", subtitle: "What starts by itself, and the plug-ins apps added") {
@@ -52,7 +55,7 @@ struct StartupView: View {
         .liveRefresh(every: .seconds(3)) { await model.refreshLive() }
     }
 
-    private var header: some View {
+    private func header(_ listed: [StartupItem]) -> some View {
         DSPaneHeader {
             if show == .jobs {
                 DSMetric(
@@ -62,14 +65,14 @@ struct StartupView: View {
                 DSMetric(plugins.count.formatted(), "\(plugins.count) plug-ins in your Library and the one for every user")
             }
         } actions: {
-            DSControlField("Filter startup items and plug-ins") {
+            DSControlField("Filter startup items and plug-ins", kind: .search) {
                 DSFilterField(String(localized: "Filter by name or program"), text: $query)
                     .frame(minWidth: 180, idealWidth: 280, maxWidth: .infinity)
                     .disabled(model.items.isEmpty)
             }
-            DSControlField("Choose for removal") {
-                Button("Choose Leftovers") { model.chooseLeftovers() }
-                    .disabled(!model.items.contains { $0.programMissing && model.isRemovable($0) })
+            DSControlField("Choose for removal", kind: .selfLabelled) {
+                Button("Choose Leftovers") { model.chooseLeftovers(in: listed) }
+                    .disabled(!listed.contains { $0.programMissing && model.isRemovable($0) })
                     .help("Choose your own agents whose program is gone")
                     .fixedSize()
             }
@@ -77,6 +80,9 @@ struct StartupView: View {
             if model.loading {
                 DSCapsule("Reading", live: true)
                 DSStripButton("Stop", symbol: "stop.fill") { model.stop() }
+            } else if model.canStopMove || model.moveStopping {
+                TrashMoveStatus(progress: model.moveProgress, stopping: model.moveStopping, canStop: model.canStopMove,
+                                id: "startup", stop: model.stopMove)
             } else if let at = model.loadedAt {
                 DSCapsule("Read \(at.formatted(.relative(presentation: .named)))", symbol: "clock")
             }
@@ -124,7 +130,7 @@ struct StartupView: View {
         return search.isEmpty ? list : list.filter { search.matches($0.label, $0.program ?? "") }
     }
 
-    private var table: some View {
+    private func table(_ shown: [StartupItem]) -> some View {
         let byID = Dictionary(model.items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         return FileTable(
             rows: shown.map(row),
@@ -213,4 +219,16 @@ struct StartupView: View {
         if !own.isEmpty { out.append(model.keep.menuEntry(own, keep: model.keepAlways, stop: model.stopKeeping)) }
         return out
     }
+}
+
+extension PaneDescriptor {
+    static let startup = Self(
+        title: { String(localized: "Startup Items") }, symbol: "power", needsDiskAccess: true, hasSearch: true,
+        fileModels: { [$0.startup] }, busy: { $0.startup.loading || $0.startup.trashing },
+        refresh: { app, access in
+            (String(localized: "Reload"), scanBlocker(access, busy: app.startup.loading), { @MainActor in app.startup.load() })
+        },
+        undo: { trashUndo($0.startup) },
+        view: { AnyView(StartupView(model: $0.startup)) }
+    )
 }

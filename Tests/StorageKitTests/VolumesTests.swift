@@ -1,7 +1,8 @@
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
 
 @Suite struct VolumesTests {
     @Test func aDiskKeepsItsOwnHistoryWhateverItsName() {
@@ -9,10 +10,11 @@ import Testing
         let first = Volumes.historyKey(for: "/Volumes/Backup") { _ in (false, "UUID-1") }
         let other = Volumes.historyKey(for: "/Volumes/Backup") { _ in (false, "UUID-2") }
         #expect(first == "/Volumes/Backup#UUID-1" && first != other)
-        // A disk that doesn't say who it is shares with none.
-        let a = Volumes.historyKey(for: "/Volumes/Stick") { _ in (false, nil) }
-        let b = Volumes.historyKey(for: "/Volumes/Stick") { _ in (false, nil) }
-        #expect(a != b && a.hasPrefix("/Volumes/Stick#unknown-"))
+        #expect(Volumes.historyKey(for: "/Volumes/Backup") { _ in (false, "UUID-1") } == first)
+        // A disk that doesn't say who it is keeps no history at all.
+        #expect(Volumes.historyKey(for: "/Volumes/Stick") { _ in (false, nil) } == nil)
+        // One whose identity can't be read keeps its history under its path.
+        #expect(Volumes.historyKey(for: "/synthetic/home") { _ in nil } == "/synthetic/home")
     }
 
     /// A WebDAV share gives no size and 0 for what's free for important use.

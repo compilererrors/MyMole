@@ -2,7 +2,9 @@ import Darwin
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
+@testable import StorageAppRules
 
 @Suite struct LeftoverSearchSafetyTests {
     private let app = AppBundle(path: "/synthetic/Editor.app", name: "Editor", bundleID: "com.example.Editor", version: nil, bytes: 0, fromAppStore: false)

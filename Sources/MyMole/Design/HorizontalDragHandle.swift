@@ -3,26 +3,43 @@ import SwiftUI
 
 /// Native tracking coalesces drawing while dragging. It never replaces the
 /// containing SwiftUI card or forces a layout pass for each pointer event.
-struct HorizontalDragHandle: NSViewRepresentable {
-    let label: String
-    let identifier: String
-    var value = ""
-    var enabled = true
-    var separator = false
-    var onChange: (CGSize) -> Void
-    var onEnd: (CGSize) -> Void
-    var onPress: () -> Void = {}
-    var onCancel: () -> Void = {}
-    var onAdjust: (Int) -> Void
+package struct HorizontalDragHandle: NSViewRepresentable {
+    package let label: String
+    package let identifier: String
+    package var value = ""
+    package var enabled = true
+    package var separator = false
+    package var onChange: (CGSize) -> Void
+    package var onEnd: (CGSize) -> Void
+    package var onPress: () -> Void = {}
+    package var onCancel: () -> Void = {}
+    package var onAdjust: (Int) -> Void
     @Environment(\.palette) private var palette
 
-    func makeNSView(context: Context) -> HorizontalDragHandleView {
+    package init(
+        label: String, identifier: String, value: String = "", enabled: Bool = true, separator: Bool = false,
+        onChange: @escaping (CGSize) -> Void, onEnd: @escaping (CGSize) -> Void,
+        onPress: @escaping () -> Void = {}, onCancel: @escaping () -> Void = {}, onAdjust: @escaping (Int) -> Void
+    ) {
+        self.label = label
+        self.identifier = identifier
+        self.value = value
+        self.enabled = enabled
+        self.separator = separator
+        self.onChange = onChange
+        self.onEnd = onEnd
+        self.onPress = onPress
+        self.onCancel = onCancel
+        self.onAdjust = onAdjust
+    }
+
+    package func makeNSView(context: Context) -> HorizontalDragHandleView {
         let view = HorizontalDragHandleView()
         updateNSView(view, context: context)
         return view
     }
 
-    func updateNSView(_ view: HorizontalDragHandleView, context: Context) {
+    package func updateNSView(_ view: HorizontalDragHandleView, context: Context) {
         if view.configuredLabel != label { view.setAccessibilityLabel(label); view.configuredLabel = label }
         if view.configuredIdentifier != identifier { view.setAccessibilityIdentifier(identifier); view.configuredIdentifier = identifier }
         if view.configuredValue != value { view.setAccessibilityValue(value); view.configuredValue = value }
@@ -43,7 +60,7 @@ struct HorizontalDragHandle: NSViewRepresentable {
         view.onAdjust = onAdjust
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: HorizontalDragHandleView, context: Context) -> CGSize? {
+    package func sizeThatFits(_ proposal: ProposedViewSize, nsView: HorizontalDragHandleView, context: Context) -> CGSize? {
         func bounded(_ value: CGFloat?, fallback: CGFloat) -> CGFloat {
             guard let value, value.isFinite else { return fallback }
             return max(0, value)
@@ -52,19 +69,19 @@ struct HorizontalDragHandle: NSViewRepresentable {
     }
 }
 
-final class HorizontalDragHandleView: NSButton {
-    var configuredLabel: String?
-    var configuredIdentifier: String?
-    var configuredValue: String?
-    var separator = false
-    var separatorColor = NSColor.separatorColor
-    var onChange: (CGSize) -> Void = { _ in }
-    var onEnd: (CGSize) -> Void = { _ in }
-    var onPress: () -> Void = {}
-    var onCancel: () -> Void = {}
-    var onAdjust: (Int) -> Void = { _ in }
+package final class HorizontalDragHandleView: NSButton {
+    package var configuredLabel: String?
+    package var configuredIdentifier: String?
+    package var configuredValue: String?
+    package var separator = false
+    package var separatorColor = NSColor.separatorColor
+    package var onChange: (CGSize) -> Void = { _ in }
+    package var onEnd: (CGSize) -> Void = { _ in }
+    package var onPress: () -> Void = {}
+    package var onCancel: () -> Void = {}
+    package var onAdjust: (Int) -> Void = { _ in }
 
-    init() {
+    package init() {
         super.init(frame: .zero)
         title = ""
         isBordered = false
@@ -75,15 +92,15 @@ final class HorizontalDragHandleView: NSButton {
         setAccessibilityRole(.button)
     }
 
-    required init?(coder: NSCoder) { fatalError() }
-    override var acceptsFirstResponder: Bool { isEnabled }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    package required init?(coder: NSCoder) { fatalError() }
+    package override var acceptsFirstResponder: Bool { isEnabled }
+    package override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    override func resetCursorRects() {
+    package override func resetCursorRects() {
         if isEnabled { addCursorRect(bounds, cursor: .resizeLeftRight) }
     }
 
-    override func draw(_ dirtyRect: NSRect) {
+    package override func draw(_ dirtyRect: NSRect) {
         if separator {
             separatorColor.setFill()
             NSRect(x: bounds.midX, y: 0, width: 1, height: bounds.height).fill()
@@ -92,7 +109,7 @@ final class HorizontalDragHandleView: NSButton {
         }
     }
 
-    override func mouseDown(with event: NSEvent) {
+    package override func mouseDown(with event: NSEvent) {
         guard isEnabled, let window else { return }
         window.makeFirstResponder(self)
         let start = event.locationInWindow
@@ -114,7 +131,7 @@ final class HorizontalDragHandleView: NSButton {
         }
     }
 
-    override func keyDown(with event: NSEvent) {
+    package override func keyDown(with event: NSEvent) {
         guard isEnabled, event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty else {
             super.keyDown(with: event); return
         }
@@ -126,15 +143,15 @@ final class HorizontalDragHandleView: NSButton {
         }
     }
 
-    override func accessibilityPerformPress() -> Bool {
+    package override func accessibilityPerformPress() -> Bool {
         guard isEnabled, !separator else { return false }
         onPress(); return true
     }
-    override func accessibilityPerformIncrement() -> Bool {
+    package override func accessibilityPerformIncrement() -> Bool {
         guard isEnabled else { return false }
         onAdjust(1); return true
     }
-    override func accessibilityPerformDecrement() -> Bool {
+    package override func accessibilityPerformDecrement() -> Bool {
         guard isEnabled else { return false }
         onAdjust(-1); return true
     }

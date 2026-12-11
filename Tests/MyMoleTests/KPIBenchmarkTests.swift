@@ -1,6 +1,12 @@
+import MyMoleDesign
 import AppKit
 import Foundation
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
+@testable import StorageAppRules
+@testable import StorageCleanup
+@testable import StorageProjects
+@testable import StorageDuplicates
 import Synchronization
 import SwiftUI
 import SystemKit
@@ -241,6 +247,26 @@ struct KPIBenchmarkTests {
         var replaced: Folder?
         Self.gate("disk-map.refresh-folder.100k-folders", Self.ms { replaced = tree.replacingSubtree(at: fresh.path, with: fresh) })
         #expect(replaced?.find(path: fresh.path)?.subfolders.isEmpty == true)
+    }
+
+    /// A rescan that read a thousand changed folders puts them all into one
+    /// copy of the map; a copy each would take a thousand times as long.
+    @Test func manyFoldersOfALargeMapGoIntoOneCopy() throws {
+        let tree = Self.map(chains: 1_000, depth: 100, files: 0)
+        var branches: [(target: String, replacement: Folder)] = []
+        for chain in 0..<1_000 {
+            let target = tree.path + "/chain-\(chain)" + (1...(chain % 99 + 1)).map { "/level-\($0)" }.joined()
+            let fresh = Folder(name: (target as NSString).lastPathComponent, parent: nil, rootPath: target)
+            fresh.finish()
+            branches.append((target, fresh))
+        }
+        var replaced: Folder?
+        Self.gate("disk-map.refresh-folders.1k-in-100k", Self.ms { replaced = tree.replacingSubtrees(branches) })
+        let copy = try #require(replaced)
+        #expect(branches.allSatisfy { copy.find(path: $0.target)?.subfolders.isEmpty == true })
+        // What lay below a folder read again is gone from the copy, and still in the map it was made from.
+        let below = branches[7].target + "/level-9"
+        #expect(copy.find(path: below) == nil && tree.find(path: below) != nil)
     }
 
     /// What a rescan does before it reads: the changed folders put onto

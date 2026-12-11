@@ -3,7 +3,8 @@ import Foundation
 import Security
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageAppRules
 
 private final class IdentityCodeFixture: NSObject {}
 
@@ -110,6 +111,59 @@ private final class IdentityCodeFixture: NSObject {}
         #expect(AppFinder.installedNow(in: [folder]) == nil)
         try fixture.put("Applications/Broken.app/Contents/Info.plist", data: Data(repeating: 32, count: 1_048_577))
         #expect(AppIdentity.bundleInfo(atPath: fixture.root.appending(path: "Applications/Broken.app").path) == nil)
+    }
+
+    private func plist(_ id: String) throws -> Data {
+        try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": id, "CFBundleName": "Phone"], format: .xml, options: 0)
+    }
+
+    @Test func aWrappedPhoneAppCountsAsAnOwnerByItsWrappedBundle() throws {
+        let fixture = try Fixture()
+        let folder = fixture.root.appending(path: "Applications").path
+        try fixture.put("Applications/Phone.app/Wrapper/Phone.app/Info.plist", data: plist("com.example.Phone"))
+        try fixture.put("Applications/Phone.app/Wrapper/Phone.app/PlugIns/Widget.appex/Info.plist", data: plist("com.example.Phone.Widget"))
+        let outer = folder + "/Phone.app"
+        try FileManager.default.createSymbolicLink(atPath: outer + "/WrappedBundle", withDestinationPath: "Wrapper/Phone.app")
+        let installed = try #require(AppFinder.installedNow(in: [folder]))
+        #expect(installed.map(\.bundleID) == ["com.example.Phone"])
+        #expect(installed.first?.path == outer && installed.first?.name == "Phone")
+        #expect(AppIdentity.carried(atPath: outer) == ["com.example.Phone.Widget"])
+        let groups = AppIdentity.groupClaims(outer, reader: { $0.hasSuffix("/Wrapper/Phone.app") ? ["group.com.example.Phone"] : [] })
+        #expect(groups == ["group.com.example.Phone"])
+        #expect(Orphans.claimedIDs(of: installed)?.contains("com.example.phone.widget") == true)
+        // The app list and the checks before a removal read Contents only.
+        #expect(AppFinder.metadata(outer)?.bundleID == nil)
+    }
+
+    @Test func aWrappedBundleOutsideTheAppLeavesTheInventoryUnknown() throws {
+        let fixture = try Fixture()
+        let folder = fixture.root.appending(path: "Applications").path
+        try fixture.put("Elsewhere/Phone.app/Info.plist", data: plist("com.example.Phone"))
+        try fixture.put("Applications/Phone.app/Wrapper/Phone.app/Info.plist", data: plist("com.example.Phone"))
+        let link = folder + "/Phone.app/WrappedBundle"
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: fixture.root.appending(path: "Elsewhere/Phone.app").path)
+        #expect(AppFinder.installedNow(in: [folder]) == nil)
+        try FileManager.default.removeItem(atPath: link)
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: "Wrapper/../../../Elsewhere/Phone.app")
+        #expect(AppFinder.installedNow(in: [folder]) == nil)
+        try FileManager.default.removeItem(atPath: link)
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: "Wrapper/Phone.app")
+        #expect(AppFinder.installedNow(in: [folder])?.map(\.bundleID) == ["com.example.Phone"])
+    }
+
+    @Test func aLinkedFolderOfAppsAddsItsAppsAndADanglingOneIsUnknown() throws {
+        let fixture = try Fixture()
+        let folder = fixture.root.appending(path: "Applications").path
+        _ = try fixture.app("Applications/Editor.app", id: "com.example.Editor")
+        _ = try fixture.app("Store/Apps/Tool.app", id: "org.other.Tool")
+        _ = try fixture.app("Store/Apps/Nested/Deeper.app", id: "org.other.Deeper")
+        try fixture.put("Store/notes.txt", data: Data("x".utf8))
+        try FileManager.default.createSymbolicLink(atPath: folder + "/Linked Apps", withDestinationPath: fixture.root.appending(path: "Store/Apps").path)
+        try FileManager.default.createSymbolicLink(atPath: folder + "/Notes", withDestinationPath: fixture.root.appending(path: "Store/notes.txt").path)
+        let installed = try #require(AppFinder.installedNow(in: [folder]))
+        #expect(Set(installed.compactMap(\.bundleID)) == ["com.example.Editor", "org.other.Tool"])
+        try FileManager.default.createSymbolicLink(atPath: folder + "/Gone", withDestinationPath: fixture.root.appending(path: "Missing").path)
+        #expect(AppFinder.installedNow(in: [folder]) == nil)
     }
 
     @Test func linksAndNonRegularMetadataDoNotBecomeOwnerInformation() throws {

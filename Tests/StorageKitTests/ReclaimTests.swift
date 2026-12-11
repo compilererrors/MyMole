@@ -2,7 +2,9 @@ import Darwin
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
+@testable import StorageProjects
 
 /// What removal frees where APFS clones share blocks, with real clones in a
 /// test's own folder and synthetic families.
@@ -353,6 +355,25 @@ import Testing
         #expect((a + b).bytes == copy - sharedC)
         let withC = try #require(Reclaim.file(at: c))
         #expect((a + b + withC).bytes == copy + box.sandbox.allocated("unscanned/c.img") - sharedC)
+    }
+
+    /// A stopped scan leaves the lookup of unread clones with nothing,
+    /// rather than with part of what it would find.
+    @Test func aStoppedLookupOfUnreadClonesFindsNothing() throws {
+        let box = try Box()
+        let mb = 1 << 20
+        try box.sandbox.file("pair/a.img", bytes: 4 * mb)
+        try clone(box.sandbox, "pair/a.img", to: "unscanned/c.img")
+        rewrite(box.sandbox, "unscanned/c.img", at: 0, length: mb)
+        let c = box.path + "/unscanned/c.img"
+        var st = stat()
+        #expect(lstat(c, &st) == 0)
+        SameSizeFiles.indexedForTests.withLock { _ = $0.insert(c) }
+        defer { SameSizeFiles.indexedForTests.withLock { _ = $0.remove(c) } }
+        let lengths = [Int64(st.st_size): Set([Int32(st.st_dev)])]
+        let others = { (path: String) in !path.hasPrefix(box.path + "/") }
+        #expect(SameSizeFiles.holders(lengths: lengths, skip: others, limit: 8).map(\.path) == [c])
+        #expect(SameSizeFiles.holders(lengths: lengths, skip: others, limit: 8, stop: { true }).isEmpty)
     }
 
     @Test func scanningAFolderAgainRecordsItsSharedBlocksOnce() throws {

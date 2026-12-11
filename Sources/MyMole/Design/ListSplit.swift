@@ -6,14 +6,24 @@ import SwiftUI
 /// and the list's width is saved once, when the drag ends. A width kept in
 /// the defaults and written every frame woke every `@AppStorage` in the app
 /// and laid the whole pane out again for each pointer event.
-struct ListSplit<Chart: View, List: View>: NSViewControllerRepresentable {
+package struct ListSplit<Chart: View, List: View>: NSViewControllerRepresentable {
     /// The list's saved width; 0 until the divider is first dragged.
-    @Binding var width: Double
-    @ViewBuilder var chart: () -> Chart
-    @ViewBuilder var list: () -> List
+    @Binding package var width: Double
+    @ViewBuilder package var chart: () -> Chart
+    @ViewBuilder package var list: () -> List
+
+    package init(
+        width: Binding<Double>,
+        @ViewBuilder chart: @escaping () -> Chart,
+        @ViewBuilder list: @escaping () -> List
+    ) {
+        _width = width
+        self.chart = chart
+        self.list = list
+    }
     @Environment(\.palette) private var palette
 
-    func makeNSViewController(context: Context) -> ListSplitController {
+    package func makeNSViewController(context: Context) -> ListSplitController {
         let controller = ListSplitController(chart: AnyView(chart().environment(\.self, context.environment)),
                                              list: AnyView(list().environment(\.self, context.environment)))
         controller.commit = { width = $0 }
@@ -21,7 +31,7 @@ struct ListSplit<Chart: View, List: View>: NSViewControllerRepresentable {
         return controller
     }
 
-    func updateNSViewController(_ controller: ListSplitController, context: Context) {
+    package func updateNSViewController(_ controller: ListSplitController, context: Context) {
         controller.chart.rootView = AnyView(chart().environment(\.self, context.environment))
         controller.list.rootView = AnyView(list().environment(\.self, context.environment))
         controller.commit = { width = $0 }
@@ -29,37 +39,37 @@ struct ListSplit<Chart: View, List: View>: NSViewControllerRepresentable {
         controller.style(accent: palette.accentText.ns, separator: palette.separator.ns, enabled: context.environment.isEnabled)
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, nsViewController: ListSplitController, context: Context) -> CGSize? {
+    package func sizeThatFits(_ proposal: ProposedViewSize, nsViewController: ListSplitController, context: Context) -> CGSize? {
         CGSize(width: proposal.width.flatMap { $0.isFinite ? max(0, $0) : nil } ?? 1_000,
                height: proposal.height.flatMap { $0.isFinite ? max(0, $0) : nil } ?? 600)
     }
 }
 
-final class ListSplitController: NSViewController {
-    let chart: NSHostingController<AnyView>
-    let list: NSHostingController<AnyView>
-    let handle = HorizontalDragHandleView()
-    var commit: (Double) -> Void = { _ in }
+package final class ListSplitController: NSViewController {
+    package let chart: NSHostingController<AnyView>
+    package let list: NSHostingController<AnyView>
+    package let handle = HorizontalDragHandleView()
+    package var commit: (Double) -> Void = { _ in }
     /// The width as saved; a drag shows `live` until it ends.
-    var saved: Double = 0 { didSet { if live == nil { arrange() } } }
+    package var saved: Double = 0 { didSet { if live == nil { arrange() } } }
     private var live: CGFloat?
     private var start: CGFloat?
 
-    init(chart: AnyView, list: AnyView) {
+    package init(chart: AnyView, list: AnyView) {
         self.chart = NSHostingController(rootView: chart)
         self.list = NSHostingController(rootView: list)
         super.init(nibName: nil, bundle: nil)
     }
 
-    required init?(coder: NSCoder) { fatalError() }
+    package required init?(coder: NSCoder) { fatalError() }
 
-    override func loadView() {
+    package override func loadView() {
         let container = ArrangingView()
         container.arrange = { [weak self] in self?.arrange() }
         view = container
     }
 
-    override func viewDidLoad() {
+    package override func viewDidLoad() {
         super.viewDidLoad()
         // The split owns the frames; SwiftUI never measures either pane for it.
         chart.sizingOptions = []
@@ -79,7 +89,7 @@ final class ListSplitController: NSViewController {
         handle.onAdjust = { [weak self] direction in self?.adjust(direction) }
     }
 
-    func style(accent: NSColor, separator: NSColor, enabled: Bool) {
+    package func style(accent: NSColor, separator: NSColor, enabled: Bool) {
         if handle.contentTintColor != accent { handle.contentTintColor = accent }
         if handle.separatorColor != separator { handle.separatorColor = separator; handle.needsDisplay = true }
         if handle.isEnabled != enabled {
@@ -88,13 +98,22 @@ final class ListSplitController: NSViewController {
         }
     }
 
+    /// The list's width: as saved, kept between the narrowest readable list
+    /// and the narrowest chart; nil (never dragged) is 44 % of the pane.
+    package static func listWidth(saved: Double, total: CGFloat) -> CGFloat {
+        let narrowest = DS.Size.inspectorWidth
+        let widest = max(narrowest, total - DS.Size.chartMinWidth - DS.Size.splitHandle)
+        let wanted = saved > 0 ? CGFloat(saved) : min(max(narrowest, total * 0.44), 500)
+        return min(max(wanted, narrowest), widest)
+    }
+
     private var total: CGFloat { view.bounds.width }
-    private var shown: CGFloat { live ?? StorageView.listWidth(saved: saved, total: total) }
+    private var shown: CGFloat { live ?? Self.listWidth(saved: saved, total: total) }
 
     private func drag(_ dx: CGFloat) {
-        let from = start ?? StorageView.listWidth(saved: saved, total: total)
+        let from = start ?? Self.listWidth(saved: saved, total: total)
         start = from
-        live = StorageView.listWidth(saved: Double(from - dx), total: total)
+        live = Self.listWidth(saved: Double(from - dx), total: total)
         arrange()
     }
 
@@ -113,7 +132,7 @@ final class ListSplitController: NSViewController {
     }
 
     private func adjust(_ direction: Int) {
-        let next = Double(StorageView.listWidth(saved: Double(shown + CGFloat(direction) * 40), total: total))
+        let next = Double(Self.listWidth(saved: Double(shown + CGFloat(direction) * 40), total: total))
         saved = next
         commit(next)
     }
@@ -148,11 +167,16 @@ private final class ArrangingView: NSView {
 /// never measures the content to answer: the split view beside it asks for
 /// the pane's minimum on every frame of a divider drag or window resize,
 /// and measuring a whole pane each time was most of that frame.
-struct PaneFrame: Layout {
-    let minWidth: CGFloat
-    let minHeight: CGFloat
+package struct PaneFrame: Layout {
+    package let minWidth: CGFloat
+    package let minHeight: CGFloat
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    package init(minWidth: CGFloat, minHeight: CGFloat) {
+        self.minWidth = minWidth
+        self.minHeight = minHeight
+    }
+
+    package func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         func side(_ offered: CGFloat?, _ least: CGFloat) -> CGFloat {
             guard let offered else { return least }
             return offered.isFinite ? max(least, offered) : offered
@@ -160,16 +184,16 @@ struct PaneFrame: Layout {
         return CGSize(width: side(proposal.width, minWidth), height: side(proposal.height, minHeight))
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    package func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         for subview in subviews { subview.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size)) }
     }
 
     // No alignment guides: the default asks the content for its own, which
     // lays the whole pane out again.
-    func explicitAlignment(of guide: HorizontalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
+    package func explicitAlignment(of guide: HorizontalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
                            subviews: Subviews, cache: inout ()) -> CGFloat? { nil }
 
-    func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
+    package func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
                            subviews: Subviews, cache: inout ()) -> CGFloat? { nil }
 }
 
@@ -178,22 +202,22 @@ struct PaneFrame: Layout {
 /// answers by measuring its choices again, on every frame of a resize.
 /// For content that is aligned by its edges or centre, never by a text
 /// baseline, the result is the same.
-struct AlignmentBarrier: Layout {
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+package struct AlignmentBarrier: Layout {
+    package func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         subviews.first?.sizeThatFits(proposal) ?? .zero
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    package func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         for subview in subviews { subview.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size)) }
     }
 
-    func explicitAlignment(of guide: HorizontalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
+    package func explicitAlignment(of guide: HorizontalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
                            subviews: Subviews, cache: inout ()) -> CGFloat? { nil }
 
-    func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
+    package func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
                            subviews: Subviews, cache: inout ()) -> CGFloat? { nil }
 }
 
 extension View {
-    func withoutAlignmentGuides() -> some View { AlignmentBarrier { self } }
+    package func withoutAlignmentGuides() -> some View { AlignmentBarrier { self } }
 }

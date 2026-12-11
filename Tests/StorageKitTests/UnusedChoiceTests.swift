@@ -2,7 +2,8 @@ import Foundation
 import Synchronization
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
 
 /// Choose Unused on synthetic paths, with Spotlight's answer given by the test.
 @Suite struct UnusedChoiceTests {

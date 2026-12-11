@@ -1,7 +1,8 @@
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
 
 @Suite struct SearchQueryTests {
     private let now = Date(timeIntervalSinceReferenceDate: 800_000_000)

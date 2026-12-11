@@ -49,12 +49,42 @@ import Testing
         }
     }
 
-    @Test func onlyTheActiveNonSystemUserIsAccepted() {
-        #expect(HelperServiceIdentity.acceptsUser(501, consoleUID: 501))
-        #expect(!HelperServiceIdentity.acceptsUser(0, consoleUID: 0))
-        #expect(!HelperServiceIdentity.acceptsUser(500, consoleUID: 500))
-        #expect(!HelperServiceIdentity.acceptsUser(501, consoleUID: 502))
-        #expect(!HelperServiceIdentity.acceptsUser(501, consoleUID: nil))
+    /// Without the service macOS would ask anyone but an administrator for an
+    /// administrator's password, so only an administrator at the console is served.
+    @Test func onlyTheActiveNonSystemAdministratorIsAccepted() {
+        let administrator: (uid_t) -> Bool = { _ in true }
+        #expect(HelperServiceIdentity.acceptsUser(501, consoleUID: 501, isAdministrator: administrator))
+        #expect(!HelperServiceIdentity.acceptsUser(501, consoleUID: 501, isAdministrator: { _ in false }))
+        #expect(!HelperServiceIdentity.acceptsUser(501, consoleUID: 502, isAdministrator: administrator))
+        #expect(!HelperServiceIdentity.acceptsUser(500, consoleUID: 500, isAdministrator: administrator))
+        #expect(!HelperServiceIdentity.acceptsUser(0, consoleUID: 0, isAdministrator: administrator))
+        #expect(!HelperServiceIdentity.acceptsUser(501, consoleUID: nil, isAdministrator: administrator))
+        // The membership is asked for the connecting user, not someone else.
+        #expect(HelperServiceIdentity.acceptsUser(502, consoleUID: 502, isAdministrator: { $0 == 502 }))
+        #expect(!HelperServiceIdentity.acceptsUser(501, consoleUID: 501, isAdministrator: { $0 == 502 }))
+    }
+
+    @Test func aUserWithNoAccountIsNoAdministrator() {
+        #expect(!HelperServiceIdentity.isAdministrator(2_000_000_123))
+    }
+
+    /// A request from an updated app lets an old service end, so launchd starts
+    /// the bundled copy; anything unreadable keeps the plain refusal.
+    @Test func onlyARequestNamingAnotherVersionIsFromAnotherVersion() {
+        func encoded(_ json: String) -> String { Data(json.utf8).base64EncodedString() }
+        let current = PrivilegedTool.argument(for: .init(request: .removeSystem(paths: [], keep: [])))
+        #expect(!HelperServiceIdentity.isFromAnotherVersion(current))
+        let old = PrivilegedTool.argument(for: .init(version: "0", request: .removeSystem(paths: [], keep: [])))
+        #expect(HelperServiceIdentity.isFromAnotherVersion(old))
+        let newer = encoded(#"{"version":"999","request":{"somethingNew":{"detail":1}}}"#)
+        #expect(!HelperServiceIdentity.acceptsRequest(newer, uid: 501))
+        #expect(HelperServiceIdentity.isFromAnotherVersion(newer))
+        #expect(!HelperServiceIdentity.isFromAnotherVersion("garbage"))
+        #expect(!HelperServiceIdentity.isFromAnotherVersion(String(repeating: "A", count: 1_048_577)))
+        let oversized = encoded(#"{"version":"0","pad":""# + String(repeating: "A", count: 1_048_576) + #""}"#)
+        #expect(!HelperServiceIdentity.isFromAnotherVersion(oversized))
+        #expect(!HelperServiceIdentity.isFromAnotherVersion(encoded(#"{"request":{}}"#)))
+        #expect(!HelperServiceIdentity.isFromAnotherVersion(encoded(#"{"version":999}"#)))
     }
 
     @Test func appMovesAreBoundToTheAuthenticatedUser() {

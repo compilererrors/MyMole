@@ -1,7 +1,8 @@
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageAppRules
 
 /// Which leftovers start chosen, by how they're tied to the app and what
 /// they hold. Synthetic folders of the test's own; nothing is moved.

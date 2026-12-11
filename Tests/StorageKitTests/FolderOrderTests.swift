@@ -1,7 +1,8 @@
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
 
 /// A finished folder keeps its folders largest first through every change
 /// the map can go through, so the charts can take them in that order and

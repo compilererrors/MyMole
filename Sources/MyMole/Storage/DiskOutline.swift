@@ -1,3 +1,4 @@
+import MyMoleDesign
 import AppKit
 import Observation
 import Quartz
@@ -206,7 +207,8 @@ struct DiskOutline: NSViewRepresentable {
             outline.configureRows(height: DS.Table.row)
             outline.indentationPerLevel = DS.Table.indent
             refreshVisible(appearance: true)
-            outline.updateScrollableWidth()
+            // The inset style's margins come and go with density: Name gives way again.
+            outline.fitFlexibleColumn(FileColumn.name.rawValue)
             restore(anchor)
         }
 
@@ -553,7 +555,7 @@ struct DiskOutline: NSViewRepresentable {
                 guard let node = known[path] else { return nil }
                 let row = outline.row(forItem: node)
                 return row >= 0 ? row : nil
-            })
+            }.sorted())
             guard wanted != outline.selectedRowIndexes else { return }
             syncing = true
             outline.selectRowIndexes(wanted, byExtendingSelection: false)
@@ -768,6 +770,11 @@ struct DiskOutline: NSViewRepresentable {
 final class DiskOutlineView: NSOutlineView, LinedTable, UserColumnTable {
     var lineGeometry: LineGeometry?
 
+    override func viewWillDraw() {
+        prepareRowLines()
+        super.viewWillDraw()
+    }
+
     var defaultHiddenColumns = Set<String>()
     var columnViewport: ColumnViewport?
     var sizeOutOfView = false
@@ -815,7 +822,7 @@ final class DiskOutlineView: NSOutlineView, LinedTable, UserColumnTable {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
+        guard tracking == nil else { return }
         let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self)
         addTrackingArea(area)
         tracking = area

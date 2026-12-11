@@ -1,7 +1,8 @@
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
 
 /// Which programs have a file open, on a file of the test's own.
 @Suite struct OpenFilesTests {

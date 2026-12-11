@@ -138,7 +138,7 @@ targets=()
 # Run every supported product present so an older layout cannot hide a newer one.
 combined="$bin/MyMolePackageTests.xctest/Contents/MacOS/MyMolePackageTests"
 [ ! -x "$combined" ] || targets+=(MyMolePackageTests)
-for dir in Tests/*/; do
+for dir in Tests/*Tests/; do
   target=$(basename "$dir")
   bundle="$bin/$target.xctest/Contents/MacOS/$target"
   if [ -x "$bundle" ]; then

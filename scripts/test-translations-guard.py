@@ -74,6 +74,34 @@ check("an English plural that fits", {"%lld runs": {"localizations": {"en": {
 check("an English plural on a missing argument", {"%lld runs": {"localizations": {"en": {
     "stringUnit": {"state": "translated", "value": "%#@n@"},
     "substitutions": {"n": {"argNum": 2, "formatSpecifier": "lld", **plural("%arg run", "%arg runs")}}}}}}, 1)
+
+
+def counted_phrase(language, translation):
+    """"%lld runs", which English gives plural forms, in one other language."""
+    english = {"stringUnit": {"state": "new", "value": "%#@n@"},
+               "substitutions": {"n": {"argNum": 1, "formatSpecifier": "lld", **plural("%arg run", "%arg runs")}}}
+    return {"%lld runs": {"localizations": {"en": english, language: translation}}}
+
+
+def forms(**cases):
+    return {"stringUnit": {"state": "translated", "value": "%#@n@"},
+            "substitutions": {"n": {"argNum": 1, "formatSpecifier": "lld",
+                                    "variations": {"plural": {c: unit(v) for c, v in cases.items()}}}}}
+
+
+check("a count with all of Polish's forms", counted_phrase("pl", forms(
+    one="%arg przebieg", few="%arg przebiegi", many="%arg przebiegów", other="%arg przebiegów")), 0)
+check("a count with only English's forms in Polish", counted_phrase("pl", forms(
+    one="%arg przebieg", other="%arg przebiegów")), 1)
+check("a count as a plain text in Polish", counted_phrase("pl", unit("%lld przebiegów")), 1)
+check("a count as a plain text in Turkish", counted_phrase("tr", unit("%lld çalıştırma")), 1)
+check("a count with Turkish's forms", counted_phrase("tr", forms(one="%arg çalıştırma", other="%arg çalıştırma")), 0)
+check("a plural form Turkish doesn't use", counted_phrase("tr", forms(
+    one="%arg çalıştırma", few="%arg çalıştırma", other="%arg çalıştırma")), 1)
+check("a count as a plain text in a language with one form", counted_phrase("vi", unit("%lld lần chạy")), 0)
+check("French may add its million form", counted_phrase("fr", forms(
+    one="%arg exécution", many="%arg d’exécutions", other="%arg exécutions")), 0)
+check("a language without known plural forms", counted_phrase("xx", unit("%lld runs")), 1)
 check("the to-do list names every missing phrase", phrases(**{"Stop": {}, "Go": {}}), 1, options=["--missing", "sv"],
       output=['"Go"\tmissing', '"Stop"\tmissing'])
 check("the to-do list is empty for a complete language", phrases(), 0, options=["--missing", "sv"], output=[])

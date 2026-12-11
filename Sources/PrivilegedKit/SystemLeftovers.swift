@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
-import StorageKit
+import StorageCore
+import StorageAppRules
 
 /// What an app left outside your Library, in places only root may change:
 /// its system-wide data and settings, its launchd jobs and privileged
@@ -166,7 +167,7 @@ public enum SystemLeftovers {
     /// A real file or folder, plainly written, with no link from the base on.
     static func isReal(_ path: String, base: String) -> Bool {
         guard Trasher.isPlainPath(path), Trasher.noLinksBetween(base.isEmpty ? "/" : base, and: path),
-              (path as NSString).lastPathComponent != Staging.containerName else { return false }
+              (path as NSString).lastPathComponent.compare(Staging.containerName, options: .caseInsensitive) != .orderedSame else { return false }
         var st = stat()
         return lstat(path, &st) == 0 && (st.st_mode & S_IFMT == S_IFDIR || st.st_mode & S_IFMT == S_IFREG)
     }
@@ -252,32 +253,51 @@ public enum SystemLeftovers {
 
         // The installer's record of this app alone, and what only it installed.
         guard !app.path.isEmpty, let receipts = InstallerReceipts.all(base: base) else { return out }
+        // Each record's file list is read at most once per request, and not
+        // at all to find the app's record when the file never names the app.
+        var lists: [String: [String]?] = [:]
+        func list(_ r: InstallerReceipts.Receipt) -> [String]? {
+            if let known = lists[r.id] { return known }
+            let read = InstallerReceipts.installed(r)
+            lists[r.id] = read
+            return read
+        }
         var tied: [InstallerReceipts.Receipt] = []
         var untied: [InstallerReceipts.Receipt] = []
+        let appName = (app.path as NSString).lastPathComponent
         for r in receipts {
-            if InstallerReceipts.installsOnly(r, app: app.path) { tied.append(r) } else { untied.append(r) }
+            if InstallerReceipts.mayList(r, anyOf: [appName]), let paths = list(r), InstallerReceipts.installsOnly(paths, app: app.path) {
+                tied.append(r)
+            } else {
+                untied.append(r)
+            }
         }
         // What other records installed; unknown when one can't be read.
+        let parts = Set(jobFolders + componentFolders)
         var claimed: Set<String>?? = .none
         func claimedElsewhere() -> Set<String>? {
             if case .some(let known) = claimed { return known }
+            // Only a record whose file names one of the parts can have
+            // installed it; the others aren't read.
+            let names = Set(tied.flatMap { r in
+                (list(r) ?? []).filter { parts.contains(($0 as NSString).deletingLastPathComponent) }.map { ($0 as NSString).lastPathComponent }
+            })
             var all = Set<String>()
             var complete = true
-            for r in untied {
-                guard let paths = InstallerReceipts.installed(r) else { complete = false; break }
+            for r in untied where InstallerReceipts.mayList(r, anyOf: names.sorted()) {
+                guard let paths = list(r) else { complete = false; break }
                 all.formUnion(paths.map { $0.lowercased() })
             }
             claimed = .some(complete ? all : nil)
             return complete ? all : nil
         }
-        let parts = Set(jobFolders + componentFolders)
         // The record's tie is read once per request: its two files go one
         // after the other, and the other apps are checked again for each.
         for r in tied {
             for file in [r.bom, r.plist] {
                 add(Extra(path: file, place: InstallerReceipts.folder, kind: .record, why: .record, label: { _ in false }, free: { _ in true }))
             }
-            for installed in InstallerReceipts.installed(r) ?? [] where parts.contains((installed as NSString).deletingLastPathComponent) {
+            for installed in list(r) ?? [] where parts.contains((installed as NSString).deletingLastPathComponent) {
                 guard let elsewhere = claimedElsewhere(), !elsewhere.contains(installed.lowercased()) else { continue }
                 let folder = (installed as NSString).deletingLastPathComponent
                 let stemName = stem(installed)
@@ -294,7 +314,8 @@ public enum SystemLeftovers {
         guard Trasher.isPlainPath(path) else { return nil }
         let parent = (path as NSString).deletingLastPathComponent
         let name = (path as NSString).lastPathComponent
-        guard let place = places.first(where: { base + $0.folder == parent }), name != Staging.containerName,
+        guard let place = places.first(where: { base + $0.folder == parent }),
+            name.compare(Staging.containerName, options: .caseInsensitive) != .orderedSame,
             ids.filter(isUsable).contains(where: { matches(name, id: $0, rule: place.rule) }),
             size(path) != nil
         else { return nil }
@@ -322,6 +343,10 @@ public enum SystemLeftovers {
     static let ownerBudget = 100_000
     /// Folders whose contents are code of their own, never holding installed apps.
     static let bundleExtensions: Set<String> = ["framework", "bundle", "plugin", "kext", "driver", "xpc", "appex", "component", "vst", "vst3", "systemextension"]
+    /// Apple's own folders in Application Support that aren't named
+    /// "com.apple.…". ApplePushService is root's alone: read as the user,
+    /// it would leave the map unknown on every Mac.
+    static let appleSupport: Set<String> = ["Apple", "ApplePushService"]
 
     /// Every installed app under /Applications, each user's Applications
     /// folder and /Library/Application Support, a few folders deep. Nil when
@@ -345,6 +370,9 @@ public enum SystemLeftovers {
         var support = stat()
         if lstat(base + ownerSupport, &support) == 0, support.st_mode & S_IFMT == S_IFDIR { roots.append((base + ownerSupport, false)) }
         var owners: [Owner] = []
+        // Where each app really is, and the links out of app bundles.
+        var reals: [String] = []
+        var linksOut: [(from: String, to: String)] = []
         var budget = ownerBudget
         func walk(_ dir: String, depth: Int, strict: Bool, top: Bool) -> Bool {
             guard let inside = names(dir) else { return false }
@@ -352,11 +380,12 @@ public enum SystemLeftovers {
             guard budget >= 0 else { return false }
             for name in inside {
                 let path = dir + "/" + name
-                if top && !strict && (name.hasPrefix(".") || name == "Apple" || name.lowercased().hasPrefix("com.apple.")) { continue }
+                if top && !strict && (name.hasPrefix(".") || appleSupport.contains(name) || name.lowercased().hasPrefix("com.apple.")) { continue }
                 var st = stat()
                 guard lstat(path, &st) == 0 else { return false }
                 let isLink = st.st_mode & S_IFMT == S_IFLNK
                 if name.lowercased().hasSuffix(".app") {
+                    if isLink && strict && top && isSystemAppLink(path, base: base) { continue }
                     guard !isLink, st.st_mode & S_IFMT == S_IFDIR else { return false }
                     let plist = path + "/Contents/Info.plist"
                     var info = stat()
@@ -364,8 +393,10 @@ public enum SystemLeftovers {
                     if lstat(plist, &info) != 0 && errno == ENOENT { continue }
                     guard info.st_mode & S_IFMT == S_IFREG, Trasher.noLinksBetween(path, and: path + "/Contents"),
                           let id = AppIdentity.bundleInfo(atPath: path)?["CFBundleIdentifier"] as? String, AppLeftovers.isWellFormed(id),
-                          let carried = AppIdentity.carried(atPath: path) else { return false }
-                    owners.append(Owner(path: String(path.dropFirst(base.count)), ids: Set([id.lowercased()] + carried.map { $0.lowercased() })))
+                          let read = AppIdentity.carriedAndLinksOut(atPath: path), let real = Trasher.realPath(path) else { return false }
+                    owners.append(Owner(path: String(path.dropFirst(base.count)), ids: Set([id.lowercased()] + read.ids.map { $0.lowercased() })))
+                    reals.append(real)
+                    linksOut += read.linksOut.map { (real, $0) }
                     continue
                 }
                 // A link in the Applications folders could hide an app; elsewhere it's not followed.
@@ -382,7 +413,29 @@ public enum SystemLeftovers {
         for root in roots {
             guard walk(root.path, depth: 0, strict: root.strict, top: true) else { return nil }
         }
+        // A link out of an app's bundle (one app's plug-ins kept in a sibling
+        // app) is known only when it leads into a folder another app this map
+        // has read keeps identities in, so they are in the map. Anywhere else,
+        // what it leads to could be anyone's and unread, and the map is unknown.
+        for link in linksOut {
+            guard reals.contains(where: { app in
+                app != link.from && AppIdentity.identityFolders.contains { f in
+                    link.to == app + "/" + f || link.to.hasPrefix(app + "/" + f + "/")
+                }
+            }) else { return nil }
+        }
         return owners
+    }
+
+    /// A link macOS itself puts in /Applications to one of its own apps on
+    /// the system volume (Safari): Apple's, so it owns nothing a vendor left.
+    /// A link anywhere else, or to the data volume, still leaves the map unknown.
+    static func isSystemAppLink(_ path: String, base: String) -> Bool {
+        guard let real = Trasher.realPath(path), let root = base.isEmpty ? "" : Trasher.realPath(base) else { return false }
+        let system = root + "/System/"
+        guard real.hasPrefix(system), !real.hasPrefix(system + "Volumes/Data/"),
+              let id = AppIdentity.bundleInfo(atPath: real)?["CFBundleIdentifier"] as? String else { return false }
+        return id.lowercased().hasPrefix("com.apple.")
     }
 
     /// The IDs a request may name: the app's own, and others in the app's

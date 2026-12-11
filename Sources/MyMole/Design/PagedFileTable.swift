@@ -1,5 +1,5 @@
 import AppKit
-import StorageKit
+import StorageCore
 import SwiftUI
 
 /// The file table for a result kept on disk (`SpillTable`), used once a
@@ -9,30 +9,58 @@ import SwiftUI
 /// and replace the order once done; a newer request supersedes an older one,
 /// so a stale order is never shown. Cells, rows, lines and menus are
 /// `FileTable`'s own.
-struct PagedFileTable: NSViewRepresentable {
-    let table: SpillTable
-    var columns: [FileColumn]
-    var hiddenByDefault: Set<FileColumn> = []
-    var autosave: String
+package struct PagedFileTable: NSViewRepresentable {
+    package let table: SpillTable
+    package var columns: [FileColumn]
+    package var hiddenByDefault: Set<FileColumn> = []
+    package var autosave: String
     /// What the rows are filtered with; a change orders the table again.
-    var filterKey: AnyHashable
-    var keep: @Sendable (SpillTable.Row) -> Bool
-    @Binding var selection: Set<String>
+    package var filterKey: AnyHashable
+    package var keep: @Sendable (SpillTable.Row) -> Bool
+    @Binding package var selection: Set<String>
     /// Marked paths; nil hides the checkboxes.
-    var marks: Set<String>?
-    var onToggleMark: (SpillTable.Row) -> Void = { _ in }
-    var onOpen: ([String]) -> Void = { _ in }
-    var menu: ([String]) -> [TableMenuEntry] = { FileActions.inspectionMenu($0) }
+    package var marks: Set<String>?
+    package var onToggleMark: (SpillTable.Row) -> Void = { _ in }
+    package var onOpen: ([String]) -> Void = { _ in }
+    package var menu: ([String]) -> [TableMenuEntry] = { FileActions.inspectionMenu($0) }
     /// The rows shown now, in order, once an ordering is done.
-    var onOrdered: ([UInt32]) -> Void = { _ in }
+    package var onOrdered: ([UInt32]) -> Void = { _ in }
 
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    package init(
+        table: SpillTable,
+        columns: [FileColumn],
+        hiddenByDefault: Set<FileColumn> = [],
+        autosave: String,
+        filterKey: AnyHashable,
+        keep: @escaping @Sendable (SpillTable.Row) -> Bool,
+        selection: Binding<Set<String>>,
+        marks: Set<String>? = nil,
+        onToggleMark: @escaping (SpillTable.Row) -> Void = { _ in },
+        onOpen: @escaping ([String]) -> Void = { _ in },
+        menu: @escaping ([String]) -> [TableMenuEntry] = { FileActions.inspectionMenu($0) },
+        onOrdered: @escaping ([UInt32]) -> Void = { _ in }
+    ) {
+        self.table = table
+        self.columns = columns
+        self.hiddenByDefault = hiddenByDefault
+        self.autosave = autosave
+        self.filterKey = filterKey
+        self.keep = keep
+        _selection = selection
+        self.marks = marks
+        self.onToggleMark = onToggleMark
+        self.onOpen = onOpen
+        self.menu = menu
+        self.onOrdered = onOrdered
+    }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
+    package func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    package func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
         NativeListViewport.size(proposal)
     }
 
-    func makeNSView(context: Context) -> NSScrollView {
+    package func makeNSView(context: Context) -> NSScrollView {
         let view = NSTableView()
         HoverHelpTracker.install(on: view)
         view.style = DS.Table.style
@@ -69,26 +97,37 @@ struct PagedFileTable: NSViewRepresentable {
         return scroll
     }
 
-    func updateNSView(_ scroll: NSScrollView, context: Context) {
+    package func updateNSView(_ scroll: NSScrollView, context: Context) {
         let c = context.coordinator
         let changed = c.parent.table !== table || c.parent.filterKey != filterKey
         let marksChanged = c.parent.marks != marks
         c.parent = self
         if changed { c.reorder() }
-        if marksChanged { c.view?.reloadData(forRowIndexes: c.visibleRows, columnIndexes: IndexSet(integer: 0)) }
+        // The tick boxes are in the Name column, wherever the user has dragged it.
+        if marksChanged, let view = c.view {
+            let name = view.column(withIdentifier: NSUserInterfaceItemIdentifier(FileColumn.name.rawValue))
+            if name >= 0 { view.reloadData(forRowIndexes: c.visibleRows, columnIndexes: IndexSet(integer: name)) }
+        }
     }
 
-    @MainActor final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
-        var parent: PagedFileTable
-        weak var view: NSTableView?
-        private(set) var order: [UInt32] = []
+    @MainActor package final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
+        package var parent: PagedFileTable
+        package weak var view: NSTableView?
+        package private(set) var order: [UInt32] = []
+        /// The table `order` was made for. A new table is handed over before
+        /// its order is in; until then rows are read from the one on screen.
+        private var orderedTable: SpillTable?
         private var generation = 0
         private var job: Task<Void, Never>?
+        private var selectionRead = 0
+        private var selectionJob: Task<Void, Never>?
         private var syncing = false
+        /// Up to this many selected rows are read where the selection changes; more are read off the main thread.
+        package static let inlineSelection = 2_000
 
-        init(_ parent: PagedFileTable) { self.parent = parent }
+        package init(_ parent: PagedFileTable) { self.parent = parent }
 
-        var visibleRows: IndexSet {
+        package var visibleRows: IndexSet {
             guard let view else { return [] }
             let r = view.rows(in: view.visibleRect)
             return IndexSet(integersIn: r.location ..< r.location + r.length)
@@ -96,7 +135,7 @@ struct PagedFileTable: NSViewRepresentable {
 
         /// Orders the table again for the current sort and filter. The
         /// selection is carried over by path, found while ordering.
-        func reorder() {
+        package func reorder() {
             generation += 1
             let run = generation
             job?.cancel()
@@ -113,23 +152,30 @@ struct PagedFileTable: NSViewRepresentable {
                 default: .size
                 }
             job = Task { [weak self] in
-                let result = await Task.detached(priority: .userInitiated) { () -> ([UInt32], IndexSet)? in
+                let work = Task.detached(priority: .userInitiated) { () -> ([UInt32], IndexSet)? in
                     guard let order = table.ordered(by: sortOrder, ascending: ascending, keep: keep, stop: { Task.isCancelled }) else { return nil }
                     guard !selected.isEmpty else { return (order, []) }
-                    var rows = IndexSet()
-                    for (i, n) in order.enumerated() {
+                    // Read in the table's own order, so each of its pages is read once.
+                    var found: [Int] = []
+                    for i in order.indices.sorted(by: { order[$0] < order[$1] }) {
                         if Task.isCancelled { return nil }
-                        if let row = table.row(at: Int(n)), selected.contains(row.path) { rows.insert(i) }
+                        if let row = table.row(at: Int(order[i])), selected.contains(row.path) {
+                            found.append(i)
+                            if found.count == selected.count { break }
+                        }
                     }
-                    return (order, rows)
-                }.value
+                    return (order, IndexSet(found.sorted()))
+                }
+                // A newer ordering stops this one, rather than letting both run to the end.
+                let result = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
                 guard let self, run == generation, let (order, rows) = result else { return }
-                install(order, selecting: rows)
+                install(order, of: table, selecting: rows)
             }
         }
 
-        private func install(_ order: [UInt32], selecting rows: IndexSet) {
+        private func install(_ order: [UInt32], of table: SpillTable, selecting rows: IndexSet) {
             self.order = order
+            orderedTable = table
             guard let view else { return }
             syncing = true
             view.reloadData()
@@ -138,9 +184,20 @@ struct PagedFileTable: NSViewRepresentable {
             parent.onOrdered(order)
         }
 
-        func row(_ index: Int) -> SpillTable.Row? {
-            guard index >= 0, index < order.count else { return nil }
-            return parent.table.row(at: Int(order[index]))
+        package func row(_ index: Int) -> SpillTable.Row? {
+            guard index >= 0, index < order.count, let table = orderedTable else { return nil }
+            return table.row(at: Int(order[index]))
+        }
+
+        /// The paths of many rows, read in the table's own order so each page is read once.
+        nonisolated private static func paths(of numbers: [UInt32], in table: SpillTable, stop: () -> Bool = { false }) -> [String]? {
+            var out: [String] = []
+            out.reserveCapacity(numbers.count)
+            for n in numbers.sorted() {
+                if stop() { return nil }
+                if let row = table.row(at: Int(n)) { out.append(row.path) }
+            }
+            return out
         }
 
         private func fileRow(_ r: SpillTable.Row) -> FileRow {
@@ -149,9 +206,9 @@ struct PagedFileTable: NSViewRepresentable {
                     symbol: r.isFolder ? "folder.fill" : r.kind.symbol)
         }
 
-        func numberOfRows(in tableView: NSTableView) -> Int { order.count }
+        package func numberOfRows(in tableView: NSTableView) -> Int { order.count }
 
-        func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        package func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
             guard let id = tableColumn?.identifier, let col = FileColumn(rawValue: id.rawValue), let spilled = self.row(row) else { return nil }
             let r = fileRow(spilled)
             if col == .name {
@@ -166,17 +223,32 @@ struct PagedFileTable: NSViewRepresentable {
             return cell
         }
 
-        func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { LinedRowView.make(in: tableView) }
+        package func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { LinedRowView.make(in: tableView) }
 
-        func tableView(_ tableView: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) { reorder() }
+        package func tableView(_ tableView: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) { reorder() }
 
-        func tableViewSelectionDidChange(_ notification: Notification) {
-            guard !syncing, let view else { return }
-            let ids = Set(view.selectedRowIndexes.compactMap { row($0)?.path })
-            if ids != parent.selection { parent.selection = ids }
+        package func tableViewSelectionDidChange(_ notification: Notification) {
+            guard !syncing, let view, let table = orderedTable else { return }
+            let numbers = view.selectedRowIndexes.compactMap { $0 < order.count ? order[$0] : nil }
+            selectionRead += 1
+            let read = selectionRead
+            selectionJob?.cancel()
+            guard numbers.count > Self.inlineSelection else {
+                let ids = Set(numbers.compactMap { table.row(at: Int($0))?.path })
+                if ids != parent.selection { parent.selection = ids }
+                return
+            }
+            // Select All in a list of a million rows reads a million rows: off the main thread.
+            selectionJob = Task { [weak self] in
+                let work = Task.detached(priority: .userInitiated) { Self.paths(of: numbers, in: table, stop: { Task.isCancelled }) }
+                let found = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+                guard let self, read == selectionRead, let found else { return }
+                let ids = Set(found)
+                if ids != parent.selection { parent.selection = ids }
+            }
         }
 
-        @objc func doubleClicked() {
+        @objc package func doubleClicked() {
             guard let view, let r = row(view.clickedRow) else { return }
             parent.onOpen([r.path])
         }
@@ -185,10 +257,12 @@ struct PagedFileTable: NSViewRepresentable {
         private func targets(clicked: Int) -> [String] {
             guard let view else { return [] }
             if clicked >= 0, !view.selectedRowIndexes.contains(clicked) { return row(clicked).map { [$0.path] } ?? [] }
-            return view.selectedRowIndexes.compactMap { row($0)?.path }
+            let selected = view.selectedRowIndexes
+            guard selected.count > Self.inlineSelection, let table = orderedTable else { return selected.compactMap { row($0)?.path } }
+            return Self.paths(of: selected.compactMap { $0 < order.count ? order[$0] : nil }, in: table) ?? []
         }
 
-        func menuNeedsUpdate(_ menu: NSMenu) {
+        package func menuNeedsUpdate(_ menu: NSMenu) {
             menu.removeAllItems()
             guard let view else { return }
             add(parent.menu(targets(clicked: view.clickedRow)), to: menu)

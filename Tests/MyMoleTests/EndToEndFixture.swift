@@ -1,4 +1,5 @@
 #if DEBUG
+import TestSupport
 import CryptoKit
 import Darwin
 import Foundation

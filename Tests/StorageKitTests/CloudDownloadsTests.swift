@@ -2,7 +2,8 @@ import Foundation
 import Synchronization
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCleanup
 
 /// iCloud downloads, with iCloud's answers and its eviction stood in for:
 /// only a file that is downloaded and uploaded in full is offered or removed.

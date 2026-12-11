@@ -4,14 +4,14 @@ import SwiftUI
 /// The lines between a table's rows and columns, chosen in Settings. Lines
 /// tell the rows apart, so the stripes go; without lines, file lists keep
 /// the system's stripes.
-enum TableLines: String, CaseIterable, Identifiable {
+package enum TableLines: String, CaseIterable, Identifiable {
     case none, rows, grid
 
-    static let key = "appearance.tableLines"
-    static let standard = TableLines.grid
+    package static let key = "appearance.tableLines"
+    package static let standard = TableLines.grid
 
-    var id: String { rawValue }
-    var title: String {
+    package var id: String { rawValue }
+    package var title: String {
         switch self {
         case .none: String(localized: "None")
         case .rows: String(localized: "Rows")
@@ -26,14 +26,14 @@ private struct TableLinesKey: EnvironmentKey {
 
 extension EnvironmentValues {
     /// Set once at the root; a change redraws the tables' rows, nothing is made again.
-    var tableLines: TableLines {
+    package var tableLines: TableLines {
         get { self[TableLinesKey.self] }
         set { self[TableLinesKey.self] = newValue }
     }
 }
 
 /// A table whose rows draw its lines (`LinedRowView`).
-@MainActor protocol LinedTable: NSTableView {
+@MainActor package protocol LinedTable: NSTableView {
     var lines: TableLines { get set }
     var lineColor: NSColor { get set }
     /// Where the lines run, kept while the columns stay where they are.
@@ -44,36 +44,43 @@ extension EnvironmentValues {
 /// column's start to the last one's end, and a grid's column lines. `key`
 /// is where every column ends; a column resized, moved or hidden moves an
 /// end, and the geometry is worked out again.
-struct LineGeometry: Equatable {
-    var key: [CGFloat] = []
-    let left: CGFloat
-    let right: CGFloat
-    let columns: [CGFloat]
+package struct LineGeometry: Equatable {
+    package var key: [CGFloat] = []
+    package let left: CGFloat
+    package let right: CGFloat
+    package let columns: [CGFloat]
+
+    package init(key: [CGFloat] = [], left: CGFloat, right: CGFloat, columns: [CGFloat]) {
+        self.key = key
+        self.left = left
+        self.right = right
+        self.columns = columns
+    }
 }
 
 /// A row that draws its table's lines: a hairline under it and, in a grid,
 /// one after every column but the last. They span the columns, not the
 /// margins of an inset table. A selected row draws none, and the row above
 /// it leaves out its hairline, so a selection keeps clean edges.
-final class LinedRowView: NSTableRowView {
+package final class LinedRowView: NSTableRowView {
     private static let id = NSUserInterfaceItemIdentifier("row")
 
     /// A row of `table`, reused when one is spare.
-    static func make(in table: NSTableView) -> LinedRowView {
+    package static func make(in table: NSTableView) -> LinedRowView {
         if let row = table.makeView(withIdentifier: id, owner: nil) as? LinedRowView { return row }
         let row = LinedRowView()
         row.identifier = id
         return row
     }
 
-    override var isNextRowSelected: Bool {
+    package override var isNextRowSelected: Bool {
         didSet { if isNextRowSelected != oldValue { needsDisplay = true } }
     }
 
-    override func drawBackground(in dirtyRect: NSRect) {
+    package override func drawBackground(in dirtyRect: NSRect) {
         super.drawBackground(in: dirtyRect)
         guard let table = superview as? LinedTable, table.lines != .none, !isSelected,
-              let lines = table.currentLineGeometry else { return }
+              let lines = table.lineGeometry ?? table.currentLineGeometry else { return }
         // Worked out once per column layout, not by every row on every frame.
         let left = lines.left - frame.minX
         let right = lines.right - frame.minX
@@ -88,10 +95,16 @@ final class LinedRowView: NSTableRowView {
 }
 
 extension LinedTable {
+    /// AppKit calls the table before displaying its row subtree. Check the
+    /// columns here once so every row can draw from the same geometry.
+    package func prepareRowLines() {
+        if lines != .none { _ = currentLineGeometry }
+    }
+
     /// The lines' geometry, worked out again only when a column moved. A grid's column lines run along the last
     /// point of every shown column but the last, where the header draws
     /// its own dividers.
-    var currentLineGeometry: LineGeometry? {
+    package var currentLineGeometry: LineGeometry? {
         let count = numberOfColumns
         var key: [CGFloat] = []
         key.reserveCapacity(count)
@@ -99,7 +112,10 @@ extension LinedTable {
         if let lineGeometry, lineGeometry.key == key { return lineGeometry }
         let columns = tableColumns
         let shown = columns.indices.filter { !columns[$0].isHidden }
-        guard let first = shown.first, let last = shown.last else { return nil }
+        guard let first = shown.first, let last = shown.last else {
+            lineGeometry = nil
+            return nil
+        }
         var geometry = LineGeometry(left: rect(ofColumn: first).minX, right: rect(ofColumn: last).maxX,
                                     columns: shown.dropLast().map { rect(ofColumn: $0).maxX.rounded(.down) - 1 })
         geometry.key = key
@@ -107,11 +123,11 @@ extension LinedTable {
         return geometry
     }
 
-    var columnLines: [CGFloat] { currentLineGeometry?.columns ?? [] }
+    package var columnLines: [CGFloat] { currentLineGeometry?.columns ?? [] }
 
     /// A grid's column lines across the margin an inset table leaves above
     /// its first row, so they reach the header.
-    func drawColumnLinesAboveRows(in clip: NSRect) {
+    package func drawColumnLinesAboveRows(in clip: NSRect) {
         guard lines == .grid, numberOfRows > 0 else { return }
         let top = rect(ofRow: 0).minY
         guard top > 0, clip.minY < top else { return }
@@ -125,7 +141,7 @@ extension NSTableView {
     /// with its row stripes when `stripes` and no lines are drawn, or a
     /// themed family's workspace colour. Columns stand further apart in a
     /// grid, so text keeps clear of the line between them.
-    func apply(_ palette: Palette, lines: TableLines, stripes: Bool) {
+    package func apply(_ palette: Palette, lines: TableLines, stripes: Bool) {
         let native = palette.family == .native
         let alternating = stripes && native && lines == .none
         if usesAlternatingRowBackgroundColors != alternating { usesAlternatingRowBackgroundColors = alternating }

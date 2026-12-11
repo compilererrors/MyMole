@@ -1,3 +1,4 @@
+import MyMoleDesign
 import AppKit
 import StorageKit
 import SwiftUI
@@ -75,14 +76,21 @@ struct DevToolsSheet: View {
         }
         .accessory {
             HStack(spacing: DS.Space.sm) {
-                Button("Refresh") { Task { await model.load() } }
-                    .disabled(!model.canChangeChoices)
-                    .accessibilityIdentifier("devtools.refresh")
-                Button(model.allRemovableChosen ? String(localized: "Uncheck All Listed") : String(localized: "Check All Listed")) {
-                    model.toggleAllChoices()
+                if model.removing {
+                    // Close stays off while a removal runs; Stop ends it instead.
+                    Button(model.stopping ? "Stopping…" : "Stop") { model.stop() }
+                        .disabled(!model.canStop)
+                        .accessibilityIdentifier("devtools.stop")
+                } else {
+                    Button("Refresh") { Task { await model.load() } }
+                        .disabled(!model.canChangeChoices)
+                        .accessibilityIdentifier("devtools.refresh")
+                    Button(model.allRemovableChosen ? String(localized: "Uncheck All Listed") : String(localized: "Check All Listed")) {
+                        model.toggleAllChoices()
+                    }
+                    .disabled(!model.canChangeChoices || !model.hasRemovableItems)
+                    .accessibilityIdentifier("devtools.checkAll")
                 }
-                .disabled(!model.canChangeChoices || !model.hasRemovableItems)
-                .accessibilityIdentifier("devtools.checkAll")
             }
             .fixedSize()
         }
@@ -108,7 +116,7 @@ struct DevToolsSheet: View {
     }
 
     private var hasNotes: Bool {
-        let report = model.report.map { !$0.failed.isEmpty || !$0.refused.isEmpty } ?? false
+        let report = model.report.map { !$0.failed.isEmpty || !$0.refused.isEmpty || $0.wasStopped } ?? false
         return report || Edition.current.isSandboxed || !(model.listing?.notes ?? []).isEmpty
     }
 
@@ -116,8 +124,10 @@ struct DevToolsSheet: View {
     @ViewBuilder private var notes: some View {
         if hasNotes {
             VStack(alignment: .leading, spacing: DS.Space.xs) {
-                if let report = model.report, !report.failed.isEmpty || !report.refused.isEmpty {
-                    DSNotice(.warning, reportText(report))
+                if let report = model.report, !report.failed.isEmpty || !report.refused.isEmpty || report.wasStopped {
+                    DSNotice(report.failed.isEmpty && report.refused.isEmpty && report.interrupted.isEmpty ? .info : .warning,
+                             reportText(report))
+                        .accessibilityIdentifier("devtools.report")
                 }
                 if Edition.current.isSandboxed {
                     DSText("The App Store edition lists items from developer tools. The direct edition can also remove them.", .metadata)
@@ -133,7 +143,13 @@ struct DevToolsSheet: View {
 
     @ViewBuilder private func footerStatus(chosen: [DevTools.Item], size: Int64) -> some View {
         if model.removing {
-            Label { DSText("Removing…", .lead) } icon: { PulseDot() }
+            HStack(spacing: DS.Space.md) {
+                Label { DSText(model.stopping ? "Stopping…" : "Removing…", .lead, lines: 1) } icon: { PulseDot() }
+                if let progress = model.removalProgress {
+                    DSItemProgress(done: progress.done, total: progress.total)
+                        .accessibilityIdentifier("devtools.progress")
+                }
+            }
         } else if model.loading, model.listing != nil {
             Label { DSText("Asking each tool what it keeps…", .lead) } icon: { PulseDot() }
         } else {
@@ -242,6 +258,11 @@ struct DevToolsSheet: View {
 
     private func reportText(_ r: DevTools.Report) -> String {
         var parts: [String] = []
+        if r.wasStopped {
+            let total = r.removed.count + r.refused.count + r.failed.count + r.stopped.count + r.interrupted.count
+            parts.append(String(localized: "Stopped after removing \(r.removed.count) of \(total) items. The rest stayed."))
+            if !r.interrupted.isEmpty { parts.append(String(localized: "The one being removed when you stopped may be partly removed.")) }
+        }
         if !r.refused.isEmpty { parts.append(String(localized: "\(r.refused.count) changed since the list was read and stayed.")) }
         if !r.failed.isEmpty { parts.append(String(localized: "\(r.failed.count) couldn't be removed: \(r.failed.values.sorted().prefix(2).joined(separator: "; "))")) }
         return parts.joined(separator: " ")

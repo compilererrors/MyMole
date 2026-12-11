@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
-import StorageKit
+import StorageCore
+import StorageAppRules
 import SystemConfiguration
 
 /// One administrator-approved app move. No arbitrary destination, recursive
@@ -274,9 +275,11 @@ public enum ApplicationTrash {
         staged = false
         // Directory inference depends on whether the move already happened.
         // Keep the serialized receipt identical for the move and its restore.
+        // The moved bundle's identity (a rename keeps it) lets an ordinary
+        // Undo refuse anything else that later takes its place in the Trash.
         let original = URL(fileURLWithPath: request.path, isDirectory: true)
         let trashed = URL(fileURLWithPath: context.home + "/.Trash/" + request.trashName, isDirectory: true)
-        return Receipt(request: request, record: TrashRecord(original: original, trashed: trashed))
+        return Receipt(request: request, record: TrashRecord(original: original, trashed: trashed, trashedIdentity: request.identity))
     }
 
     static func directory(_ path: String) throws -> Int32 {

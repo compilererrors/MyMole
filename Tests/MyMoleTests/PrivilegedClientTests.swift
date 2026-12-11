@@ -57,6 +57,7 @@ import Testing
     @Test func aRunMyMoleStoppedWaitingOnIsNeverCalledStopped() {
         for code in [CommandRunner.timedOut, CommandRunner.stopUnverified] {
             #expect(throws: PrivilegedClient.Failure.outcomeUnknown) { try PrivilegedClient.interpret(code: code, output: "") }
+            #expect(throws: PrivilegedClient.Failure.outcomeUnknown) { try PrivilegedClient.interpret(code: code, output: "(-128)") }
         }
         #expect(!PrivilegedClient.Failure.unknownText.contains("was stopped"))
     }
@@ -137,11 +138,12 @@ import Testing
     }
 
     #if !APPSTORE
-    @Test func theScriptQuotesEverythingItHandsTheShell() {
+    @Test func theScriptQuotesEverythingItHandsTheShell() throws {
         let tool = #"/Apps/My "Mole".app/Contents/MacOS/MyMoleHelper"#
-        let script = PrivilegedClient.script(tool: tool, argument: "QUJD", prompt: #"Say "hi" \ now"#)
+        let files = try #require(PrivilegedClient.ApprovedFiles(digests: ["MyMoleHelper": String(repeating: "a", count: 64)], language: "en"))
+        let script = PrivilegedClient.script(tool: tool, argument: "QUJD", files: files, prompt: #"Say "hi" \ now"#)
         // Each value is an AppleScript string, then made shell-safe with quoted form.
-        #expect(script.hasPrefix(#"do shell script (quoted form of "/Apps/My \"Mole\".app/Contents/MacOS/MyMoleHelper")"#))
+        #expect(script.contains(#"(quoted form of "/Apps/My \"Mole\".app/Contents/MacOS/MyMoleHelper")"#))
         #expect(script.contains(#"(quoted form of "QUJD")"#))
         #expect(script.contains(#"with prompt "Say \"hi\" \\ now""#))
         #expect(script.hasSuffix("with administrator privileges without altering line endings"))
@@ -187,13 +189,29 @@ import Testing
 
 #if !APPSTORE
 @Suite struct PrivilegedToolTrustTests {
-    @Test func aDistributedCopyRunsOnlyAToolSignedAsItsOwn() throws {
-        let identity = try #require(HelperServiceIdentity(appID: "example.synthetic.app", teamID: "ABCDE12345"))
-        // This source file stands in for a tool that isn't signed at all.
-        #expect(!PrivilegedClient.toolIsTrusted(#filePath, identity: identity))
-        #expect(!PrivilegedClient.toolIsTrusted(#filePath + ".missing", identity: identity))
-        // A development build has no distribution signature to hold the tool to.
-        #expect(PrivilegedClient.toolIsTrusted(#filePath, identity: nil))
+    @Test func theSignedManifestSelectsOnlyTheRequestedLanguage() throws {
+        let tool = String(repeating: "a", count: 64)
+        let strings = String(repeating: "b", count: 64)
+        let plurals = String(repeating: "c", count: 64)
+        let manifest = ["MyMoleHelper": tool, "sv.lproj/Localizable.strings": strings,
+                        "sv.lproj/Localizable.stringsdict": plurals, "en.lproj/Localizable.stringsdict": plurals]
+        let swedish = try #require(PrivilegedClient.ApprovedFiles(digests: manifest, language: "sv"))
+        #expect(swedish.tool == tool && swedish.strings == strings && swedish.plurals == plurals)
+        let english = try #require(PrivilegedClient.ApprovedFiles(digests: manifest, language: "en"))
+        #expect(english.strings.isEmpty && english.plurals == plurals)
+        for language in ["", "../sv", "sv/en", String(repeating: "a", count: 33)] {
+            #expect(PrivilegedClient.ApprovedFiles(digests: manifest, language: language) == nil)
+        }
+        for key in ["MyMoleHelper", "sv.lproj/Localizable.strings", "sv.lproj/Localizable.stringsdict"] {
+            var invalid = manifest
+            invalid[key] = "invalid"
+            #expect(PrivilegedClient.ApprovedFiles(digests: invalid, language: "sv") == nil)
+        }
+    }
+
+    @Test func onlyTheHelperInTheRunningBundleCanRequestApproval() {
+        #expect(PrivilegedClient.approvedFiles(for: #filePath) == nil)
+        #expect(PrivilegedClient.approvedFiles(for: #filePath + ".missing") == nil)
     }
 }
 #endif

@@ -1,7 +1,9 @@
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
+@testable import StorageCleanup
 
 /// Local AI models from synthetic manifests and caches in a home folder of
 /// the test's own: shared layers stay with the models that use them, a

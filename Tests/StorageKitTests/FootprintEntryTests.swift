@@ -1,7 +1,8 @@
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageProjects
 
 @Suite struct FootprintEntryTests {
     @Test func savedEntriesFromBeforeDirectoryHintsStillDecode() throws {

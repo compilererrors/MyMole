@@ -1,6 +1,8 @@
+import MyMoleDesign
 import AppKit
 import StorageKit
-import SwiftUI
+import Observation
+import Synchronization
 
 /// State of the Projects pane: every project's footprint, what grew since
 /// the last scan, what's chosen for the Trash, and what the last move can
@@ -26,12 +28,7 @@ final class ProjectsModel {
         var cutoff: Date? { self == .any ? nil : Date().addingTimeInterval(-Double(rawValue) * 86_400) }
     }
 
-    struct Notice: Equatable {
-        let text: String
-        let canUndo: Bool
-        /// Shown until it's closed, so what it says can be read.
-        var stays = false
-    }
+    typealias Notice = TrashNotice
 
     /// An entry with what it belongs to, for totals and undo. A part is a
     /// folder or file inside an entry, chosen on its own.
@@ -43,14 +40,25 @@ final class ProjectsModel {
     }
 
     private(set) var footprints: [ProjectFootprint] = [] {
-        didSet { choiceIndex = nil }
+        didSet {
+            choiceIndex = nil
+            totalsCache = nil
+            dashboardRevision &+= 1
+        }
     }
+    private(set) var dashboardRevision: UInt64 = 0
     private(set) var scanning = false
     private(set) var measuredCount = 0
     /// When the shown result was complete; nil before the first full scan.
     private(set) var scannedAt: Date?
     private(set) var history: [String: [ProjectStore.Sample]] = [:]
-    private(set) var notice: Notice?
+    private let removal = TrashFlow<Run>()
+    var moveStopping: Bool { removal.moveStopping }
+    var moveProgress: (done: Int, total: Int)? { removal.moveProgress }
+    var canStopMove: Bool { trashing && removal.canStopMove }
+    /// Ends the move before its next item. What already moved can be undone.
+    func stopMove() { removal.stopMove() }
+    var notice: Notice? { removal.notice }
     /// The user's corrections: folders to clean that MyMole missed, and
     /// things it offers that must never be cleaned.
     private(set) var rules = ProjectRules()
@@ -60,7 +68,10 @@ final class ProjectsModel {
     /// Set when the saved rules couldn't be read: nothing is moved, and the
     /// file isn't saved over, until they can be.
     private(set) var rulesError: Problem?
-    private(set) var trashing = false
+    private(set) var trashing: Bool {
+        get { removal.isRunning }
+        set { removal.isRunning = newValue }
+    }
     /// Projects being measured again after their rules changed.
     private(set) var rescanning = Set<String>()
 
@@ -78,7 +89,9 @@ final class ProjectsModel {
     }
     var folderFocus: FolderFocus?
     private(set) var refreshingContents: FolderFocus?
-    @ObservationIgnored private(set) var contentsRefreshJob: Task<Void, Never>?
+    @ObservationIgnored private(set) var contentsRefreshJob: Task<Void, Never>? {
+        didSet { fileScans.track(contentsRefreshJob) }
+    }
     @ObservationIgnored private var contentsRefreshProgress: ScanProgress?
     @ObservationIgnored private var contentsRefreshOwner: UUID?
     @ObservationIgnored var scanContentsForRefresh: @Sendable (String, ScanProgress, Int, FileKind?) -> ScanResult = {
@@ -134,7 +147,27 @@ final class ProjectsModel {
     @ObservationIgnored var loadingContents: [String: UUID] = [:]
     @ObservationIgnored var contentsOrder: [String] = []
     @ObservationIgnored var contentsVersions: [String: Int] = [:]
-    @ObservationIgnored var readContents: @Sendable (String, Int) -> Folder = { StorageScanner.scan(path: $0, workers: $1).root }
+    /// How long the checks made before a move stay good while it waits for
+    /// its turn among the panes' moves; tests shorten it.
+    @ObservationIgnored var checksStayFreshFor: Duration = .seconds(2)
+    /// The stops of entries being measured and of chosen parts being
+    /// measured, so a change to the entry or Stop ends their walk.
+    @ObservationIgnored var contentsProgress: [String: ScanProgress] = [:]
+    @ObservationIgnored var partProgress: [String: ScanProgress] = [:]
+    /// Measures what's inside an entry; nil once the progress is cancelled.
+    @ObservationIgnored var readContentsStopping: @Sendable (String, Int, ScanProgress) -> Folder? = { path, workers, progress in
+        let r = StorageScanner.scan(path: path, progress: progress, workers: workers)
+        return r.cancelled ? nil : r.root
+    }
+    /// The same for tests, which answer with a tree of their own; theirs doesn't stop.
+    var readContents: @Sendable (String, Int) -> Folder {
+        get {
+            let read = readContentsStopping
+            // A progress nobody cancels: the measure always comes back.
+            return { read($0, $1, ScanProgress()) ?? StorageScanner.scan(path: $0, workers: $1).root }
+        }
+        set { readContentsStopping = { path, workers, _ in newValue(path, workers) } }
+    }
 
     private var progress: ScanProgress?
     /// The running scan was started ahead of need, not by the user.
@@ -148,28 +181,12 @@ final class ProjectsModel {
         var needsScan: Bool
     }
 
-    private var shelf = UndoShelf<Run>()
-    /// The move an Undo works on: one History asked for, or else the latest.
-    private var target: UUID?
-    private var undone: Run? { target.flatMap(shelf.run) ?? shelf.latest }
-    private var undoRecords: [TrashRecord] {
-        get { undone?.records ?? [] }
-        set { if let id = undone?.id { shelf.update(id) { $0.records = newValue } } }
-    }
-    private var undoEntries: [Chosen] {
-        get { undone?.entries ?? [] }
-        set { if let id = undone?.id { shelf.update(id) { $0.entries = newValue } } }
-    }
-    private var undoNeedsScan: Bool {
-        get { undone?.needsScan ?? false }
-        set { if let id = undone?.id { shelf.update(id) { $0.needsScan = newValue } } }
-    }
     /// The history record of the move Undo would put back.
-    var undoLogID: UUID? { undone?.id }
+    var undoLogID: UUID? { removal.latestID }
     /// Something from the last move can still be put back, and nothing else runs.
-    var canUndo: Bool { !undoRecords.isEmpty && !trashing }
+    var canUndo: Bool { removal.canUndo() }
     /// Whether the move of this history record can still be put back.
-    func canUndo(run id: UUID) -> Bool { !(shelf.run(id)?.records.isEmpty ?? true) && !trashing }
+    func canUndo(run id: UUID) -> Bool { removal.canUndo(id) }
     private var scannedThisLaunch = false
 
     /// Where results, history and rules are saved, the searched folders,
@@ -270,7 +287,10 @@ final class ProjectsModel {
 
     /// The running scan, so launch work can wait for it before starting the
     /// next heavy job.
-    private(set) var scanJob: Task<Void, Never>?
+    let fileScans = FileScanJobs()
+    private(set) var scanJob: Task<Void, Never>? {
+        didSet { fileScans.track(scanJob) }
+    }
 
     /// Once per launch, unless the last complete result is still fresh: the
     /// pane opens on the last result and refreshes. `background` is for a
@@ -312,6 +332,8 @@ final class ProjectsModel {
         // Projects walks every project folder, so even a scan someone waits
         // on stays a step below the other panes.
         let list = listProjects
+        // Measured projects reach the list on the app's clock, in order, not one redraw each.
+        let measuredBatch = InOrderBatch<ProjectFootprint> { [weak self] done in self?.measured(done, run: p) }
         scanJob = Task.detached(priority: level.priority(background: true)) { [weak self] in
             // The walk blocks until it's done: on a thread of its own, not one of the shared task threads.
             let all = await ScanBudget.onOwnThread {
@@ -320,9 +342,7 @@ final class ProjectsModel {
                     { found in
                         DispatchQueue.main.async { MainActor.assumeIsolated { self?.found(found, run: p) } }
                     },
-                    { done in
-                        DispatchQueue.main.async { MainActor.assumeIsolated { self?.measured(done, run: p) } }
-                    })
+                    { done in measuredBatch.send(done) })
             }
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.finished(all, run: p) } }
         }
@@ -345,13 +365,17 @@ final class ProjectsModel {
         scannedThisLaunch = false
     }
 
+    /// Stops every walk of the pane: the scan, rescans, a folder refresh,
+    /// and the measuring of opened entries and chosen parts. What was shown stays.
     func stop() {
+        scanWhenRestored = nil
         progress?.cancel()
         cancelContentsRefresh()
         rescanTasks.values.forEach { $0.cancel() }
         rescanTasks = [:]
         rescanJobs = [:]
         rescanning = []
+        stopReadingContents()
     }
 
     func refreshCurrent() {
@@ -436,6 +460,7 @@ final class ProjectsModel {
             partInfo = partInfo.filter { !touching($0.key) }
             partSizes += 1
             prune()
+            forgetSavedResult()
             old.releaseLater()
         }
     }
@@ -452,8 +477,9 @@ final class ProjectsModel {
 
     /// The projects are known: keep what the last scan measured inside each
     /// folder until it's measured again, with the outside data fresh.
+    /// A stopped run shows nothing of what it found: the list stays as it was.
     private func found(_ found: [ProjectFootprint], run: ScanProgress) {
-        guard run === progress else { return }
+        guard run === progress, !run.isCancelled else { return }
         let old = Dictionary(footprints.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         footprints = found.map { f in
             guard let o = old[f.id] else { return f }
@@ -463,11 +489,24 @@ final class ProjectsModel {
         prune()
     }
 
-    private func measured(_ f: ProjectFootprint, run: ScanProgress) {
-        guard run === progress, let i = footprints.firstIndex(where: { $0.id == f.id }) else { return }
-        dropContents(touching: footprints[i].items.flatMap(\.entries).map(\.path))
-        footprints[i] = f
-        measuredCount += 1
+    /// Projects measured since the last delivery, in the order measured. A
+    /// stopped run's never land: a measure cut short holds no inside data.
+    private func measured(_ batch: [ProjectFootprint], run: ScanProgress) {
+        guard run === progress, !run.isCancelled else { return }
+        var updated = footprints
+        let position = Dictionary(updated.indices.map { (updated[$0].id, $0) }, uniquingKeysWith: { a, _ in a })
+        var replaced: [String] = []
+        var count = 0
+        for f in batch {
+            guard let i = position[f.id] else { continue }
+            replaced += updated[i].items.flatMap(\.entries).map(\.path)
+            updated[i] = f
+            count += 1
+        }
+        guard count > 0 else { return }
+        dropContents(touching: replaced)
+        footprints = updated
+        measuredCount += count
         prune()
     }
 
@@ -487,12 +526,23 @@ final class ProjectsModel {
         let base = base
         saveGeneration += 1
         let generation = saveGeneration
-        Task {
-            let history = await withCheckedContinuation { cont in
-                Self.saves.async { cont.resume(returning: ProjectStore.save(listing, roots: roots, base: base)) }
+        // In order with every other saved result, so a quit, a clear or
+        // self-removal waits for it and it never lands after them.
+        StoreWrites.submit { [weak self] in
+            let history = ProjectStore.save(listing, roots: roots, base: base)
+            Task { @MainActor in
+                guard let self, generation == self.saveGeneration else { return }
+                self.history = history
             }
-            if generation == saveGeneration { self.history = history }
         }
+    }
+
+    /// The saved last result no longer matches the disk once a move, an
+    /// Undo or a measure of part of the list changed it: the next launch
+    /// scans again instead of showing it. Written in order with the saves.
+    private func forgetSavedResult() {
+        let base = base
+        StoreWrites.submit { ProjectStore.forgetLast(base: base) }
     }
 
     private var saveGeneration = 0
@@ -503,8 +553,6 @@ final class ProjectsModel {
     /// The folders the last scan couldn't read even though they're there:
     /// what's in them isn't listed.
     private(set) var unreadablePlaces: [String] = []
-    /// Saves run one at a time, in the order the scans finished.
-    private static let saves = DispatchQueue(label: "mymole.projects-save", qos: .utility)
 
     /// Chosen paths and selected rows that no longer exist.
     private func prune() {
@@ -521,20 +569,63 @@ final class ProjectsModel {
     /// Change of the project's total over about the last day, and since when.
     func growth(_ id: String) -> (bytes: Int64, since: Date)? { ProjectStore.growth(history[id] ?? []) }
 
-    var totalBytes: Int64 { footprints.reduce(0) { $0 + $1.bytes } }
-    var freeableBytes: Int64 { footprints.reduce(Reclaim()) { $0 + $1.removableReclaim }.bytes }
-    var outsideBytes: Int64 { footprints.reduce(0) { $0 + $1.outsideBytes } }
-
-    func count(_ heat: Heat) -> Int { footprints.filter { Heat($0.lastActivity) == heat }.count }
-
-    /// Every heat's count in one pass over the projects.
-    func heatCounts() -> [Heat: Int] {
-        var counts: [Heat: Int] = [:]
-        for f in footprints { counts[Heat(f.lastActivity), default: 0] += 1 }
-        return counts
+    /// One project's sums, as the list shows them.
+    struct ProjectFacts {
+        let bytes: Int64
+        let removableBytes: Int64
+        let lastActivity: Date
     }
 
-    func bytes(_ category: FootprintCategory) -> Int64 { footprints.reduce(0) { $0 + $1.bytes(category) } }
+    /// Sums over every project, worked out once per change of the
+    /// footprints and read by every redraw and the app's badges.
+    struct Totals {
+        var bytes: Int64 = 0
+        var freeable: Int64 = 0
+        var outside: Int64 = 0
+        var heat: [Heat: Int] = [:]
+        var categories: [FootprintCategory: Int64] = [:]
+        var projects: [String: ProjectFacts] = [:]
+    }
+
+    @ObservationIgnored private var totalsCache: Totals?
+
+    private var totals: Totals {
+        // Read first, so a view asking for a sum redraws when the footprints change.
+        let all = footprints
+        if let totalsCache { return totalsCache }
+        var t = Totals()
+        var freeing = Reclaim()
+        for f in all {
+            let removable = f.removableReclaim
+            freeing.add(removable)
+            let bytes = f.bytes
+            let last = f.lastActivity
+            t.bytes += bytes
+            t.outside += f.outsideBytes
+            t.heat[Heat(last), default: 0] += 1
+            for item in f.items { t.categories[item.category, default: 0] += item.bytes }
+            t.projects[f.id] = ProjectFacts(bytes: bytes, removableBytes: removable.bytes, lastActivity: last)
+        }
+        t.freeable = freeing.bytes
+        totalsCache = t
+        return t
+    }
+
+    var totalBytes: Int64 { totals.bytes }
+    var freeableBytes: Int64 { totals.freeable }
+    var outsideBytes: Int64 { totals.outside }
+
+    func count(_ heat: Heat) -> Int { totals.heat[heat] ?? 0 }
+
+    /// Every heat's count.
+    func heatCounts() -> [Heat: Int] { totals.heat }
+
+    func bytes(_ category: FootprintCategory) -> Int64 { totals.categories[category] ?? 0 }
+
+    /// A project's total, what could go and its last change, as last summed.
+    func facts(_ f: ProjectFootprint) -> ProjectFacts {
+        totals.projects[f.id] ?? ProjectFacts(bytes: f.bytes, removableBytes: f.removableBytes, lastActivity: f.lastActivity)
+    }
 
     // MARK: Choosing
 
@@ -572,7 +663,7 @@ final class ProjectsModel {
     var chosenFrees: Int64 { Self.frees(chosenEntries) }
 
     nonisolated static func frees(_ entries: [Chosen]) -> Int64 {
-        min(entries.reduce(0) { $0 + $1.entry.bytes }, entries.reduce(Reclaim()) { $0 + $1.entry.freeing }.bytes)
+        min(entries.reduce(0) { $0 + $1.entry.bytes }, entries.reduce(into: Reclaim()) { $0.add($1.entry.freeing) }.bytes)
     }
 
     /// The item's entries that the age filter lets through.
@@ -739,7 +830,11 @@ final class ProjectsModel {
     /// Moves the chosen entries to the Trash off the main thread. The rules
     /// are read again from disk first, and a list that can't be read stops
     /// the run. Whatever is kept stays, even inside a chosen folder: the
-    /// folder stays and everything around the kept items goes.
+    /// folder stays and everything around the kept items goes. The rules and
+    /// every pick's check are done before the move takes its turn among the
+    /// panes' moves and Undos, so those don't wait for Git. A move that
+    /// waited longer than `checksStayFreshFor` for its turn checks each
+    /// chosen entry once more as it reaches it.
     func trashChosen() {
         let picked = chosenEntries
         guard !picked.isEmpty, !trashing else { return }
@@ -761,9 +856,15 @@ final class ProjectsModel {
         let backend = trashBackend
         let guardPath = guardPath
         let guardFiles = guardFiles
+        let jobs = jobs
+        // Busy and stoppable from here, without holding the turn yet.
+        let job = jobs.prepare(.moveToTrash)
+        let progress = removal.beginMove(job, total: 0)
         Task {
-            let job = await jobs.begin(.moveToTrash)
-            defer { jobs.end(job) }
+            defer {
+                jobs.end(job)
+                removal.endMove(job)
+            }
             let loaded = await Task.detached(priority: .userInitiated) { () -> Result<(ProjectRules, CleanKeepList), Problem> in
                 let onDisk: ProjectRules
                 do { onDisk = try ProjectStore.loadRules(base: base) }
@@ -787,16 +888,19 @@ final class ProjectsModel {
             var merged = current.merging(onDisk)
             merged.keepPaths.formUnion(deepKeep.paths)
             let guarding = merged
-            let (plan, held, outcome) = await Task.detached(priority: .userInitiated) {
+            let checked = await Task.detached(priority: .userInitiated) { () -> (plan: [String: [String]], held: [String: String])? in
                 // The picks never overlap: one inside another sits in
                 // something the outer one leaves out.
                 var plan: [String: [String]] = [:]
                 var held: [String: String] = [:]
-                // Files are checked together, folders one by one.
+                // Files are checked together, folders one by one; a stop
+                // reaches the next check.
                 for (project, files) in Dictionary(grouping: picks.filter { $0.file && !$0.worktree }, by: \.project) {
+                    if job.isStopped { return nil }
                     held.merge(guardFiles(files.map(\.path), project)) { a, _ in a }
                 }
                 for p in picks {
+                    if job.isStopped { return nil }
                     if held[p.path] != nil { continue }
                     if !p.file || p.worktree, let why = guardPath(p.path, p.project, p.worktree) {
                         held[p.path] = why
@@ -806,12 +910,42 @@ final class ProjectsModel {
                         plan[p.path] = rules.trashPaths(for: p.path)
                     }
                 }
+                return job.isStopped ? nil : (plan, held)
+            }.value
+            // Stopped while checking: nothing moves, and it reads as a move stopped before its items.
+            guard let checked else {
+                applyTrash(TrashOutcome(moved: [], failed: picks.map { ($0.path, TrashPlan.stoppedReason) }), plan: [:], held: [:], picked: picked)
+                return
+            }
+            let (plan, held) = checked
+            removal.setMoveTotal(job, plan.values.reduce(0) { $0 + $1.count })
+            let checkedAt = ContinuousClock.now
+            _ = await jobs.begin(job)
+            // Behind another pane's move the checks have aged: they're made
+            // again, inside the turn. With the turn free they're as fresh as
+            // a check inside it would be, and other panes don't wait for Git.
+            let again = ContinuousClock.now - checkedAt > checksStayFreshFor
+            let outcome = await Task.detached(priority: .userInitiated) {
+                // Each chosen entry's check, run once more as the move
+                // reaches it. A project's files are checked together again.
+                let pickedAs = Dictionary(picks.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
+                let files = Dictionary(grouping: picks.filter { $0.file && !$0.worktree && plan[$0.path] != nil }, by: \.project)
+                let recheck = CheckedOnce { top in
+                    guard let p = pickedAs[top] else { return [top: false] }
+                    guard p.file && !p.worktree else { return [top: guardPath(top, p.project, p.worktree) == nil] }
+                    let siblings = (files[p.project] ?? []).map(\.path)
+                    let held = guardFiles(siblings, p.project)
+                    return Dictionary(siblings.map { ($0, held[$0] == nil) }, uniquingKeysWith: { a, _ in a })
+                }
                 // Each planned path goes only while it's still inside its chosen
-                // folder with no link on the way, and the rules as they are now keep none of it.
+                // folder with no link on the way, its entry still passes the
+                // check, and the rules as they are now keep none of it.
                 let owner = Dictionary(plan.flatMap { top, paths in paths.map { ($0, top) } }, uniquingKeysWith: { a, _ in a })
                 let gate = TrashGate(
                     still: { p in
-                        owner[p].map { top in (p == top || p.hasPrefix(top + "/")) && Trasher.noLinksBetween(top, and: p) } ?? false
+                        owner[p].map { top in
+                            (p == top || p.hasPrefix(top + "/")) && Trasher.noLinksBetween(top, and: p) && (!again || recheck.passes(top))
+                        } ?? false
                     },
                     protections: {
                         var read = current.merging(try ProjectStore.loadRules(base: base))
@@ -820,7 +954,7 @@ final class ProjectsModel {
                         let now = read
                         return { now.guards($0) }
                     })
-                return (plan, held, job.moveToTrash(plan.values.flatMap { $0 }, through: gate, backend: backend))
+                return job.moveToTrash(plan.values.flatMap { $0 }, through: gate, backend: backend, progress: progress)
             }.value
             applyTrash(outcome, plan: plan, held: held, picked: picked)
         }
@@ -854,7 +988,8 @@ final class ProjectsModel {
         }
         let record = CleanupRecord(source: CleanupSource.projects.rawValue, items: outcome.moved.count, bytes: freed, failed: outcome.failed.count)
         if !outcome.moved.isEmpty {
-            shelf.add(Run(id: record.id, records: outcome.moved, entries: gone, needsScan: !partly.isEmpty))
+            removal.shelf.add(Run(id: record.id, records: outcome.moved, entries: gone, needsScan: !partly.isEmpty))
+            forgetSavedResult()
         }
         CleanupLog.submit(record, to: logURL)
         var text = outcome.moved.isEmpty
@@ -893,76 +1028,54 @@ final class ProjectsModel {
     /// Where moved items go; tests use a folder of their own.
     var trashBackend: TrashBackend = .live
     /// Where its moves and Undos wait their turn among every pane's.
-    var jobs: TrashJobs = .shared
+    var jobs: TrashJobs {
+        get { removal.jobs }
+        set { removal.jobs = newValue }
+    }
 
     /// Puts a move back, off the main thread: the one of history record
     /// `id`, or the latest.
-    func undoTrash(run id: UUID? = nil) {
-        guard !trashing else { return }
-        target = id ?? shelf.latest?.id
-        guard target.flatMap(shelf.run) != nil, !undoRecords.isEmpty else {
-            target = nil
-            return
-        }
-        let records = undoRecords
+    @discardableResult
+    func undoTrash(run id: UUID? = nil) -> Task<Void, Never>? {
+        guard !trashing, let run = removal.runToRestore(id) else { return nil }
         trashing = true
-        Task {
-            let failedRecords = await jobs.perform(.putBack) { $0.putBack(records) }
+        removal.job = Task {
+            let result = await removal.restore(run)
             trashing = false
-            applyUndo(failedRecords)
-            target = nil
+            applyUndo(result, to: run)
         }
+        return removal.job
     }
 
-    private func applyUndo(_ failedRecords: [TrashRecord]) {
-        let failed = Set(failedRecords.map(\.original.path))
-        let back = undoEntries.filter { e in !failed.contains { e.entry.path == $0 || e.entry.path.hasPrefix($0 + "/") } }
+    private func applyUndo(_ result: TrashRestoration, to run: Run) {
+        let failed = result.failedPaths
+        let back = run.entries.filter { e in !failed.contains { e.entry.path == $0 || e.entry.path.hasPrefix($0 + "/") } }
         for (project, entries) in Dictionary(grouping: back, by: \.project) {
             guard let i = footprints.firstIndex(where: { $0.id == project }) else { continue }
             footprints[i].restore(entries.filter { !$0.part }.map { ($0.item, $0.entry) })
             if entries.contains(where: \.part) { rescan(project) }
         }
         dropContents(touching: back.map(\.entry.path))
-        let restored = undoRecords.count - failed.count
-        if let id = undoLogID {
-            CleanupLog.submitRestore(id, restored: restored, bytes: Self.frees(back), failed: failed.count, in: logURL)
-        }
+        if !result.restoredPaths.isEmpty { forgetSavedResult() }
+        result.record(bytes: Self.frees(back), in: logURL)
         // What couldn't come back stays ready for another try.
-        undoRecords = failedRecords
-        undoEntries = undoEntries.filter { e in failed.contains { e.entry.path == $0 || e.entry.path.hasPrefix($0 + "/") } }
-        let needsScan = undoNeedsScan
-        undoNeedsScan = false
-        if failed.isEmpty, let id = undone?.id { shelf.remove(id) }
+        var remaining = run
+        remaining.records = result.failed
+        remaining.entries = run.entries.filter { e in failed.contains { e.entry.path == $0 || e.entry.path.hasPrefix($0 + "/") } }
+        remaining.needsScan = false
+        removal.shelf.keepRemainder(remaining)
         // A scan under way may have passed these folders before they came
         // back: it starts over, so its result has them.
-        if needsScan || scanAfterTrash || scanning { scan() }
+        if run.needsScan || scanAfterTrash || scanning { scan() }
         scanAfterTrash = false
-        show(Notice(
-            text: failed.isEmpty ? String(localized: "Restored \(restored) items") : String(localized: "Restored \(restored); \(failed.count) couldn't be put back. Undo tries those again."),
-            canUndo: !failed.isEmpty))
+        show(result.notice)
     }
 
-    /// The last move's notice with its Undo, shown again after a passing
-    /// notice while there's still something to put back.
-    private var undoNotice: Notice?
-
-    /// A notice with Undo stays until it's used, closed or replaced; any
-    /// other passes after a few seconds.
-    func show(_ n: Notice) {
-        withAnimation(Motion.snappy) { notice = n }
-        if n.canUndo {
-            undoNotice = n
-            return
-        }
-        if n.stays { return }
-        Task {
-            try? await Task.sleep(for: .seconds(4))
-            guard notice == n else { return }
-            withAnimation(Motion.snappy) { notice = undoRecords.isEmpty ? nil : undoNotice }
-        }
+    func show(_ notice: Notice) {
+        removal.show(notice, resumeUndo: true)
     }
 
-    func dismissNotice() { withAnimation(Motion.snappy) { notice = nil } }
+    func dismissNotice() { removal.dismissNotice() }
 
     /// Changes the rules on disk as they are now, then measures again what
     /// they touch: one project for a path rule, every project for a name
@@ -1003,11 +1116,14 @@ final class ProjectsModel {
         rescanning.insert(project)
         let rules = rules
         let all = footprints.map(\.project)
-        let measure = measureProject
+        let measure = measureStopping
+        // Cancelling the task stops the walk through its progress: a newer
+        // rescan of the project, a full scan and Stop each cancel it.
+        let p = ScanProgress()
         rescanTasks[project]?.cancel()
         rescanTasks[project] = Task.detached(priority: .userInitiated) { [weak self] in
-            let fresh = await ScanBudget.shared.walk(background: false) { measure(f.project, all, rules) }
-            guard !Task.isCancelled, let fresh else { return }
+            let fresh = await ScanBudget.shared.walk(background: false, progress: p) { measure(f.project, all, rules, p) }
+            guard !Task.isCancelled, !p.isCancelled, let fresh else { return }
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     // Only the newest measure of the project lands, and only
@@ -1021,14 +1137,24 @@ final class ProjectsModel {
                     self.dropContents(touching: f.items.flatMap(\.entries).map(\.path))
                     self.footprints[i] = fresh
                     self.prune()
+                    self.forgetSavedResult()
                 }
             }
         }
+        fileScans.track(rescanTasks[project])
     }
 
-    /// Measures one project again; tests hold it to finish runs out of order.
-    @ObservationIgnored var measureProject: @Sendable (DevProject, [DevProject], ProjectRules) -> ProjectFootprint = {
-        ProjectScanner.rescan($0, among: $1, rules: $2)
+    /// Measures one project again, until the progress is cancelled.
+    @ObservationIgnored var measureStopping: @Sendable (DevProject, [DevProject], ProjectRules, ScanProgress) -> ProjectFootprint = {
+        ProjectScanner.rescan($0, among: $1, rules: $2, progress: $3)
+    }
+    /// The same for tests, which hold it to finish runs out of order; theirs doesn't stop.
+    var measureProject: @Sendable (DevProject, [DevProject], ProjectRules) -> ProjectFootprint {
+        get {
+            let measure = measureStopping
+            return { measure($0, $1, $2, ScanProgress()) }
+        }
+        set { measureStopping = { project, all, rules, _ in newValue(project, all, rules) } }
     }
     private var rescanCount = 0
     /// A scan asked for while a move or Undo ran; it starts when that ends.
@@ -1052,5 +1178,63 @@ final class ProjectsModel {
     /// can't be read leaves what was known; a move stops on it by itself.
     private func reloadKeptElsewhere() {
         if let kept = try? CleanKeepList.load(from: keepList) { keptInDeepClean = kept }
+    }
+}
+
+/// A check run once per path, the first time it's asked; later asks get the
+/// same answer. A move asks for each path it takes inside a chosen entry.
+/// One check may answer for other paths too, such as files asked about together.
+final class CheckedOnce: Sendable {
+    private let answers = Mutex<[String: Bool]>([:])
+    private let check: @Sendable (String) -> [String: Bool]
+
+    init(_ check: @escaping @Sendable (String) -> [String: Bool]) { self.check = check }
+
+    func passes(_ path: String) -> Bool {
+        if let known = answers.withLock({ $0[path] }) { return known }
+        let found = check(path)
+        answers.withLock { $0.merge(found) { a, _ in a } }
+        return found[path] ?? false
+    }
+}
+
+/// Hands values sent from any thread to the main actor in the order sent,
+/// at most one delivery per `interval`, each with everything sent since
+/// the one before: a scan reporting many results redraws a few times a
+/// second, and none of them is dropped.
+final class InOrderBatch<Value: Sendable>: Sendable {
+    private struct State {
+        var values: [Value] = []
+        var pending = false
+    }
+
+    private let state = Mutex(State())
+    private let interval: Duration
+    private let deliver: @MainActor @Sendable ([Value]) -> Void
+
+    init(interval: Duration = .milliseconds(150), deliver: @escaping @MainActor @Sendable ([Value]) -> Void) {
+        self.interval = interval
+        self.deliver = deliver
+    }
+
+    func send(_ value: Value) {
+        let schedule = state.withLock { s -> Bool in
+            s.values.append(value)
+            guard !s.pending else { return false }
+            s.pending = true
+            return true
+        }
+        guard schedule else { return }
+        Task { @MainActor [self] in
+            try? await Task.sleep(for: interval)
+            let values = state.withLock { s -> [Value] in
+                defer {
+                    s.values = []
+                    s.pending = false
+                }
+                return s.values
+            }
+            if !values.isEmpty { deliver(values) }
+        }
     }
 }

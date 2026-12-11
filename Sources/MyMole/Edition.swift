@@ -6,7 +6,7 @@ import Foundation
 /// direct edition adds system tasks through an approved helper or a per-task
 /// administrator prompt. Chosen at build time:
 /// `-Xswiftc -DAPPSTORE`.
-enum Edition {
+enum Edition: Sendable {
     case direct, appStore
 
     static let current: Edition = {
@@ -21,4 +21,9 @@ enum Edition {
     var hasSystemTasks: Bool { self == .direct }
     /// Works only in folders the user picked, kept as security-scoped bookmarks.
     var isSandboxed: Bool { self == .appStore }
+
+    var inspectsOpenFiles: Bool { !isSandboxed }
+    var readsOtherVolumesTrash: Bool { !isSandboxed }
+    var readsLaunchd: Bool { !isSandboxed }
+    var usesFinderForProtectedApps: Bool { isSandboxed }
 }

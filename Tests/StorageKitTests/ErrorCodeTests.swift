@@ -1,7 +1,8 @@
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
 
 @Suite struct ErrorCodeTests {
     enum Synthetic: Error { case first, second(String) }
@@ -23,6 +24,7 @@ import Testing
         // MyMole's own error types are named; their numbers are the case.
         #expect(ErrorCode(.keepList, FileLock.Failure.busy).description == "MM-KEEP-FileLockFailure1")
         #expect(ErrorCode.domain("StorageKit.FileLock.Failure") == "FileLockFailure")
+        #expect(ErrorCode.domain("StorageCore.FileLock.Failure") == "FileLockFailure")
         // A type at the top of its module goes by its own name, not the module's.
         #expect(ErrorCode.domain("MyMole.PrivilegedClientFailure") == "PrivilegedClientFailure")
     }

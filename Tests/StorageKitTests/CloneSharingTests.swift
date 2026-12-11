@@ -2,7 +2,8 @@ import Darwin
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageDuplicates
 
 /// Identical copies made to share their storage, in folders of the test's
 /// own, with the replaced copy going to the test's own Trash folder.

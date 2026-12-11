@@ -246,6 +246,24 @@ final class FakeRunner: Sendable {
         #expect(box.exists("var/log/system.log"))
     }
 
+    /// The startup disk ignores case, so another spelling of a never-removed
+    /// entry or of the staging folder names the same entry and is refused.
+    @Test func theNeverListAndTheStagingFolderHoldInAnySpelling() throws {
+        let box = try setUp()
+        try FileManager.default.createDirectory(
+            atPath: box.path + "/Library/Caches/.mymole-removing", withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
+        let r = roots(box)
+        let paths = ["COM.APPLE.BOOTSTAMPS", "Com.Apple.BootStamps", ".MyMole-Removing"].map { box.path + "/Library/Caches/" + $0 }
+        for path in paths { #expect(!SystemCleanRules.allowed(path, roots: r), "\(path)") }
+        let report = SystemCleanRules.remove(paths, roots: r)
+        #expect(report.removed.isEmpty && report.refused.count == paths.count)
+        #expect(box.exists("Library/Caches/com.apple.bootstamps/x"))
+        #expect(SystemCleanRules.isNever("COM.APPLE.KEXT.CACHES") && SystemCleanRules.isNever("com.apple.\u{212A}ext.caches"))
+        #expect(!SystemCleanRules.isNever("com.vendor.Agent"))
+        #expect(SystemCleanRules.allowed(box.path + "/Library/Caches/com.vendor.Agent", roots: r))
+    }
+
     @Test func aStagingFolderOthersCouldReachStopsRemoval() throws {
         let box = try setUp()
         try FileManager.default.createDirectory(

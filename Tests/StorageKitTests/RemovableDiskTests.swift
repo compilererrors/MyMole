@@ -3,7 +3,9 @@ import Foundation
 import Synchronization
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
+@testable import StorageDuplicates
 
 /// Disk images standing in for USB sticks and external disks, made,
 /// attached and removed by `scripts/volume-tests.sh`: exFAT, FAT32, APFS,

@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import StorageKit
 import Testing
 
 @testable import PrivilegedKit
@@ -28,6 +29,13 @@ import Testing
         for bad in ["%2$lld: %1$@", "%1$@ only", "%1$lld of %2$@ and %3$@", "%1$lld", "no values", "%1$lld of %2$@ %n", "%1$lld of %2$@ %"] {
             #expect(!ToolLanguage.vouches(for: "Removed %lld of %@", bad), "\(bad)")
         }
+    }
+
+    @Test func catalogFormatsHaveBoundedFieldsAndExplicitPluralPositions() {
+        #expect(!ToolLanguage.vouches(for: "%s", "%S"))
+        #expect(!ToolLanguage.vouches(for: "%d", "%1000d"))
+        #expect(ToolLanguage.placeholders(of: "Price in $: %lld", requirePositions: true) == nil)
+        #expect(ToolLanguage.placeholders(of: "Price in $: %1$lld", requirePositions: true) == [1: "integer64"])
     }
 
     private static func rule(_ forms: [String: String], type: String = "lld") -> [String: Any] {
@@ -99,6 +107,33 @@ import Testing
         try FileManager.default.removeItem(atPath: source + "/Localizable.strings")
         try FileManager.default.createSymbolicLink(atPath: source + "/Localizable.strings", withDestinationPath: box.path + "/elsewhere")
         #expect(CheckedTexts(from: source, in: base) == nil)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: base).isEmpty)
+    }
+
+    @Test func aNestedCommandAndSystemDescriptionsUseTheRequestsCheckedLanguage() throws {
+        let box = try Box()
+        let catalogPath = box.path + "/Catalog.bundle"
+        let source = catalogPath + "/Contents/Resources/de.lproj"
+        try FileManager.default.createDirectory(atPath: source, withIntermediateDirectories: true)
+        let texts = [
+            "It printed more than %lld MB, so it was stopped and its output wasn't used.": "Ausgabegrenze: %1$lld MB.",
+            "System-wide cache. Rebuilt by the service that made it.": "Systemweiter Cache.",
+        ]
+        let data = try PropertyListSerialization.data(fromPropertyList: texts, format: .binary, options: 0)
+        try data.write(to: URL(fileURLWithPath: source + "/Localizable.strings"))
+        let catalog = try #require(Bundle(path: catalogPath))
+        let base = box.path + "/private"
+        #expect(mkdir(base, 0o700) == 0)
+        let originalReason = SystemCleanRules.roots.first?.reason
+        let runner = CommandRunner.processes(timeLimit: 5, outputLimit: 1)
+
+        ToolLanguage.answering(in: ["de"], catalog: catalog, base: base) {
+            let result = runner.run("/bin/echo", ["synthetic"])
+            #expect(result.code == CommandRunner.outputTooLarge)
+            #expect(result.output == "Ausgabegrenze: 0 MB.")
+            #expect(SystemCleanRules.roots.first?.reason == "Systemweiter Cache.")
+        }
+        #expect(SystemCleanRules.roots.first?.reason == originalReason)
         #expect(try FileManager.default.contentsOfDirectory(atPath: base).isEmpty)
     }
 

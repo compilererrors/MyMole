@@ -1,7 +1,9 @@
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
+@testable import StorageAppRules
 
 /// Leftovers tied by the ID macOS reads: plug-in bundles in the user's
 /// Library and background services' containers. Plus what the vendors'

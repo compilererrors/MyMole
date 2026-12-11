@@ -1,6 +1,8 @@
+import MyMoleDesign
+import AppKit
 import Foundation
 import StorageKit
-import SwiftUI
+import Observation
 import Synchronization
 
 /// State of the Duplicates pane: the groups of identical files found, which
@@ -11,10 +13,7 @@ import Synchronization
 final class DuplicatesModel {
     static let source = CleanupSource.duplicates.rawValue
 
-    struct Notice: Equatable {
-        let text: String
-        let canUndo: Bool
-    }
+    typealias Notice = TrashNotice
 
     enum Keep: Equatable {
         case newest, oldest
@@ -22,7 +21,7 @@ final class DuplicatesModel {
         case inFolder(String)
     }
 
-    private(set) var groups: [DuplicateGroup] = []
+    private(set) var groups: [DuplicateGroup] = [] { didSet { groupsChanged() } }
     private(set) var unreadable: [String] = []
     /// Files the last search couldn't read through.
     private(set) var uncompared = 0
@@ -34,11 +33,24 @@ final class DuplicatesModel {
     private(set) var step: DuplicateStep?
     private(set) var attempted = false
     /// Verified groups arriving during the first search, for read-only preview.
-    private(set) var preview: [DuplicateGroup] = []
+    private(set) var preview: [DuplicateGroup] = [] {
+        // The preview only grows, or starts again empty.
+        didSet {
+            previewSpare = preview.count >= oldValue.count
+                ? previewSpare + preview[oldValue.count...].reduce(0) { $0 + $1.spare }
+                : preview.reduce(0) { $0 + $1.spare }
+        }
+    }
     var displayGroups: [DuplicateGroup] { groups.isEmpty && scanning ? preview : groups }
-    private(set) var notice: Notice?
+    private let removal = TrashFlow<Run>()
+    var moveStopping: Bool { removal.moveStopping }
+    var moveProgress: (done: Int, total: Int)? { removal.moveProgress }
+    var canStopMove: Bool { trashing && removal.canStopMove }
+    /// Ends the move before its next item. What already moved can be undone.
+    func stopMove() { removal.stopMove() }
+    var notice: Notice? { removal.notice }
     /// Paths of the copies chosen for the Trash.
-    var chosen = Set<String>()
+    var chosen = Set<String>() { didSet { chosenChanged(from: oldValue) } }
     /// The groups selected in the list, whose copies show beside it.
     var selection = Set<String>()
     var fileSelection = Set<String>()
@@ -47,16 +59,20 @@ final class DuplicatesModel {
     var protections: UserProtections = .live { didSet { keep = SharedKeep(protections: protections) } }
     private(set) var keep = SharedKeep(protections: .live)
 
-    private struct Run: UndoableRun {
-        let id: UUID
-        var records: [TrashRecord]
-        var bytes: [String: Int64]
-    }
+    private typealias Run = FileTrashRun<MovedCopy>
 
-    private var shelf = UndoShelf<Run>()
-    private(set) var trashing = false
-    private(set) var scanJob: Task<Void, Never>?
-    private(set) var trashJob: Task<Void, Never>?
+    private(set) var trashing: Bool {
+        get { removal.isRunning }
+        set { removal.isRunning = newValue }
+    }
+    let fileScans = FileScanJobs()
+    private(set) var scanJob: Task<Void, Never>? {
+        didSet { fileScans.track(scanJob) }
+    }
+    private(set) var trashJob: Task<Void, Never>? {
+        get { removal.job }
+        set { removal.job = newValue }
+    }
     private var progress: ScanProgress?
     private var scanAfterTrash = false
     private var searchClock: ContinuousClock.Instant?
@@ -84,7 +100,7 @@ final class DuplicatesModel {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let path = url.standardizedFileURL.path
         // Outside the home folder the sandbox needs the folder kept open.
-        if !path.hasPrefix(home + "/"), !ChosenFolders.shared.keep(url) {
+        if !path.hasPrefix(home + "/"), !ChosenFolders.shared.keep(url, for: .duplicates) {
             show(Notice(text: String(localized: "MyMole couldn't keep access to that folder."), canUndo: false))
             return
         }
@@ -95,7 +111,7 @@ final class DuplicatesModel {
     }
 
     func removeRoot(_ path: String) {
-        ChosenFolders.shared.release(path)
+        ChosenFolders.shared.release(path, for: .duplicates)
         UserDefaults.standard.set(addedRoots.filter { $0 != path }, forKey: Self.extraRootsKey)
         roots.removeAll { $0 == path }
         scan()
@@ -127,7 +143,10 @@ final class DuplicatesModel {
     }
     /// Hears when a keep list is saved anywhere, to mark what's kept at once.
     @ObservationIgnored private var keepWatch: NSObjectProtocol?
-    var jobs: TrashJobs = .shared
+    var jobs: TrashJobs {
+        get { removal.jobs }
+        set { removal.jobs = newValue }
+    }
 
     init(
         home: String = Home.path, roots: [String]? = nil, minimum: Int64 = DuplicateFinder.standardMinimum,
@@ -243,10 +262,11 @@ final class DuplicatesModel {
         excludedRoots = found.excluded
         scannedAt = .now
         let paths = Set(found.groups.flatMap { $0.files.map(\.path) })
-        chosen.formIntersection(paths)
-        for group in groups where group.files.allSatisfy({ chosen.contains($0.path) }) {
-            if let stays = group.files.first { chosen.remove(stays.path) }
+        var kept = chosen.intersection(paths)
+        for group in groups where group.files.allSatisfy({ kept.contains($0.path) }) {
+            if let stays = group.files.first { kept.remove(stays.path) }
         }
+        chosen = kept
         fileSelection.formIntersection(paths)
         selection.formIntersection(Set(found.groups.map(\.id)))
         if selection.isEmpty, let first = found.groups.first { selection = [first.id] }
@@ -262,13 +282,78 @@ final class DuplicatesModel {
     // MARK: Reading
 
     /// What goes when every group keeps one copy.
-    var spareBytes: Int64 { displayGroups.reduce(0) { $0 + $1.spare } }
+    var spareBytes: Int64 { groups.isEmpty && scanning ? previewSpare : groupsSpare }
     /// What moving the chosen copies frees: clones count once all of their family goes.
-    var chosenBytes: Int64 { groups.reduce(0) { $0 + $1.freed(going: chosen).values.reduce(0, +) } }
+    private(set) var chosenBytes: Int64 = 0
+    /// The disks the copies staying are only on, when they can be disconnected.
+    private(set) var keptOnDetachable: [String] = []
+    /// Tags only the chosen copies carry: they'd go with them.
+    private(set) var tagsGoing: [String] = []
     /// The groups whose copies show: the selected ones, in the list's order.
     var shownGroups: [DuplicateGroup] { displayGroups.filter { selection.contains($0.id) } }
 
-    private func group(of path: String) -> DuplicateGroup? { groups.first { $0.files.contains { $0.path == path } } }
+    private func group(of path: String) -> DuplicateGroup? { groupOfPath[path].map { groups[$0] } }
+
+    // The totals above are kept with the groups and brought up to date for
+    // the groups whose copies were chosen or unchosen, so a drawing reads
+    // them for nothing.
+    private var groupsSpare: Int64 = 0
+    private var previewSpare: Int64 = 0
+    /// Where each copy's group is in `groups`; the first group holding a
+    /// path answers for it, as a search through them would.
+    @ObservationIgnored private var groupOfPath: [String: Int] = [:]
+    @ObservationIgnored private var freedByGroup: [Int64] = []
+    @ObservationIgnored private var tagsByGroup: [Int: [String]] = [:]
+    @ObservationIgnored private var detachableByGroup: [Int: String] = [:]
+
+    private func groupsChanged() {
+        groupOfPath = [:]
+        groupOfPath.reserveCapacity(groups.reduce(0) { $0 + $1.files.count })
+        for (i, g) in groups.enumerated() {
+            for f in g.files where groupOfPath[f.path] == nil { groupOfPath[f.path] = i }
+        }
+        groupsSpare = groups.reduce(0) { $0 + $1.spare }
+        freedByGroup = Array(repeating: 0, count: groups.count)
+        tagsByGroup = [:]
+        detachableByGroup = [:]
+        recount(groups.indices, all: true)
+    }
+
+    private func chosenChanged(from old: Set<String>) {
+        guard !groups.isEmpty else { return }
+        let changed = chosen.symmetricDifference(old)
+        guard !changed.isEmpty else { return }
+        recount(Set(changed.compactMap { groupOfPath[$0] }))
+    }
+
+    /// Works out again what the groups at `indices` add to the totals, or
+    /// the totals from nothing when they're `all` of them.
+    private func recount(_ indices: some Sequence<Int>, all: Bool = false) {
+        var bytes = all ? 0 : chosenBytes
+        var lists = all
+        for i in indices {
+            let g = groups[i]
+            let freed = g.freed(going: chosen).values.reduce(0, +)
+            bytes += freed - freedByGroup[i]
+            freedByGroup[i] = freed
+            let tags = g.tagsLost(going: chosen)
+            if tags != tagsByGroup[i] ?? [] {
+                tagsByGroup[i] = tags.isEmpty ? nil : tags
+                lists = true
+            }
+            let disk = g.files.contains { chosen.contains($0.path) } ? g.keptOnlyOnDetachable(going: chosen) : nil
+            if disk != detachableByGroup[i] {
+                detachableByGroup[i] = disk
+                lists = true
+            }
+        }
+        if bytes != chosenBytes { chosenBytes = bytes }
+        guard lists else { return }
+        let tags = Set(tagsByGroup.values.joined()).sorted()
+        if tags != tagsGoing { tagsGoing = tags }
+        let disks = Set(detachableByGroup.values).sorted()
+        if disks != keptOnDetachable { keptOnDetachable = disks }
+    }
 
     // MARK: Choosing
 
@@ -292,7 +377,41 @@ final class DuplicatesModel {
         chosen.insert(path)
     }
 
-    func choose(_ paths: some Sequence<String>) { for p in paths where !chosen.contains(p) { toggle(p) } }
+    /// Why a copy wasn't chosen: it's kept, or it's the last of its group not chosen.
+    private enum Refusal { case kept, last }
+
+    /// Chooses `paths` as choosing them one at a time in this order would:
+    /// a kept copy, and the last copy of a group not chosen, are passed
+    /// over, and only the last notice shows. Each group's copies not chosen
+    /// are counted once, so many copies take one pass.
+    func choose(_ paths: some Sequence<String>) {
+        guard !scanning else { return }
+        var next = chosen
+        var left: [Int: Int] = [:]
+        var refused: Refusal?
+        for p in paths where !next.contains(p) {
+            guard !keep.protects(p) else {
+                refused = .kept
+                continue
+            }
+            guard let i = groupOfPath[p] else { continue }
+            // Copies of the group not chosen, this one among them.
+            let unchosen = left[i] ?? groups[i].files.reduce(0) { $0 + (next.contains($1.path) ? 0 : 1) }
+            guard unchosen > 1 else {
+                left[i] = unchosen
+                refused = .last
+                continue
+            }
+            next.insert(p)
+            left[i] = unchosen - 1
+        }
+        if next.count != chosen.count { chosen = next }
+        switch refused {
+        case .kept: show(Notice(text: String(localized: "This copy is kept, so it stays."), canUndo: false))
+        case .last: show(Notice(text: String(localized: "One copy always stays. Unchoose another copy first."), canUndo: false))
+        case nil: break
+        }
+    }
 
     func setListedCopies(_ paths: [String], checked: Bool) {
         guard !scanning, !trashing else { return }
@@ -314,6 +433,7 @@ final class DuplicatesModel {
         guard !scanning else { return }
         var without = 0
         var tagged = 0
+        var next = chosen
         for g in selection.isEmpty ? groups : shownGroups {
             if g.tagsDiffer {
                 tagged += 1
@@ -328,9 +448,10 @@ final class DuplicatesModel {
                 if stays == nil { without += 1 }
             }
             guard let kept = stays else { continue }
-            chosen.subtract(g.files.map(\.path))
-            chosen.formUnion(g.files.filter { $0.path != kept.path && !self.keep.protects($0.path) }.map(\.path))
+            next.subtract(g.files.map(\.path))
+            next.formUnion(g.files.filter { $0.path != kept.path && !self.keep.protects($0.path) }.map(\.path))
         }
+        chosen = next
         if without > 0 {
             show(Notice(text: String(localized: "\(without) files have no copy in that folder, so nothing of them is chosen."), canUndo: false))
         } else if tagged > 0 {
@@ -344,18 +465,6 @@ final class DuplicatesModel {
         let onInternal = files.filter { $0.detachable == nil }
         let pool = onInternal.isEmpty ? files : onInternal
         return newest ? pool.last : pool.first
-    }
-
-    /// The disks the copies staying are only on, when they can be disconnected.
-    var keptOnDetachable: [String] {
-        Set(groups.compactMap { g in
-            g.files.contains { chosen.contains($0.path) } ? g.keptOnlyOnDetachable(going: chosen) : nil
-        }).sorted()
-    }
-
-    /// Tags only the chosen copies carry: they'd go with them.
-    var tagsGoing: [String] {
-        Set(groups.flatMap { $0.tagsLost(going: chosen) }).sorted()
     }
 
     // MARK: Keep
@@ -388,8 +497,8 @@ final class DuplicatesModel {
         return nil
     }
 
-    var canUndo: Bool { !(shelf.latest?.records.isEmpty ?? true) && !trashing }
-    func canUndo(run id: UUID) -> Bool { !(shelf.run(id)?.records.isEmpty ?? true) && !trashing }
+    var canUndo: Bool { removal.canUndo() }
+    func canUndo(run id: UUID) -> Bool { removal.canUndo(id) }
 
     /// Moves the chosen copies to the Trash. Each is checked again right
     /// before it moves: unchanged since it was compared, and with a copy
@@ -407,10 +516,10 @@ final class DuplicatesModel {
         let (home, backend) = (home, trash)
         trashing = true
         trashJob = Task {
-            let outcome = await jobs.perform(.moveToTrash) { job in
+            let outcome = await removal.performMove(total: picked.count) { job, progress in
                 job.moveToTrash(picked, through: TrashGate(still: { p in
                     byPath[p].map { DuplicateFinder.mayGo(p, of: $0, going: going, home: home, stop: { job.isStopped }) } ?? false
-                }, protections: kept), backend: backend)
+                }, protections: kept), backend: backend, progress: progress)
             }
             trashing = false
             let moved = Set(outcome.moved.map(\.original.path))
@@ -427,7 +536,7 @@ final class DuplicatesModel {
             selection.formIntersection(Set(groups.map(\.id)))
             let total = bytes.values.reduce(0, +)
             let record = CleanupRecord(source: Self.source, items: moved.count, bytes: total, failed: outcome.failed.count)
-            if !outcome.moved.isEmpty { shelf.add(Run(id: record.id, records: outcome.moved, bytes: bytes)) }
+            if !outcome.moved.isEmpty { removal.shelf.add(Run(id: record.id, records: outcome.moved, sizes: bytes)) }
             CleanupLog.submit(record, to: logURL)
             var text = moved.isEmpty
                 ? String(localized: "Nothing was moved")
@@ -456,8 +565,23 @@ final class DuplicatesModel {
         let (groups, home, backend, kept) = (groups, home, trash, keep.gate)
         trashing = true
         trashJob = Task {
-            let out = await jobs.perform(.moveToTrash) { job in
-                CloneSharing.share(plan, groups: groups, home: home, backend: backend, protections: kept, stop: { job.isStopped })
+            // One copy at a time, so the count moves and Stop is heard between copies.
+            let out = await removal.performMove(total: plan.shares.count) { job, progress in
+                let groupOf = Dictionary(groups.flatMap { g in g.files.map { ($0.path, g) } }, uniquingKeysWith: { a, _ in a })
+                var out = (shared: [String](), bytes: Int64(0), leftBeside: [String: String]())
+                for share in plan.shares {
+                    if job.isStopped { break }
+                    var one = plan
+                    one.shares = [share]
+                    one.skipped = [:]
+                    let mine = [groupOf[share.copy], groupOf[share.source]].compactMap { $0 }
+                    let done = CloneSharing.share(one, groups: mine, home: home, backend: backend, protections: kept, stop: { job.isStopped })
+                    out.shared += done.shared
+                    out.bytes += done.bytes
+                    out.leftBeside.merge(done.leftBeside) { a, _ in a }
+                    progress.add(1)
+                }
+                return out
             }
             trashing = false
             chosen.subtract(out.shared)
@@ -484,39 +608,28 @@ final class DuplicatesModel {
 
     /// Puts a move back: the one of history record `id`, or the latest.
     /// The folders are searched again after, so the groups are as on disk.
-    func undoTrash(run id: UUID? = nil) {
-        guard !trashing, let run = id.flatMap(shelf.run) ?? shelf.latest, !run.records.isEmpty else { return }
+    @discardableResult
+    func undoTrash(run id: UUID? = nil) -> Task<Void, Never>? {
+        guard !trashing, let run = removal.runToRestore(id) else { return nil }
         trashing = true
         trashJob = Task {
-            let failedRecords = await jobs.perform(.putBack) { $0.putBack(run.records) }
+            let result = await removal.restoreFiles(run, path: \.path, bytes: \.bytes, logURL: logURL)
             trashing = false
-            let failed = Set(failedRecords.map(\.original.path))
-            let back = run.records.map(\.original.path).filter { !failed.contains($0) }
-            CleanupLog.submitRestore(run.id, restored: back.count, bytes: back.reduce(0) { $0 + (run.bytes[$1] ?? 0) }, failed: failed.count, in: logURL)
-            if failed.isEmpty {
-                shelf.remove(run.id)
-            } else {
-                shelf.update(run.id) { $0.records = failedRecords }
-            }
             show(Notice(
-                text: failed.isEmpty
-                    ? String(localized: "Restored \(back.count) copies")
-                    : String(localized: "Restored \(back.count); \(failed.count) couldn't be put back. Undo tries those again."),
-                canUndo: !failed.isEmpty))
+                text: result.failedCount == 0
+                    ? String(localized: "Restored \(result.restored.count) copies")
+                    : TrashNotice.partialRestore(restored: result.restored.count, failed: result.failedCount),
+                canUndo: result.failedCount > 0,
+                undoTarget: result.failedCount > 0 ? .run(run.id) : nil))
             scanAfterTrash = false
             scan()
         }
+        return trashJob
     }
 
-    private func show(_ n: Notice) {
-        withAnimation(Motion.snappy) { notice = n }
-        guard !n.canUndo else { return }
-        Task {
-            try? await Task.sleep(for: .seconds(4))
-            guard notice == n else { return }
-            withAnimation(Motion.snappy) { notice = nil }
-        }
+    private func show(_ notice: Notice) {
+        removal.show(notice)
     }
 
-    func dismissNotice() { withAnimation(Motion.snappy) { notice = nil } }
+    func dismissNotice() { removal.dismissNotice() }
 }

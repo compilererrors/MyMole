@@ -27,7 +27,11 @@ final class StorageSafetyFixture: @unchecked Sendable {
  }
 }
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
+@testable import StorageAppRules
+@testable import StorageCleanup
+@testable import StorageProjects
 @Suite struct StorageSafetyTests {
  @Test func sharedEmbeddedHelperMustStay() throws {
   let b = try StorageSafetyFixture()
@@ -97,6 +101,26 @@ final class StorageSafetyFixture: @unchecked Sendable {
   }
   #expect(replied.wait(timeout: .now() + 20) == .success)
   #expect(result.withLock { $0?.code } == CommandRunner.timedOut)
+ }
+
+ @Test func aStoppedJobEndsTheProgramRunningNowAndStartsNoOther() {
+  let stop = CommandStop()
+  let runner = CommandRunner.processes(timeLimit: 30, grace: 2).stopping(with: stop)
+  // Run apart, so a program that isn't ended fails the test instead of holding it.
+  let replied = DispatchSemaphore(value: 0)
+  let result = Mutex<(code: Int32, output: String)?>(nil)
+  Thread.detachNewThread {
+   let r = runner.run("/bin/sleep", ["30"])
+   result.withLock { $0 = r }
+   replied.signal()
+  }
+  Thread.sleep(forTimeInterval: 0.2)
+  stop.stop()
+  #expect(replied.wait(timeout: .now() + 10) == .success)
+  #expect(result.withLock { $0?.code } == CommandRunner.stopped)
+  // Once stopped, nothing more starts.
+  #expect(runner.run("/bin/echo", ["synthetic"]).code == CommandRunner.stopped)
+  #expect(CommandRunner.processes(timeLimit: 5).stopping(with: CommandStop()).run("/bin/echo", ["synthetic"]).output == "synthetic\n")
  }
 
  @Test func aProgramIsReadAndWaitedForWhileTheSharedThreadsAreBusy() {

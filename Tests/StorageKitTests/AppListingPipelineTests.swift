@@ -2,7 +2,9 @@ import Foundation
 import Synchronization
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
+@testable import StorageAppRules
 
 @Suite struct AppListingPipelineTests {
     @Test func metadataArrivesBeforeAnyRecursiveMeasurement() throws {

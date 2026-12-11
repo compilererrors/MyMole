@@ -2,7 +2,12 @@ import Darwin
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
+@testable import StorageAppRules
+@testable import StorageCleanup
+@testable import StorageProjects
+@testable import StorageDuplicates
 
 /// Folders of a cloud service, as macOS keeps them for Dropbox, Google
 /// Drive, OneDrive and Proton Drive: a File Provider domain in

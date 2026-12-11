@@ -1,7 +1,8 @@
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
 
 /// The chart parts are taken in the order a finished folder keeps, and the
 /// rings stop at the first part too thin to draw: the same result as
@@ -40,6 +41,31 @@ import Testing
             #expect(parts.map(\.size) == reference(root).map(\.size))
             #expect(Set(parts) == Set(reference(root)))
         }
+    }
+
+    @Test func rankedBarsMatchAllPartsAcrossCutoffsEmptyChildrenAndLiveFilters() {
+        let root = Folder(name: "Map", parent: nil, rootPath: "/synthetic")
+        for i in 0..<62 {
+            let child = Folder(name: "Child \(i)", parent: root)
+            child.ownBytes[i.isMultiple(of: 2) ? .archives : .other] = Int64(i / 5)
+            root.subfolders.append(child)
+        }
+        root.ownBytes[.other] = 4
+        root.finish()
+        let hidden = root.subfolders[0]
+        for include: ((Folder) -> Bool)? in [nil, { $0 !== hidden }, { _ in false }] {
+            let all = chartParts(of: root, include: include ?? { _ in true })
+            for limit in [0, 1, 38, 40, 41, 42, 43, 100] {
+                let ranks = RankedChartParts(of: root, limit: limit, include: include)
+                #expect(ranks.shown == Array(all.prefix(limit)))
+                #expect(ranks.count == all.count)
+                #expect(ranks.bytes == all.reduce(0) { $0 + $1.size })
+            }
+        }
+        let empty = Folder(name: "Empty", parent: nil, rootPath: "/synthetic/empty")
+        empty.finish()
+        let ranks = RankedChartParts(of: empty, limit: 40)
+        #expect(ranks.shown.isEmpty && ranks.count == 0 && ranks.bytes == 0)
     }
 
     @Test func ringsStopAtTheFirstThinPartAndKeepEveryOtherArc() {

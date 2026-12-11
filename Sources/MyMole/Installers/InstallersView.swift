@@ -1,3 +1,4 @@
+import MyMoleDesign
 import StorageKit
 import SwiftUI
 
@@ -17,11 +18,11 @@ struct InstallersView: View {
             Divider()
             table
         }
-        .dsBottom(showing: !model.chosen.isEmpty) {
+        .dsBottom(showing: !model.chosen.isEmpty, feedback: model.notice?.text) {
             actionBar
         } toast: {
             if let n = model.notice {
-                DSUndoToast(text: n.text, canUndo: n.canUndo, undo: { model.undoTrash() }, dismiss: { model.dismissNotice() })
+                DSUndoToast(text: n.text, canUndo: n.canUndo, undo: { model.undoTrash(run: n.undoRunID) }, dismiss: { model.dismissNotice() })
             }
         }
         .paneToolbar("Installers", subtitle: "Disk images and packages left after installing") { tools }
@@ -73,12 +74,12 @@ struct InstallersView: View {
         DSPaneHeader {
             DSMetric(fmt(model.totalBytes), "in \(model.files.count) installers")
         } actions: {
-            DSControlField("Filter installers") {
+            DSControlField("Filter installers", kind: .search) {
                 DSFilterField(String(localized: "Filter by name or folder"), text: $query, conditions: true)
                     .frame(minWidth: 180, idealWidth: 280, maxWidth: .infinity)
                     .disabled(model.files.isEmpty)
             }
-            DSControlField("Choose for removal") {
+            DSControlField("Choose for removal", kind: .selfLabelled) {
                 Button("Check All Results") { model.chooseAll() }
                     .disabled(model.files.isEmpty)
                     .fixedSize()
@@ -91,6 +92,9 @@ struct InstallersView: View {
                     DSCapsule("Showing results from \(ago)", symbol: "clock")
                 }
                 DSStripButton("Stop", symbol: "stop.fill") { model.stop() }
+            } else if model.canStopMove || model.moveStopping {
+                TrashMoveStatus(progress: model.moveProgress, stopping: model.moveStopping, canStop: model.canStopMove,
+                                id: "installers", stop: model.stopMove)
             } else if model.isStale {
                 if let ago {
                     DSCapsule("From an earlier scan, \(ago)", symbol: "clock", tint: .orange)
@@ -163,7 +167,7 @@ struct InstallersView: View {
             }
         }
         .dsEmptyOverlay(showing: shown.isEmpty || model.files.isEmpty) {
-            if !model.files.isEmpty, shown.isEmpty, !filtered.working {
+            if !model.files.isEmpty, shown.isEmpty, filtered.settled, !filtered.working {
                 ContentUnavailableView.search(text: query)
             } else if model.files.isEmpty {
                 if model.scanning {
@@ -254,3 +258,37 @@ extension InstallerFile.Kind {
 }
 
 private func fmt(_ b: Int64) -> String { ByteCountFormatter.string(fromByteCount: b, countStyle: .file) }
+
+extension PaneDescriptor {
+    static let installer = Self(
+        title: { String(localized: "Installers") }, symbol: "opticaldisc", shortcut: "7", needsDiskAccess: true, hasSearch: true,
+        fileModels: { [$0.installers] },
+        busy: { $0.installers.scanning }, scannedAt: { $0.installers.scannedAt },
+        scanState: { app in
+            resultState(running: app.installers.scanning, scannedAt: app.installers.scannedAt, partial: !app.installers.unreadableFolders.isEmpty)
+        },
+        found: { $0.installers.totalBytes }, notificationOrder: 2, menuBarOrder: 2,
+        dashboardFinds: { app in
+            let model = app.installers
+            let (files, keep) = (model.files, model.keep.kept)
+            return DashboardFindSource(revision: model.dashboardRevision, count: files.count) {
+                files.compactMap { file in
+                    guard !keep.protects(file.path) else { return nil }
+                    return Find(pane: .installer, path: file.path, name: file.name, bytes: file.bytes)
+                }
+            }
+        },
+        selectFind: { $0.installers.selection = [$1] },
+        smartScan: .init(order: 1, job: { app, background, _ in
+            let model = app.installers
+            return .init(start: {
+                if !model.scanning { model.scan(background: background) }
+            }, wait: { await model.scanJob?.value })
+        }, stop: { $0.installers.stop() }),
+        refresh: { app, access in
+            (String(localized: "Scan Again"), scanBlocker(access, busy: app.installers.scanning), { @MainActor in app.installers.scan() })
+        },
+        undo: { trashUndo($0.installers) },
+        view: { AnyView(InstallersView(model: $0.installers)) }
+    )
+}

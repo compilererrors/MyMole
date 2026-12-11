@@ -1,6 +1,7 @@
+import MyMoleDesign
 import AppKit
 import StorageKit
-import SwiftUI
+import Observation
 
 /// A file from anywhere in the tree, for the Large Files table.
 struct LargeFile: Identifiable, Hashable, Sendable {
@@ -34,10 +35,10 @@ struct BrowseFilter: Hashable, Codable {
 
     func matches(_ e: DiskEntry) -> Bool { matcher()(e) }
 
-    /// The filter with its text prepared once, for every row of a folder.
+    /// The filter with its text and dates prepared once, for every row of a folder.
     func matcher() -> @Sendable (DiskEntry) -> Bool {
         guard isActive else { return { _ in true } }
-        let (search, kind, date) = (TextQuery(query), kind, date)
+        let (search, kind, date) = (TextQuery(query), kind, date.prepared())
         return { e in
             guard !e.pending else { return false }
             return (kind == nil || e.kind == kind) && date.matches(e.modified)
@@ -74,14 +75,29 @@ struct Marked: Hashable, Sendable {
 @MainActor
 @Observable
 final class StorageModel {
+    private let edition: Edition
+
+    init(edition: Edition = .current) { self.edition = edition }
+
+
     typealias Scan = @Sendable (String, ScanProgress, Int, @escaping @Sendable (Folder) -> Void, @Sendable (Folder) -> Void, Set<String>) -> ScanResult
     @ObservationIgnored var scanFolder: Scan = { path, progress, workers, root, subtree, skip in
         StorageScanner.scan(path: path, progress: progress, workers: workers, onRoot: root, onSubtree: subtree, skip: skip)
     }
     @ObservationIgnored var scanBudget = ScanBudget.shared
     @ObservationIgnored private var scanSession: DiskScanSession?
-    @ObservationIgnored var scanSubfolder: @Sendable (String, ScanProgress, Int, Set<String>, FileKind?) -> ScanResult = {
-        StorageScanner.scan(path: $0, progress: $1, workers: $2, skip: $3, inheritedKind: $4)
+    /// Reads a folder of the map again, leaving out the hard-linked files
+    /// counted in the rest of the map or by the folders read before it.
+    @ObservationIgnored var scanSubfolderCounting: @Sendable (String, ScanProgress, Int, Set<String>, FileKind?, CountedLinks) -> ScanResult = {
+        StorageScanner.scan(path: $0, progress: $1, workers: $2, skip: $3, inheritedKind: $4, counted: $5)
+    }
+    /// The same for tests, whose walks count every hard-linked file they meet.
+    var scanSubfolder: @Sendable (String, ScanProgress, Int, Set<String>, FileKind?) -> ScanResult {
+        get {
+            let read = scanSubfolderCounting
+            return { read($0, $1, $2, $3, $4, CountedLinks()) }
+        }
+        set { scanSubfolderCounting = { path, progress, workers, skips, kind, _ in newValue(path, progress, workers, skips, kind) } }
     }
     @ObservationIgnored private var mapReader: (owner: UUID, job: Task<Void, Never>)?
     @ObservationIgnored var collectFiles: @Sendable (Folder, @Sendable () -> Bool) -> [LargeFile] = {
@@ -141,22 +157,24 @@ final class StorageModel {
 
     /// Writes the finished scan to a file the user picks.
     func exportScan() {
-        guard let root, !scanning, opened == nil else { return }
+        guard let root, !scanning, !trashing, opened == nil else { return }
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "\(root.name) \(Date.now.formatted(date: .numeric, time: .omitted)).mymolescan"
             .replacingOccurrences(of: "/", with: "-")
         panel.message = String(localized: "Save this scan to look at later, on this Mac or another")
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        let export = ScanExport(of: root)
         Task {
-            let failed = await Task.detached(priority: .userInitiated) { () -> String? in
+            // Every folder and listed file of the map: put together and written off the
+            // main thread, as a reader of the map that a move waits for.
+            let saved = await readMap { root -> String? in
                 do {
-                    try export.data().write(to: url, options: .atomic)
+                    try ScanExport(of: root).data().write(to: url, options: .atomic)
                     return nil
                 } catch {
                     return error.localizedDescription
                 }
-            }.value
+            }
+            guard let failed = saved else { return }
             exportProblem = failed.map { String(localized: "The scan couldn't be saved: \($0)") }
             showNotice(Notice(text: failed == nil ? String(localized: "Saved the scan to \(url.lastPathComponent)") : exportProblem ?? "", canUndo: false))
         }
@@ -236,10 +254,46 @@ final class StorageModel {
     }
 
     /// Every folder and listed file of the finished scan, for searching it whole.
-    private(set) var index: ScanIndex?
+    private(set) var index: ScanIndex? { didSet { movedSinceIndex = [] } }
+    /// What moves took out of the map since its index was made. A search of
+    /// the whole scan leaves these out by their paths, so its worker never
+    /// reads a map that a move or an Undo is changing on the main thread.
+    private(set) var movedSinceIndex = Set<String>()
+    /// Work off the main thread that reads the map on screen, such as a
+    /// report being counted or put together. A move and an Undo change the
+    /// map in place, so they wait for these first.
+    @ObservationIgnored private var mapReaders: [UUID: Task<Void, Never>] = [:]
+
+    /// Reads the map on screen off the main thread. Nil without a map, and
+    /// while a move or an Undo runs; one that starts later waits for this.
+    func readMap<T: Sendable>(_ read: @escaping @Sendable (Folder) -> T) async -> T? {
+        guard let root, !trashing else { return nil }
+        let id = UUID()
+        let work = Task.detached(priority: .userInitiated) { read(root) }
+        mapReaders[id] = Task { _ = await work.value }
+        let value = await work.value
+        mapReaders[id] = nil
+        return value
+    }
+
+    private func mapReadersDone() -> Task<Void, Never>? {
+        let readers = Array(mapReaders.values)
+        return readers.isEmpty ? nil : Task { for reader in readers { await reader.value } }
+    }
     /// Where saved scans are kept; tests use a folder of their own.
     var snapshotBase: URL = SnapshotStore.defaultBase
-    private(set) var root: Folder?
+    private(set) var root: Folder? {
+        didSet {
+            guard root !== oldValue else { return }
+            mapPresentation = nil
+            forgetPrunedNodes()
+            if let oldValue { ChartLayouts.forget(map: ObjectIdentifier(oldValue)) }
+        }
+    }
+    /// What a view put together from the map on screen and keeps between
+    /// drawings, such as the Browse list's rows. It goes with the map, so
+    /// it never keeps the folders of a map that was replaced.
+    @ObservationIgnored var mapPresentation: AnyObject?
     private(set) var current: Folder?
     private(set) var rootPath = Home.path
     private(set) var scanning = false
@@ -307,7 +361,8 @@ final class StorageModel {
     private(set) var incomplete = false
     /// Bumped whenever the tree's shape changes (streamed subtree, prune,
     /// undo) so charts re-lay out exactly then and not on every hover.
-    private(set) var revision = 0
+    private(set) var revision = 0 { didSet { cachedBars = nil } }
+    @ObservationIgnored private var cachedBars: (folder: Folder, live: Bool, parts: RankedChartParts)?
     /// Top-level subtrees finished so far in a running scan.
     private var completed = Set<ObjectIdentifier>()
 
@@ -348,10 +403,21 @@ final class StorageModel {
     func invalidateRemovalHints() { protectionRevision &+= 1 }
     func warmRemovalHints() async {
         guard !marked.isEmpty, !trashing, opened == nil else { return }
-        let items = Array(marked.values)
-        await removalHints.update(.init(key: removalHintKey, items: items, protections: protections,
-                                       inspectOpenFiles: !Edition.current.isSandboxed, known: knownReclaims(items)))
+        let key = removalHintKey
+        // Asked every two seconds: what the tree says is worked out again only
+        // when the choice, the scan, the keep lists or the tree's shape changed.
+        let request: (items: [Marked], known: [String: Reclaim])
+        if let last = lastHintRequest, last.key == key, last.revision == revision {
+            request = (last.items, last.known)
+        } else {
+            let items = Array(marked.values)
+            request = (items, knownReclaims(items))
+            lastHintRequest = (key, revision, items, request.known)
+        }
+        await removalHints.update(.init(key: key, items: request.items, protections: protections,
+                                       inspectOpenFiles: edition.inspectsOpenFiles, known: request.known))
     }
+    @ObservationIgnored private var lastHintRequest: (key: RemovalHints.Key, revision: Int, items: [Marked], known: [String: Reclaim])?
 
     /// What the scanned tree says moving each item frees, for the items it
     /// has finished reading. Siblings are looked up together, so choosing a
@@ -402,17 +468,30 @@ final class StorageModel {
     }
     private var reviewScan: Int?
     var browseSort: FileSortRequest?
-    private(set) var notice: Notice?
+    private let removal = TrashFlow<Run>()
+    var notice: Notice? { removal.notice }
 
-    struct Notice: Equatable {
-        let text: String
-        let canUndo: Bool
-    }
+    typealias Notice = TrashNotice
 
     private enum Pruned {
-        case folder(parent: Folder, child: Folder)
-        case file(parent: Folder, item: FileItem)
+        case folder(parent: Folder, child: Folder, path: String)
+        case file(parent: Folder, item: FileItem, path: String)
         case smallFiles(parent: Folder, Folder.SmallFiles)
+        /// Taken from a map that has been replaced since: what an Undo
+        /// counts is kept, the folders of that map are not. No path stands
+        /// for a folder's smaller files, which come back only all together.
+        case gone(path: String?, bytes: Int64)
+
+        var holdsNodes: Bool { if case .gone = self { false } else { true } }
+
+        var withoutNodes: Pruned {
+            switch self {
+            case .folder(_, let child, let path): .gone(path: path, bytes: child.size)
+            case .file(_, let item, let path): .gone(path: path, bytes: item.size)
+            case .smallFiles(_, let small): .gone(path: nil, bytes: small.bytes.total)
+            case .gone: self
+            }
+        }
     }
 
     private var progress: ScanProgress?
@@ -438,24 +517,12 @@ final class StorageModel {
         var reclaims: [String: Reclaim] = [:]
     }
 
-    private var shelf = UndoShelf<Run>()
-    /// The move an Undo works on: one History asked for, or else the latest.
-    private var target: UUID?
-    private var undone: Run? { target.flatMap(shelf.run) ?? shelf.latest }
-    private var undoRecords: [TrashRecord] {
-        get { undone?.records ?? [] }
-        set { if let id = undone?.id { shelf.update(id) { $0.records = newValue } } }
-    }
-    private var undoPruned: [Pruned] {
-        get { undone?.pruned ?? [] }
-        set { if let id = undone?.id { shelf.update(id) { $0.pruned = newValue } } }
-    }
     /// The history record of the move Undo would put back.
-    var undoLogID: UUID? { undone?.id }
+    var undoLogID: UUID? { removal.latestID }
     /// Something from the last move can still be put back, and nothing else runs.
-    var canUndo: Bool { !undoRecords.isEmpty && !trashing }
+    var canUndo: Bool { removal.canUndo() }
     /// Whether the move of this history record can still be put back.
-    func canUndo(run id: UUID) -> Bool { !(shelf.run(id)?.records.isEmpty ?? true) && !trashing }
+    func canUndo(run id: UUID) -> Bool { removal.canUndo(id) }
 
     // MARK: Scanning
 
@@ -473,10 +540,11 @@ final class StorageModel {
         // The saved scans are read off the main actor; reading may also
         // migrate an older format. History is not a restorable browse tree.
         if let window = freshWindow(Self.freshFor) {
-            let base = snapshotBase
+            let (base, keyOf) = (snapshotBase, historyKeyOf)
             let excluded = DiskMapSkips.under(path).relative
             let fresh = await Task.detached(priority: .utility) {
-                guard let last = SnapshotStore.history(for: Volumes.historyKey(for: path), base: base).first else { return false }
+                // A disk without a history has no saved scan to trust.
+                guard let key = keyOf(path), let last = SnapshotStore.history(for: key, base: base).first else { return false }
                 let age = Date().timeIntervalSince(last.date)
                 guard age >= 0, age < window, let saved = SnapshotStore.load(last) else { return false }
                 return saved.rootPath == path && !saved.incomplete && saved.excluded == excluded
@@ -488,6 +556,7 @@ final class StorageModel {
     }
 
     func scan(path: String, background: Bool = false) {
+        cancelPendingRescan()
         #if SMOKE
         guard let scope = try? SyntheticRun.current(), path == scope.home || path.hasPrefix(scope.home + "/") else { return }
         #endif
@@ -505,7 +574,7 @@ final class StorageModel {
         let run = epoch
         // On this Mac's own disks, what changes from now on is collected, so a rescan can read only that.
         pendingWatcher?.stop()
-        pendingWatcher = Volumes.detachableName(of: path) == nil ? ChangedFolders.Watcher(root: path, since: ChangedFolders.now()) : nil
+        pendingWatcher = Volumes.detachableName(of: path) == nil ? changeWatch.watch(path, changeWatch.now()) : nil
         watcherRun = run
         let session = DiskScanSession()
         scanSession = session
@@ -516,8 +585,10 @@ final class StorageModel {
         let p = ScanProgress(collectsFound: true, keepsFound: .max)
         progress = p
         // The same folder again, with a complete map in place: that map stays.
-        let keepsMap = path == rootPath && root != nil && (!scanning || refreshing)
-        refreshing = keepsMap && opened == nil
+        // A saved scan opened from a file is never that map: its rows are read-only
+        // and from another moment, so scanning its folder starts a map of its own.
+        let keepsMap = opened == nil && path == rootPath && root != nil && (!scanning || refreshing)
+        refreshing = keepsMap
         opened = nil
         rootPath = path
         if !keepsMap {
@@ -544,8 +615,14 @@ final class StorageModel {
             compare(from: nil, to: nil)
         }
         let base = snapshotBase
+        // The disk is asked once, off the main thread, which history is its own; the scan saves under the same answer.
+        mapHistoryKey = nil
+        let keyAsked = self.historyKey(for: path)
         Task { [weak self] in
-            let found = await Task.detached(priority: .userInitiated) { SnapshotStore.history(for: Volumes.historyKey(for: path), base: base) }.value
+            let found = await Task.detached(priority: .userInitiated) { () -> [SnapshotRef] in
+                guard let key = await keyAsked.value else { return [] }
+                return SnapshotStore.history(for: key, base: base)
+            }.value
             // A scan that already finished has read the newer history itself.
             guard let self, run == epoch, scanning else { return }
             showHistory(found)
@@ -612,7 +689,7 @@ final class StorageModel {
             let stopped = p.isCancelled
             if stopped { spill?.remove() }
             await self?.finish(result, large: stopped ? nil : (spill == nil ? large : []), snapshot: stopped ? nil : snapshot,
-                               index: stopped ? nil : index, run: run, stopped: stopped, spill: stopped ? nil : spill)
+                               historyKey: keyAsked, index: stopped ? nil : index, run: run, stopped: stopped, spill: stopped ? nil : spill)
         }
     }
 
@@ -620,23 +697,68 @@ final class StorageModel {
     /// only the folders the file system's event history says changed are
     /// read again; when it can't say for sure, the whole map is.
     func rescan() {
+        cancelPendingRescan()
         guard let root, let watcher, watcher.root == rootPath, root.path == rootPath, opened == nil, !incomplete,
-              !scanning, !trashing, let changed = watcher.flush()
+              !scanning, !trashing
         else { scan(path: rootPath); return }
+        // The watcher that takes over starts before this one is asked, so a
+        // change made in between is in at least one of them; one in both is
+        // only read twice.
+        let next = changeWatch.watch(rootPath, changeWatch.now())
+        guard let changed = changeWatch.flush(watcher) else {
+            next?.stop()
+            scan(path: rootPath)
+            return
+        }
         let toRead = ChangedFolders.toRead(changed, in: root)
         if toRead.isEmpty {
+            // Nothing is read, so the watcher that has seen everything since the map was made stays.
+            next?.stop()
+            let flush = changeWatch.flush
             // A change made a moment ago may not have reached the history yet: it's asked once more.
+            // A rescan from there starts its own next watcher before it asks.
             rescanJob = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(1))
-                guard let self, self.root === root, !self.scanning, !self.trashing else { return }
-                guard let again = watcher.flush(), again.isEmpty else { self.rescan(); return }
+                guard !Task.isCancelled, let self else { return }
+                self.rescanJob = nil
+                guard self.root === root, !self.scanning, !self.trashing else { return }
+                guard let again = flush(watcher), again.isEmpty else { self.rescan(); return }
                 self.showNotice(Notice(text: String(localized: "Nothing has changed since the last scan."), canUndo: false))
             }
             return
         }
-        if toRead.contains(rootPath) { scan(path: rootPath); return }
-        // What changes while these are read is collected from now on.
-        refreshFolders(toRead, in: root, whole: ChangedFolders.Watcher(root: rootPath, since: ChangedFolders.now()))
+        if toRead.contains(rootPath) {
+            next?.stop()
+            scan(path: rootPath)
+            return
+        }
+        refreshFolders(toRead, in: root, whole: .some(next))
+    }
+
+    /// How changes under a map are watched: the event history's clock, a
+    /// watcher from a moment on, and what a watcher has collected so far.
+    /// Tests give their own.
+    struct ChangeWatch: Sendable {
+        var now: @Sendable () -> ChangedFolders.EventID = { ChangedFolders.now() }
+        var watch: @Sendable (String, ChangedFolders.EventID) -> ChangedFolders.Watcher? = { ChangedFolders.Watcher(root: $0, since: $1) }
+        var flush: @Sendable (ChangedFolders.Watcher) -> [String]? = { $0.flush() }
+    }
+    @ObservationIgnored var changeWatch = ChangeWatch()
+
+    /// The key a folder's saved scans are kept under (`Volumes.historyKey`),
+    /// nil for a disk that keeps none. It may ask the disk, so it's asked
+    /// off the main thread. Tests give their own.
+    @ObservationIgnored var historyKeyOf: @Sendable (String) -> String? = { Volumes.historyKey(for: $0) }
+    /// The mapped folder's history key, as asked when its scan started.
+    @ObservationIgnored private var mapHistoryKey: (path: String, key: Task<String?, Never>)?
+
+    /// The history key of `path`: the one its scan asked for, else asked now.
+    private func historyKey(for path: String) -> Task<String?, Never> {
+        if let known = mapHistoryKey, known.path == path { return known.key }
+        let keyOf = historyKeyOf
+        let key = Task.detached(priority: .userInitiated) { keyOf(path) }
+        mapHistoryKey = (path, key)
+        return key
     }
 
     /// What has changed under the map since its scan started, on this Mac's own disks.
@@ -646,6 +768,11 @@ final class StorageModel {
     @ObservationIgnored private var watcherRun = 0
     /// The second look when the first found nothing changed.
     @ObservationIgnored private(set) var rescanJob: Task<Void, Never>?
+
+    private func cancelPendingRescan() {
+        rescanJob?.cancel()
+        rescanJob = nil
+    }
 
     var refreshTitle: String {
         tab == .browse ? String(localized: "Refresh Current Folder") : String(localized: "Rescan Entire Map")
@@ -665,6 +792,7 @@ final class StorageModel {
     /// one go. `whole` is set when this stands in for a whole-map rescan:
     /// then a folder that can't be fully read means the whole map is read.
     private func refreshFolders(_ paths: [String], in root: Folder, whole: ChangedFolders.Watcher??) {
+        cancelPendingRescan()
         showReview = false
         allContentsChoice = nil
         progress?.cancel()
@@ -684,7 +812,22 @@ final class StorageModel {
         let parts = paths.map { ($0, root.find(path: $0)?.inheritedKind, DiskMapSkips.under($0).full) }
         let level = PerformanceLevel.inEffect()
         let workers = level.workers(background: false)
-        let read = scanSubfolder
+        // The hard-linked files the map counts outside these folders stay
+        // counted where they are. Collected off the main thread, as a reader
+        // of the map that a move waits for.
+        let predecessor = mapReader?.job
+        let owner = UUID()
+        let counting = Task.detached(priority: level.priority(background: false)) {
+            await predecessor?.value
+            return root.countedLinks(outside: paths, stop: { p.isCancelled })
+        }
+        let barrier = Task { _ = await counting.value }
+        mapReader = (owner, barrier)
+        Task { [weak self] in
+            await barrier.value
+            if self?.mapReader?.owner == owner { self?.mapReader = nil }
+        }
+        let read = scanSubfolderCounting
         let budget = scanBudget
         poller?.cancel()
         let interval = Responsiveness.current().publishInterval
@@ -697,9 +840,11 @@ final class StorageModel {
         }
         scanJob = Task.detached(priority: level.priority(background: false)) { [weak self] in
             defer { session.finish() }
+            // One set for every folder read, so a file with names in two of them is counted in one.
+            let counted = CountedLinks(await counting.value ?? [])
             var results: [(String, ScanResult)] = []
             for (path, kind, skips) in parts {
-                guard !p.isCancelled, let r = await budget.walk(background: false, progress: p, { read(path, p, workers, skips, kind) }) else { break }
+                guard !p.isCancelled, let r = await budget.walk(background: false, progress: p, { read(path, p, workers, skips, kind, counted) }) else { break }
                 results.append((path, r))
             }
             await self?.finishFolderRefresh(results.count == parts.count ? results : nil, map: root, progress: p, session: session, run: run, whole: whole)
@@ -728,13 +873,13 @@ final class StorageModel {
         let collect = collectFiles
         let indexLimit = Int.max
         let (memoryBudget, spillBase) = (largeResultBudget(), spillBase)
+        let keyAsked = whole == nil ? nil : self.historyKey(for: map.path)
         let worker = Task.detached(priority: .userInitiated) {
             await predecessor?.value
-            var patched: Folder? = map
-            for (path, result) in results where !progress.isCancelled {
-                patched = patched?.replacingSubtree(at: path, with: result.root, stop: { progress.isCancelled })
-            }
-            guard !progress.isCancelled, let updated = patched else { return nil as (Folder, [LargeFile], ScanIndex, SpillTable?, Snapshot?)? }
+            // Every folder read again goes into one copy of the map, not a copy each.
+            let patched = results.isEmpty ? map
+                : map.replacingSubtrees(results.map { (target: $0.0, replacement: $0.1.root) }, stop: { progress.isCancelled })
+            guard !progress.isCancelled, let updated = patched else { return nil as (Folder, [LargeFile], ScanIndex, SpillTable?, Snapshot?, String?)? }
             let files = collect(updated, { progress.isCancelled })
             guard !progress.isCancelled else { return nil }
             let index = ScanIndex(updated, limit: indexLimit, stop: { progress.isCancelled })
@@ -742,13 +887,15 @@ final class StorageModel {
             guard !progress.isCancelled else { spill?.remove(); return nil }
             // Standing in for a whole-map rescan, it adds to the history the same way.
             let snapshot = whole == nil ? nil : Snapshot(of: updated, incomplete: false, excluded: DiskMapSkips.under(updated.path).relative, stop: { progress.isCancelled })
-            return (updated, files, index, spill, snapshot)
+            // Known before the save is handed over, so the queue every pane's saves share never waits for a disk.
+            let key = snapshot == nil ? nil : await keyAsked?.value
+            return (updated, files, index, spill, snapshot, key)
         }
         let barrier = Task { _ = await worker.value }
         mapReader = (owner, barrier)
         let prepared = await worker.value
         if mapReader?.owner == owner { mapReader = nil }
-        guard run == epoch, !progress.isCancelled, let (updated, files, index, spill, snapshot) = prepared else {
+        guard run == epoch, !progress.isCancelled, let (updated, files, index, spill, snapshot, historyKey) = prepared else {
             prepared?.3?.remove()
             if let prepared { RetiredValue(prepared).releaseLater() }
             if run == epoch { finish(nil, large: nil, snapshot: nil, index: nil, run: run) }
@@ -760,7 +907,7 @@ final class StorageModel {
         current = location.lazy.compactMap { updated.find(path: $0) }.first ?? updated
         self.index = index
         installLargeFiles(files, spill: spill)
-        selection = selection.filter { Self.holds(updated, $0) }
+        selection = Self.held(selection, in: updated)
         marked = marked.filter { key, _ in !paths.contains { path in key == path || key.hasPrefix(path + "/") || path.hasPrefix(key + "/") } }
         denied.removeAll { d in paths.contains { d == $0 || d.hasPrefix($0 + "/") } }
         if let whole {
@@ -768,10 +915,9 @@ final class StorageModel {
             watcher = whole
             watcherRun = run
         }
-        if let snapshot {
+        if let snapshot, let key = historyKey {
             let base = snapshotBase
             StoreWrites.submit { [weak self] in
-                let key = Volumes.historyKey(for: snapshot.rootPath)
                 SnapshotStore.save(snapshot, key: key, base: base)
                 let found = SnapshotStore.history(for: key, base: base)
                 Task { @MainActor in
@@ -788,6 +934,7 @@ final class StorageModel {
     }
 
     func cancelScan() {
+        cancelPendingRescan()
         if scanning, stopAsked == nil { stopAsked = .now }
         progress?.cancel()
         guard scanning else { return }
@@ -798,6 +945,15 @@ final class StorageModel {
             guard !Task.isCancelled, let self, run == self.epoch, self.scanning, self.stopAsked != nil else { return }
             self.letGo(run: run)
         }
+    }
+
+    /// Dropping folder access also ends observation of the completed map.
+    func stop() {
+        cancelScan()
+        watcher?.stop()
+        watcher = nil
+        pendingWatcher?.stop()
+        pendingWatcher = nil
     }
 
     /// How long Stop waits for the disk before it stops waiting.
@@ -829,12 +985,15 @@ final class StorageModel {
     @ObservationIgnored private var stopAsked: ContinuousClock.Instant?
 
     /// The running walk, so a caller can wait for it to end.
-    private(set) var scanJob: Task<Void, Never>?
+    let fileScans = FileScanJobs()
+    private(set) var scanJob: Task<Void, Never>? {
+        didSet { fileScans.track(scanJob) }
+    }
 
     /// Maps `path`. In the App Sandbox a place outside the home folder is
     /// opened through the folder panel, which is what gives access to it.
     func map(place path: String) {
-        if Edition.current.isSandboxed, !path.hasPrefix(Home.path + "/"), path != Home.path {
+        if edition.isSandboxed, !path.hasPrefix(Home.path + "/"), path != Home.path {
             let panel = NSOpenPanel()
             panel.canChooseDirectories = true
             panel.canChooseFiles = false
@@ -877,6 +1036,25 @@ final class StorageModel {
         return folder.find(path: (path as NSString).deletingLastPathComponent)?.listedFiles.contains { $0.name == name } ?? false
     }
 
+    /// Which of `paths` `folder` has as a folder or a listed file, as
+    /// `holds` answers for each. Each parent folder is found once and its
+    /// entries' names are put in a set, so carrying over the selection of a
+    /// whole folder takes one pass over it.
+    nonisolated static func held(_ paths: Set<String>, in folder: Folder) -> Set<String> {
+        let base = folder.path
+        var out = Set<String>()
+        for (parentPath, group) in Dictionary(grouping: paths, by: { ($0 as NSString).deletingLastPathComponent }) {
+            var names = Set<String>()
+            if let parent = folder.find(path: parentPath) {
+                names.reserveCapacity(parent.subfolders.count + parent.listedFiles.count)
+                for f in parent.subfolders { names.insert(f.name) }
+                for f in parent.listedFiles { names.insert(f.name) }
+            }
+            for path in group where path == base || names.contains((path as NSString).lastPathComponent) { out.insert(path) }
+        }
+        return out
+    }
+
     private func installRoot(_ r: Folder, run: Int) {
         guard run == epoch, root == nil, !refreshing else { return }
         if let scanStarted { Timings.record(.firstMap, since: scanStarted) }
@@ -891,8 +1069,8 @@ final class StorageModel {
         revision += 1
     }
 
-    private func finish(_ r: ScanResult?, large: [LargeFile]?, snapshot: Snapshot?, index: ScanIndex?, run: Int, stopped: Bool = false,
-                        spill: SpillTable? = nil) {
+    private func finish(_ r: ScanResult?, large: [LargeFile]?, snapshot: Snapshot?, historyKey: Task<String?, Never>? = nil, index: ScanIndex?, run: Int,
+                        stopped: Bool = false, spill: SpillTable? = nil) {
         // A table that didn't become the list on screen goes at once.
         defer { if let spill, spill !== largeFilesSpill { spill.remove() } }
         guard run == epoch else { return }
@@ -935,7 +1113,7 @@ final class StorageModel {
         current = keep.flatMap { r.root.find(path: $0) } ?? r.root
         hovered = nil
         if !trashing && (!showReview || reviewScan != run) { marked.removeAll() }
-        if let current { selection = selected.filter { Self.holds(current, $0) } }
+        if let current { selection = Self.held(selected, in: current) }
         denied = r.deniedPaths
         incomplete = stopped || r.cancelled || !r.deniedPaths.isEmpty || r.root.unreadable
         // A complete map knows the moment it was read from, so a rescan can ask what changed since.
@@ -950,21 +1128,27 @@ final class StorageModel {
         lastDuration = r.duration
         liveFiles = r.root.fileCount
         liveBytes = r.root.size
-        if let snapshot {
+        // On another disk, the history is that disk's own; a disk that
+        // can't say which it is keeps none.
+        if let snapshot, let historyKey {
             // A scan started ahead of need adds to the history only every
             // few hours, so relaunches don't push older scans out of it.
             // Saved and read back off the main actor, in order with the
             // other saved results.
             let background = scanInBackground
             let base = snapshotBase
-            StoreWrites.submit { [weak self] in
-                // On another disk, the history is that disk's own.
-                let key = Volumes.historyKey(for: snapshot.rootPath)
-                if !background || SnapshotStore.isDue(for: key, base: base) { SnapshotStore.save(snapshot, key: key, base: base) }
-                let found = SnapshotStore.history(for: key, base: base)
-                Task { @MainActor in
-                    guard let self, run == self.epoch else { return }
-                    self.showHistory(found)
+            // The key was asked of the disk as the scan started. The save is
+            // handed over once it's known, so neither the map nor the queue
+            // every pane's saves go through waits for a disk that stops answering.
+            Task { [weak self] in
+                guard let key = await historyKey.value else { return }
+                StoreWrites.submit { [weak self] in
+                    if !background || SnapshotStore.isDue(for: key, base: base) { SnapshotStore.save(snapshot, key: key, base: base) }
+                    let found = SnapshotStore.history(for: key, base: base)
+                    Task { @MainActor in
+                        guard let self, run == self.epoch else { return }
+                        self.showHistory(found)
+                    }
                 }
             }
         }
@@ -1210,6 +1394,14 @@ final class StorageModel {
     /// map's own order (folders not scanned are empty).
     var hiding: ((Folder) -> Bool)? { showingLive ? isReady : nil }
 
+    /// Hovering and resizing keep the same ranks until navigation or a tree update.
+    func barRanks(in folder: Folder) -> RankedChartParts {
+        if let cachedBars, cachedBars.folder === folder, cachedBars.live == showingLive { return cachedBars.parts }
+        let parts = RankedChartParts(of: folder, limit: 40, include: hiding)
+        cachedBars = (folder, showingLive, parts)
+        return parts
+    }
+
     func isPending(_ f: Folder) -> Bool { !isReady(f) }
 
     /// A folder's size as far as it's known: its own total once finished,
@@ -1278,10 +1470,34 @@ final class StorageModel {
 
     func mark(_ items: [Marked]) {
         guard opened == nil, !trashing else { return }
-        var chosen = marked
-        for m in items { chosen[m.path] = m }
-        let outer = Set(Trasher.outermost(chosen.keys))
-        marked = chosen.filter { outer.contains($0.key) }
+        // What was chosen is already outermost, so only the new items are
+        // looked up: each among the folders above it, and what they hold
+        // among what was chosen before.
+        let before = chosenTop().paths
+        var incoming: [String: Marked] = [:]
+        for m in items { incoming[m.path] = m }
+        let all = before.union(incoming.keys)
+        let added = Set(incoming.keys.filter { !Self.hasFolder(above: $0, in: all) })
+        let holders = added.filter { $0.count > 1 }.map { $0 + "/" }
+        let inside: (String) -> Bool = holders.count <= 16
+            ? { path in holders.contains { path.hasPrefix($0) } }
+            : { path in Self.hasFolder(above: path, in: added) }
+        let top = before.filter { !inside($0) }.union(added)
+        var chosen: [String: Marked] = [:]
+        chosen.reserveCapacity(top.count)
+        for path in top { chosen[path] = incoming[path] ?? marked[path] }
+        marked = chosen
+        markedTop = (markRevision, top, chosen.values.reduce(0) { top.contains($1.path) ? $0 + $1.size : $0 })
+    }
+
+    /// Whether a folder above `path` is in `paths`, as `Trasher.outermost` asks it.
+    private nonisolated static func hasFolder(above path: String, in paths: Set<String>) -> Bool {
+        var cur = (path as NSString).deletingLastPathComponent
+        while cur.count > 1 {
+            if paths.contains(cur) { return true }
+            cur = (cur as NSString).deletingLastPathComponent
+        }
+        return false
     }
 
     func unmark(_ paths: some Sequence<String>) {
@@ -1306,9 +1522,18 @@ final class StorageModel {
     }
 
     /// Counted once when a folder and something inside it are both marked.
-    var markedBytes: Int64 {
+    var markedBytes: Int64 { chosenTop().bytes }
+
+    /// The outermost chosen paths and what they come to, for the choice as
+    /// it is: worked out once for each change of `marked`, not on every redraw.
+    @ObservationIgnored private var markedTop: (revision: UInt64, paths: Set<String>, bytes: Int64)?
+
+    private func chosenTop() -> (paths: Set<String>, bytes: Int64) {
+        if let markedTop, markedTop.revision == markRevision { return (markedTop.paths, markedTop.bytes) }
         let top = Set(Trasher.outermost(marked.keys))
-        return marked.values.filter { top.contains($0.path) }.reduce(0) { $0 + $1.size }
+        let bytes = marked.values.reduce(0) { top.contains($1.path) ? $0 + $1.size : $0 }
+        markedTop = (markRevision, top, bytes)
+        return (top, bytes)
     }
 
     /// Marks every rebuildable folder directly inside the current one.
@@ -1367,7 +1592,7 @@ final class StorageModel {
         let run = epoch
         let shown = revision
         let candidates = rows.filter { e in
-            !e.pending && e.folder.map { !$0.unreadable && !$0.wasNotScanned } != false
+            !e.pending && e.folder?.canChooseByAge != false
         }
         let byPath = Dictionary(candidates.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
         let list = candidates.map {
@@ -1420,20 +1645,31 @@ final class StorageModel {
     }
 
     func scannedRisk(for item: Marked) -> PathRisk? {
-        if let risk = PathRisk.of(item.path) { return risk }
-        guard item.isFolder else { return nil }
-        guard let folder = accessibleFolder(item.path), !isPending(folder), !(showingLive && folder === root) else { return .incomplete }
-        return folder.scannedRisk ?? (folder.riskComplete ? nil : .incomplete)
+        let direct = PathRisk.of(item.path)
+        guard item.isFolder else { return direct }
+        guard let folder = accessibleFolder(item.path), !isPending(folder), !(showingLive && folder === root) else { return direct ?? .incomplete }
+        if folder.hasIrreplaceableContents && direct?.isIrreplaceable != true { return folder.scannedRisk }
+        return direct ?? folder.scannedRisk ?? (folder.riskComplete ? nil : .incomplete)
     }
 
     /// Confirmation never waits for a directory reader.
     var canTrash: Bool { !trashing && !marked.isEmpty && opened == nil }
-    private(set) var trashing = false
+    private(set) var trashing: Bool {
+        get { removal.isRunning }
+        set { removal.isRunning = newValue }
+    }
     enum RemovalPhase { case preparing, stoppingScan, waiting, moving, restoring }
     private(set) var removalPhase: RemovalPhase?
-    private(set) var trashJob: Task<Void, Never>?
+    private(set) var trashJob: Task<Void, Never>? {
+        get { removal.job }
+        set { removal.job = newValue }
+    }
     @ObservationIgnored private var activeRemoval: TrashJob?
     private(set) var removalStopping = false
+    /// A report being built and written after its sheet closed.
+    var exportingReport = false
+    /// How many of the outermost chosen items the move has settled, while it moves.
+    var moveProgress: (done: Int, total: Int)? { removal.moveProgress }
     var canStopRemoval: Bool { trashing && activeRemoval != nil && !removalStopping && removalPhase != .restoring }
 
     func stopRemoval() {
@@ -1445,7 +1681,10 @@ final class StorageModel {
     /// Where moved items go; tests use a folder of their own.
     var trashBackend: TrashBackend = .live
     /// Where its moves and Undos wait their turn among every pane's.
-    var jobs: TrashJobs = .shared
+    var jobs: TrashJobs {
+        get { removal.jobs }
+        set { removal.jobs = newValue }
+    }
     /// What the user keeps in other panes: Deep Clean's keep list and the
     /// paths kept in Projects. Tests use lists of their own.
     var protections: UserProtections = .live {
@@ -1542,8 +1781,10 @@ final class StorageModel {
             let gate = Self.gate(folders: Set(items.filter(\.isFolder).map(\.path)), protections: protections, proofs: prepared.1, requireProof: true)
             removalPhase = .moving
             let movedAt = ContinuousClock.now
+            let progress = removal.beginMove(job, total: items.count)
+            defer { removal.endMove(job) }
             let outcome = await Task.detached(priority: .userInitiated) {
-                job.moveToTrash(items.map(\.path), through: gate, backend: backend)
+                job.moveToTrash(items.map(\.path), through: gate, backend: backend, progress: progress)
             }.value
             Timings.record(.removalMove, since: movedAt)
             trashing = false
@@ -1558,9 +1799,10 @@ final class StorageModel {
     /// Finalization readers of the visible tree are cooperative and must join.
     private func readerToJoinBeforePruning() -> Task<Void, Never>? {
         let shared = mapReader?.job
+        let reading = mapReadersDone()
         let active = retireReaderBeforePruning()
-        guard let shared else { return active }
-        return Task { await shared.value; await active?.value }
+        guard shared != nil || reading != nil else { return active }
+        return Task { await shared?.value; await reading?.value; await active?.value }
     }
 
     private func retireReaderBeforePruning() -> Task<Void, Never>? {
@@ -1592,6 +1834,15 @@ final class StorageModel {
         return nil
     }
 
+    /// The map was replaced: moves that can still be put back let go of its
+    /// folders. A kept move then never holds an earlier map in memory, and an
+    /// Undo never puts entries back into a map that is no longer shown.
+    private func forgetPrunedNodes() {
+        for run in removal.shelf.runs where run.pruned.contains(where: \.holdsNodes) {
+            removal.shelf.update(run.id) { $0.pruned = $0.pruned.map(\.withoutNodes) }
+        }
+    }
+
     /// A scan asked for while a move or Undo ran.
     private var scanAfterTrash: (path: String, background: Bool)?
 
@@ -1606,19 +1857,31 @@ final class StorageModel {
         var pruned: [Pruned] = []
         var movedBytes: Int64 = 0
         let movedPaths = Set(outcome.moved.map(\.original.path))
+        movedSinceIndex.formUnion(movedPaths)
         let movedReclaims = reclaims.filter { movedPaths.contains($0.key) }
         let freed = min(items.filter { movedPaths.contains($0.path) }.reduce(0) { $0 + $1.size },
                         movedReclaims.values.reduce(Reclaim(), +).bytes)
+        // The items of one folder find it once and look their names up in it,
+        // instead of each walking down from the root and along its entries.
+        typealias Entries = (folder: Folder, subfolders: [String: Folder], files: [String: FileItem])
+        var parents: [String: Entries?] = [:]
         for item in items where movedPaths.contains(item.path) {
             movedBytes += item.size
-            if item.isFolder, let f = root?.find(path: item.path), let parent = f.parent {
+            let parentPath = (item.path as NSString).deletingLastPathComponent
+            if parents[parentPath] == nil {
+                parents[parentPath] = .some(root?.find(path: parentPath).map { p in
+                    (p, Dictionary(p.subfolders.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a }),
+                     Dictionary(p.listedFiles.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a }))
+                })
+            }
+            guard let entries = parents[parentPath] ?? nil else { continue }
+            let name = (item.path as NSString).lastPathComponent
+            if item.isFolder, let f = entries.subfolders[name], let parent = f.parent {
                 parent.remove(f)
-                pruned.append(.folder(parent: parent, child: f))
-            } else if let parent = root?.find(path: (item.path as NSString).deletingLastPathComponent),
-                let file = parent.listedFiles.first(where: { $0.name == (item.path as NSString).lastPathComponent })
-            {
-                parent.removeFile(named: file.name)
-                pruned.append(.file(parent: parent, item: file))
+                pruned.append(.folder(parent: parent, child: f, path: item.path))
+            } else if let file = entries.files[name] {
+                entries.folder.removeFile(named: file.name)
+                pruned.append(.file(parent: entries.folder, item: file, path: item.path))
             }
         }
         if let choice = allContentsChoice, !choice.paths.isEmpty, choice.paths.isSubset(of: movedPaths),
@@ -1633,13 +1896,21 @@ final class StorageModel {
         hovered = nil
         treeExpanded = treeExpanded.filter { !removed($0) }
         let previousFiles = RetiredValue(largeFiles)
-        largeFiles = largeFiles.filter { !removed($0.path) }
+        // The files of one folder ask about that folder once, not each about every folder above it.
+        var folderGone: [String: Bool] = [:]
+        largeFiles = largeFiles.filter { file in
+            if movedPaths.contains(file.path) { return false }
+            if let gone = folderGone[file.folder] { return !gone }
+            let gone = movedPaths.contains(file.folder) || Marked.parent(of: file.folder, in: movedPaths) != nil
+            folderGone[file.folder] = gone
+            return !gone
+        }
         previousFiles.releaseLater()
         if largeFilesSpill != nil { spillRemoved += Trasher.outermost(movedPaths) }
         let record = CleanupRecord(source: CleanupSource.diskMap.rawValue, items: outcome.moved.count, bytes: freed, failed: outcome.failed.count)
         let needsRefresh = items.contains { $0.needsRefresh && movedPaths.contains($0.path) }
         if !outcome.moved.isEmpty {
-            shelf.add(Run(id: record.id, records: outcome.moved, pruned: pruned, refreshAfterUndo: needsRefresh, reclaims: movedReclaims))
+            removal.shelf.add(Run(id: record.id, records: outcome.moved, pruned: pruned, refreshAfterUndo: needsRefresh, reclaims: movedReclaims))
         }
         if needsRefresh, scanAfterTrash == nil { scanAfterTrash = (rootPath, false) }
         CleanupLog.submit(record, to: logURL)
@@ -1657,88 +1928,72 @@ final class StorageModel {
 
     /// Puts a move back, off the main thread: the one of history record
     /// `id`, or the latest.
-    func undoTrash(run id: UUID? = nil) {
-        guard !trashing else { return }
-        target = id ?? shelf.latest?.id
-        guard target.flatMap(shelf.run) != nil, !undoRecords.isEmpty else {
-            target = nil
-            return
-        }
-        let records = undoRecords
-        let refresh = undone?.refreshAfterUndo == true
+    @discardableResult
+    func undoTrash(run id: UUID? = nil) -> Task<Void, Never>? {
+        guard !trashing, let run = removal.runToRestore(id) else { return nil }
         trashing = true
         removalPhase = .restoring
         cancelScan()
         let scanningJob = scanJob
         let sharedReader = mapReader?.job
-        Task {
+        let reading = mapReadersDone()
+        trashJob = Task {
             await sharedReader?.value
+            await reading?.value
             await scanningJob?.value
-            let failedRecords = await jobs.perform(.putBack) { $0.putBack(records) }
+            let result = await removal.restore(run)
             trashing = false
             removalPhase = nil
-            applyUndo(failedRecords)
-            target = nil
-            if refresh, scanAfterTrash == nil { scanAfterTrash = (rootPath, false) }
+            applyUndo(result, to: run)
+            if run.refreshAfterUndo, scanAfterTrash == nil { scanAfterTrash = (rootPath, false) }
             startScanAfterTrash()
         }
+        return trashJob
     }
 
-    private func applyUndo(_ failedRecords: [TrashRecord]) {
-        let failed = Set(failedRecords.map(\.original.path))
+    private func applyUndo(_ result: TrashRestoration, to run: Run) {
+        let failed = result.failedPaths
         var bytes: Int64 = 0
         var stillOut: [Pruned] = []
-        for p in undoPruned {
+        // Back on disk, but taken from a map that was replaced since: the one on screen is read again.
+        var mapIsBehind = false
+        for p in run.pruned {
             switch p {
-            case .folder(let parent, let child) where !failed.contains(child.path):
+            case .folder(let parent, let child, let path) where !failed.contains(path):
                 parent.restore(child)
                 bytes += child.size
-            case .file(let parent, let item) where !failed.contains(parent.path + "/" + item.name):
+            case .file(let parent, let item, let path) where !failed.contains(path):
                 parent.restoreFile(item)
                 bytes += item.size
             case .smallFiles(let parent, let small) where failed.isEmpty:
                 parent.restoreSmallFiles(small)
                 bytes += small.bytes.total
+            case .gone(let path, let size) where path.map({ !failed.contains($0) }) ?? failed.isEmpty:
+                mapIsBehind = true
+                bytes += size
             default:
                 stillOut.append(p)
             }
         }
-        let restored = undoRecords.count - failed.count
+        if mapIsBehind, root != nil, opened == nil, scanAfterTrash == nil { scanAfterTrash = (rootPath, false) }
+        movedSinceIndex.subtract(result.restoredPaths)
         // Counted as the move was: what those items freed.
-        let reclaims = undone?.reclaims ?? [:]
-        let back = undoRecords.map(\.original.path).filter { !failed.contains($0) }
-        if !reclaims.isEmpty { bytes = back.compactMap { reclaims[$0] }.reduce(Reclaim(), +).bytes }
-        if let id = undoLogID { CleanupLog.submitRestore(id, restored: restored, bytes: bytes, failed: failed.count, in: logURL) }
+        if !run.reclaims.isEmpty { bytes = result.restoredPaths.compactMap { run.reclaims[$0] }.reduce(Reclaim(), +).bytes }
+        result.record(bytes: bytes, in: logURL)
         // What couldn't come back stays ready for another try.
-        undoRecords = failedRecords
-        undoPruned = stillOut
-        if failed.isEmpty, let id = undone?.id { shelf.remove(id) }
+        var remaining = run
+        remaining.records = result.failed
+        remaining.pruned = stillOut
+        removal.shelf.keepRemainder(remaining)
         revision += 1
-        showNotice(Notice(
-            text: failed.isEmpty ? String(localized: "Restored \(restored) items") : String(localized: "Restored \(restored); \(failed.count) couldn't be put back. Undo tries those again."),
-            canUndo: !failed.isEmpty))
+        showNotice(result.notice)
     }
 
-    /// The last move's notice with its Undo, shown again after a passing
-    /// notice while there's still something to put back.
-    private var undoNotice: Notice?
-
-    /// A notice with Undo stays until it's used, closed or replaced; any
-    /// other passes after a few seconds.
     func showReportNotice(_ text: String) { showNotice(Notice(text: text, canUndo: false)) }
 
-    private func showNotice(_ n: Notice) {
-        withAnimation(Motion.snappy) { notice = n }
-        if n.canUndo {
-            undoNotice = n
-            return
-        }
-        Task {
-            try? await Task.sleep(for: .seconds(4))
-            guard notice == n else { return }
-            withAnimation(Motion.snappy) { notice = undoRecords.isEmpty ? nil : undoNotice }
-        }
+    private func showNotice(_ notice: Notice) {
+        removal.show(notice, resumeUndo: true)
     }
 
-    func dismissNotice() { withAnimation(Motion.snappy) { notice = nil } }
+    func dismissNotice() { removal.dismissNotice() }
 }

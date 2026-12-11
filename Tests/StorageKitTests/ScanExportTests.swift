@@ -1,7 +1,8 @@
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
 
 @Suite struct ScanExportTests {
     @Test func aSavedScanOpensToTheSameTotals() throws {
@@ -36,5 +37,27 @@ import Testing
         ] {
             #expect(throws: ScanExport.Failure.damaged) { _ = try ScanExport.read(Data((head + rest).utf8)).tree() }
         }
+    }
+
+    /// A saved scan of one chain of folders `levels` deep below its root.
+    private func chain(_ levels: Int) -> Data {
+        var items = [#"{"n":"synthetic","p":-1,"s":0,"m":0,"k":7,"c":0,"b":0}"#]
+        for i in 0..<levels { items.append(#"{"n":"d","p":\#(i),"s":0,"m":0,"k":7,"c":0,"b":0}"#) }
+        let head = #"{"format":"mymole-scan","version":1,"rootPath":"/synthetic","date":"2026-11-07T00:00:00Z","truncated":false,"items":["#
+        return Data((head + items.joined(separator: ",") + "]}").utf8)
+    }
+
+    @Test func foldersDeeperThanAnyRealScanAreRefused() {
+        #expect(throws: ScanExport.Failure.damaged) { try ScanExport.read(chain(ScanExport.depthLimit + 1)) }
+    }
+
+    @Test func foldersAsDeepAsTheLimitOpen() throws {
+        let root = try ScanExport.read(chain(ScanExport.depthLimit)).tree()
+        var deepest = root
+        while let next = deepest.subfolders.first { deepest = next }
+        #expect(deepest.path == "/synthetic" + String(repeating: "/d", count: ScanExport.depthLimit))
+        let report = ScanReport(root: root, options: .init(depth: nil, files: nil, paths: .full, hidden: true), home: nil)
+        #expect(report.folders.count == ScanExport.depthLimit)
+        #expect(report.folders.last?.path == deepest.path && report.folders.last?.level == ScanExport.depthLimit)
     }
 }

@@ -1,4 +1,5 @@
 #if !APPSTORE
+import Darwin.membership
 import Foundation
 import Security
 
@@ -68,8 +69,21 @@ public struct HelperServiceIdentity: Sendable, Equatable {
         return identity
     }
 
-    public static func acceptsUser(_ uid: uid_t, consoleUID: uid_t?) -> Bool {
-        uid >= 501 && consoleUID == uid
+    /// The user at the console, and an administrator of this Mac: without the
+    /// service, macOS would ask anyone else for an administrator's password.
+    public static func acceptsUser(_ uid: uid_t, consoleUID: uid_t?,
+                                   isAdministrator: (uid_t) -> Bool = HelperServiceIdentity.isAdministrator) -> Bool {
+        uid >= 501 && consoleUID == uid && isAdministrator(uid)
+    }
+
+    /// A member of the admin group (gid 80), as the system's membership
+    /// service answers it, so nested groups and directory accounts count.
+    /// Any failure of the lookup answers no.
+    public static func isAdministrator(_ uid: uid_t) -> Bool {
+        var user = [UInt8](repeating: 0, count: 16), group = [UInt8](repeating: 0, count: 16)
+        guard mbr_uid_to_uuid(uid, &user) == 0, mbr_gid_to_uuid(80, &group) == 0 else { return false }
+        var member: Int32 = 0
+        return mbr_check_membership(&user, &group, &member) == 0 && member != 0
     }
 
     public static func acceptsRequest(_ argument: String, uid: uid_t) -> Bool {
@@ -78,6 +92,16 @@ public struct HelperServiceIdentity: Sendable, Equatable {
               envelope.version == PrivilegedTool.version else { return false }
         if case .applicationTrash(let request, _) = envelope.request { return request.uid == uid }
         return true
+    }
+
+    /// Whether `argument` names a version other than this tool's. Only the
+    /// version is read, since a newer request may not decode here at all;
+    /// anything that doesn't read, or names no version, answers no.
+    public static func isFromAnotherVersion(_ argument: String) -> Bool {
+        struct Versioned: Decodable { let version: String }
+        guard argument.utf8.count <= 1_048_576, let data = Data(base64Encoded: argument),
+              let envelope = try? JSONDecoder().decode(Versioned.self, from: data) else { return false }
+        return envelope.version != PrivilegedTool.version
     }
 }
 #endif

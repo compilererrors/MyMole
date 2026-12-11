@@ -2,7 +2,9 @@ import Darwin
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
+@testable import StorageProjects
 
 /// What the user keeps by path, read together for the panes that move what
 /// another pane's list protects.

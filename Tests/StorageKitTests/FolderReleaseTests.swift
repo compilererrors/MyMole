@@ -1,7 +1,8 @@
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
 
 /// Dropping a map frees only its top folder where it's dropped; the rest
 /// is freed elsewhere, all of it.

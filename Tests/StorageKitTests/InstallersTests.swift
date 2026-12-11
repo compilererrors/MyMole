@@ -1,7 +1,9 @@
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
+@testable import StorageCleanup
 
 @Suite struct InstallerFinderTests {
     private func locations(_ box: Sandbox) -> [InstallerLocation] {

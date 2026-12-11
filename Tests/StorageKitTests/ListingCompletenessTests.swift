@@ -2,7 +2,10 @@ import Darwin
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageAppRules
+@testable import StorageCleanup
+@testable import StorageProjects
 
 /// A search folder that's there but can't be read makes the result
 /// incomplete, so it never replaces a complete saved one; a folder that

@@ -4,51 +4,105 @@ import SwiftUI
 
 /// One row of a `FileTable`. Every column is optional; a table shows the
 /// columns it was given.
-struct FileRow: Identifiable, Equatable, Sendable {
+package struct FileRow: Identifiable, Equatable, Sendable {
     /// The item's identity; file rows use their absolute path.
-    let id: String
-    var name: String
+    package let id: String
+    package var name: String
     /// nil while the item is still being measured ("Scanning…").
-    var size: Int64?
+    package var size: Int64?
     /// Of `size`, what could be removed.
-    var freeable: Int64?
+    package var freeable: Int64?
     /// Growth since an earlier measurement; negative when it shrank.
-    var change: Int64?
-    var changeHelp: String?
-    var modified: Date?
-    var kind: String?
-    var items: Int?
-    var location: String?
-    var symbol = "doc"
+    package var change: Int64?
+    package var changeHelp: String?
+    package var modified: Date?
+    package var kind: String?
+    package var items: Int?
+    package var location: String?
+    package var symbol = "doc"
     /// A second line under the name, as Mail shows a message's sender: what
     /// would otherwise need columns of its own in a narrow table.
-    var subtitle: String?
-    var tint: NSColor?
-    var badge: String?
-    var badgeHelp: String?
+    package var subtitle: String?
+    package var tint: NSColor?
+    package var badge: String?
+    package var badgeHelp: String?
     /// Green unless the badge says something else than "fine".
-    var badgeTint: NSColor?
-    var locked = false
+    package var badgeTint: NSColor?
+    package var locked = false
     /// A measured item may still be protected or required in this review.
-    var canChoose = true
+    package var canChoose = true
     /// Some tools identify an item for removal without reporting its size.
-    var canChooseWithoutSize = false
-    var reviewBeforeChoosing = false
+    package var canChooseWithoutSize = false
+    package var reviewBeforeChoosing = false
     /// A retained duplicate can still be chosen individually, but bulk choice keeps it.
     /// By default, bulk choice waits for a size. Some tools can identify removable items without one.
-    var bulkCheckable: Bool?
-    var showsChoiceControl = true
-    var choiceHelp: String?
-    var sizePlaceholder: String?
-    var pinned = false
+    package var bulkCheckable: Bool?
+    package var showsChoiceControl = true
+    package var choiceHelp: String?
+    package var sizePlaceholder: String?
+    package var pinned = false
 
-    var isChoiceEditable: Bool { canChoose && (size != nil || canChooseWithoutSize) }
+    package init(
+        id: String,
+        name: String,
+        size: Int64? = nil,
+        freeable: Int64? = nil,
+        change: Int64? = nil,
+        changeHelp: String? = nil,
+        modified: Date? = nil,
+        kind: String? = nil,
+        items: Int? = nil,
+        location: String? = nil,
+        symbol: String = "doc",
+        subtitle: String? = nil,
+        tint: NSColor? = nil,
+        badge: String? = nil,
+        badgeHelp: String? = nil,
+        badgeTint: NSColor? = nil,
+        locked: Bool = false,
+        canChoose: Bool = true,
+        canChooseWithoutSize: Bool = false,
+        reviewBeforeChoosing: Bool = false,
+        bulkCheckable: Bool? = nil,
+        showsChoiceControl: Bool = true,
+        choiceHelp: String? = nil,
+        sizePlaceholder: String? = nil,
+        pinned: Bool = false
+    ) {
+        self.id = id
+        self.name = name
+        self.size = size
+        self.freeable = freeable
+        self.change = change
+        self.changeHelp = changeHelp
+        self.modified = modified
+        self.kind = kind
+        self.items = items
+        self.location = location
+        self.symbol = symbol
+        self.subtitle = subtitle
+        self.tint = tint
+        self.badge = badge
+        self.badgeHelp = badgeHelp
+        self.badgeTint = badgeTint
+        self.locked = locked
+        self.canChoose = canChoose
+        self.canChooseWithoutSize = canChooseWithoutSize
+        self.reviewBeforeChoosing = reviewBeforeChoosing
+        self.bulkCheckable = bulkCheckable
+        self.showsChoiceControl = showsChoiceControl
+        self.choiceHelp = choiceHelp
+        self.sizePlaceholder = sizePlaceholder
+        self.pinned = pinned
+    }
+
+    package var isChoiceEditable: Bool { canChoose && (size != nil || canChooseWithoutSize) }
 }
 
-enum FileColumn: String, CaseIterable, Sendable {
+package enum FileColumn: String, CaseIterable, Sendable {
     case name, size, change, freeable, modified, kind, items, location
 
-    var title: String {
+    package var title: String {
         switch self {
         case .name: String(localized: "Name")
         case .size: String(localized: "Size")
@@ -62,12 +116,12 @@ enum FileColumn: String, CaseIterable, Sendable {
     }
 
     /// Names and places read A→Z first; numbers and dates biggest/newest first.
-    var ascendingFirst: Bool { self == .name || self == .kind || self == .location }
+    package var ascendingFirst: Bool { self == .name || self == .kind || self == .location }
 
-    var isNumber: Bool { self == .size || self == .change || self == .freeable || self == .items }
+    package var isNumber: Bool { self == .size || self == .change || self == .freeable || self == .items }
 
     /// Shared by every table and outline, so a column is as wide everywhere.
-    var width: (min: CGFloat, ideal: CGFloat, max: CGFloat) {
+    package var width: (min: CGFloat, ideal: CGFloat, max: CGFloat) {
         switch self {
         case .name: (120, 200, 32_768)
         case .size: (64, 80, 32_768)
@@ -82,7 +136,7 @@ enum FileColumn: String, CaseIterable, Sendable {
 }
 
 /// An entry of a table's context menu.
-enum TableMenuEntry {
+package enum TableMenuEntry {
     case action(String, () -> Void)
     /// Opens Quick Look on the rows the menu is for.
     case quickLook
@@ -91,47 +145,92 @@ enum TableMenuEntry {
 }
 
 /// A one-time menu request; later header clicks keep their native behavior.
-struct FileSortRequest: Equatable {
-    let id = UUID()
-    let column: FileColumn
-    let ascending: Bool
+package struct FileSortRequest: Equatable {
+    package let id = UUID()
+    package let column: FileColumn
+    package let ascending: Bool
+
+    package init(column: FileColumn, ascending: Bool) {
+        self.column = column
+        self.ascending = ascending
+    }
 }
 
 /// A virtualized native file table with sortable, resizable columns.
-struct FileTable: NSViewRepresentable {
-    var rows: [FileRow]
-    var columns: [FileColumn]
-    var hiddenByDefault: Set<FileColumn> = []
+package struct FileTable: NSViewRepresentable {
+    package var rows: [FileRow]
+    package var columns: [FileColumn]
+    package var hiddenByDefault: Set<FileColumn> = []
     /// Column titles that read better for this table ("Last Active").
-    var titles: [FileColumn: String] = [:]
+    package var titles: [FileColumn: String] = [:]
     /// Remembers column widths, order, visibility and sort.
-    var autosave: String
-    var defaultSort: FileColumn = .size
-    var sortRequest: FileSortRequest?
-    @Binding var selection: Set<String>
+    package var autosave: String
+    package var defaultSort: FileColumn = .size
+    package var sortRequest: FileSortRequest?
+    @Binding package var selection: Set<String>
     /// Marked paths; nil hides the checkboxes.
-    var marks: Set<String>?
-    var onToggleMark: (String) -> Void = { _ in }
-    var onOpen: ([String]) -> Void = { _ in }
-    var onMark: (([String]) -> Void)?
+    package var marks: Set<String>?
+    package var onToggleMark: (String) -> Void = { _ in }
+    package var onOpen: ([String]) -> Void = { _ in }
+    package var onMark: (([String]) -> Void)?
     /// Explicit add/remove semantics; nil hides the bulk checkbox.
-    var onSetMarks: (([String], Bool) -> Void)?
-    var bulkChoiceHelp: String?
-    var bulkChoicesEnabled = true
-    var onHover: (String?) -> Void = { _ in }
-    var menu: ([String]) -> [TableMenuEntry] = { FileActions.inspectionMenu($0) }
+    package var onSetMarks: (([String], Bool) -> Void)?
+    package var bulkChoiceHelp: String?
+    package var bulkChoicesEnabled = true
+    package var onHover: (String?) -> Void = { _ in }
+    package var menu: ([String]) -> [TableMenuEntry] = { FileActions.inspectionMenu($0) }
     /// Groups and integration records map their IDs to real files explicitly.
-    var filePaths: ([String]) -> [String] = { FileActions.paths($0) }
+    package var filePaths: ([String]) -> [String] = { FileActions.paths($0) }
 
-    static var rowHeight: CGFloat { DS.Table.row }
+    package init(
+        rows: [FileRow],
+        columns: [FileColumn],
+        hiddenByDefault: Set<FileColumn> = [],
+        titles: [FileColumn: String] = [:],
+        autosave: String,
+        defaultSort: FileColumn = .size,
+        sortRequest: FileSortRequest? = nil,
+        selection: Binding<Set<String>>,
+        marks: Set<String>? = nil,
+        onToggleMark: @escaping (String) -> Void = { _ in },
+        onOpen: @escaping ([String]) -> Void = { _ in },
+        onMark: (([String]) -> Void)? = nil,
+        onSetMarks: (([String], Bool) -> Void)? = nil,
+        bulkChoiceHelp: String? = nil,
+        bulkChoicesEnabled: Bool = true,
+        onHover: @escaping (String?) -> Void = { _ in },
+        menu: @escaping ([String]) -> [TableMenuEntry] = { FileActions.inspectionMenu($0) },
+        filePaths: @escaping ([String]) -> [String] = { FileActions.paths($0) }
+    ) {
+        self.rows = rows
+        self.columns = columns
+        self.hiddenByDefault = hiddenByDefault
+        self.titles = titles
+        self.autosave = autosave
+        self.defaultSort = defaultSort
+        self.sortRequest = sortRequest
+        _selection = selection
+        self.marks = marks
+        self.onToggleMark = onToggleMark
+        self.onOpen = onOpen
+        self.onMark = onMark
+        self.onSetMarks = onSetMarks
+        self.bulkChoiceHelp = bulkChoiceHelp
+        self.bulkChoicesEnabled = bulkChoicesEnabled
+        self.onHover = onHover
+        self.menu = menu
+        self.filePaths = filePaths
+    }
 
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    package static var rowHeight: CGFloat { DS.Table.row }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
+    package func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    package func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
         NativeListViewport.size(proposal)
     }
 
-    func makeNSView(context: Context) -> NSScrollView {
+    package func makeNSView(context: Context) -> NSScrollView {
         let table = FileTableView()
         HoverHelpTracker.install(on: table)
         table.coordinator = context.coordinator
@@ -185,13 +284,13 @@ struct FileTable: NSViewRepresentable {
         return scroll
     }
 
-    static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
+    package static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
         coordinator.stopSorting()
         coordinator.stopPresentation()
         NSTableView.stopFitting(&coordinator.fitting)
     }
 
-    func updateNSView(_ scroll: NSScrollView, context: Context) {
+    package func updateNSView(_ scroll: NSScrollView, context: Context) {
         let c = context.coordinator
         c.parent = self
         c.enabled = context.environment.isEnabled
@@ -204,7 +303,7 @@ struct FileTable: NSViewRepresentable {
     /// `rows` in the order of a column, ties broken by name, as Finder does.
     /// The column's values are read out once and positions are sorted, so
     /// the rows themselves, which are large, move only once.
-    nonisolated static func sorted(_ rows: [FileRow], by col: FileColumn, ascending asc: Bool) -> [FileRow] {
+    package nonisolated static func sorted(_ rows: [FileRow], by col: FileColumn, ascending asc: Bool) -> [FileRow] {
         // Read out once: a sort compares a row many times, and each read of
         // the large row would copy it.
         let pins = rows.map(\.pinned)
@@ -255,19 +354,19 @@ struct FileTable: NSViewRepresentable {
     // MARK: Coordinator
 
     @MainActor
-    final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
-        var parent: FileTable
-        var enabled = true {
+    package final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
+        package var parent: FileTable
+        package var enabled = true {
             didSet {
                 if enabled != oldValue, let table { refreshChoices(table) }
             }
         }
-        weak var table: FileTableView?
-        weak var rowMenu: NSMenu?
-        weak var headerMenu: NSMenu?
-        var fitting: [NSObjectProtocol] = []
+        package weak var table: FileTableView?
+        package weak var rowMenu: NSMenu?
+        package weak var headerMenu: NSMenu?
+        package var fitting: [NSObjectProtocol] = []
         private var source: [FileRow] = []
-        private(set) var shown: [FileRow] = []
+        package private(set) var shown: [FileRow] = []
         private var marks: Set<String>? {
             didSet { listedChoice = choices.availability(marks ?? []) }
         }
@@ -282,10 +381,10 @@ struct FileTable: NSViewRepresentable {
             let unchanged: Bool
             let choices: ListedChoices
         }
-        private(set) var sortGeneration = 0
+        package private(set) var sortGeneration = 0
         private var installedGeneration = -1
         private let sorter = OffMain<Prepared?>(nil)
-        private(set) var sortJob: Task<Void, Never>?
+        package private(set) var sortJob: Task<Void, Never>?
         private var appliedSource: [FileRow] = []
         private var appliedColumn: FileColumn?
         private var appliedAscending = false
@@ -297,7 +396,7 @@ struct FileTable: NSViewRepresentable {
         private var requestedSelection: Set<String>?
         private var pendingDisplay: (Prepared, Int)?
         private var resume: DispatchWorkItem?
-        private(set) var presentationActive = true
+        package private(set) var presentationActive = true
         private weak var observedWindow: NSWindow?
         private var windowObservers: [NSObjectProtocol] = []
         /// Set while the table's selection is changed from code, so it isn't
@@ -306,20 +405,21 @@ struct FileTable: NSViewRepresentable {
         private var lastSortRequest: UUID?
         private var density = Density.current
 
-        init(_ parent: FileTable) { self.parent = parent }
+        package init(_ parent: FileTable) { self.parent = parent }
 
-        func applyDensity(_ value: Density) {
+        package func applyDensity(_ value: Density) {
             guard density != value, let table else { return }
             density = value
             let anchor = TableScrollAnchor(table) { self.shown.indices.contains($0) ? self.shown[$0].id : nil }
             table.style = DS.Table.style
             table.configureRows(height: DS.Table.row)
             refreshVisibleCells()
-            table.updateScrollableWidth()
+            // The inset style's margins come and go with density: Name gives way again.
+            table.fitFlexibleColumn(FileColumn.name.rawValue)
             anchor.restore(in: table) { rowIndex[$0] }
         }
 
-        func applySortRequest() {
+        package func applySortRequest() {
             guard let request = parent.sortRequest, lastSortRequest != request.id, let table,
                   let column = table.tableColumns.first(where: { $0.identifier.rawValue == request.column.rawValue }) else { return }
             lastSortRequest = request.id
@@ -329,14 +429,14 @@ struct FileTable: NSViewRepresentable {
             table.columnsChanged()
         }
 
-        var savedSort: NSSortDescriptor? {
+        package var savedSort: NSSortDescriptor? {
             guard let s = UserDefaults.standard.string(forKey: parent.autosave + ".sort") else { return nil }
             let parts = s.split(separator: ":")
             guard parts.count == 2, FileColumn(rawValue: String(parts[0])) != nil else { return nil }
             return NSSortDescriptor(key: String(parts[0]), ascending: parts[1] == "a")
         }
 
-        func load(_ rows: [FileRow], marks: Set<String>?, selection: Set<String>) {
+        package func load(_ rows: [FileRow], marks: Set<String>?, selection: Set<String>) {
             guard let table else { return }
             let sameStorage = rows.count == source.count && rows.withUnsafeBufferPointer { left in
                 source.withUnsafeBufferPointer { left.baseAddress == $0.baseAddress }
@@ -367,7 +467,7 @@ struct FileTable: NSViewRepresentable {
                 && sortJob == nil && pendingDisplay == nil
         }
 
-        func setListedMarks(_ checked: Bool? = nil) {
+        package func setListedMarks(_ checked: Bool? = nil) {
             guard table != nil, canSetListedMarks, marks != nil, let action = parent.onSetMarks else { return }
             let checked = checked ?? listedChoice.canCheck
             let ids = checked ? choices.checkable : choices.clearable
@@ -392,7 +492,8 @@ struct FileTable: NSViewRepresentable {
         private func select(_ ids: Set<String>, reveal: Bool = true) {
             guard let table else { return }
             requestedSelection = ids
-            let set = IndexSet(ids.compactMap { rowIndex[$0] })
+            // In row order: an index set built in a set's order costs time by the square of a large selection.
+            let set = IndexSet(ids.compactMap { rowIndex[$0] }.sorted())
             let wasSyncing = syncing
             syncing = true
             if table.selectedRowIndexes != set { table.selectRowIndexes(set, byExtendingSelection: false) }
@@ -443,7 +544,7 @@ struct FileTable: NSViewRepresentable {
             return Prepared(source: input, rows: sorted, index: index, column: column, ascending: ascending, sameOrder: sameOrder, changes: changes, unchanged: false, choices: ListedChoices(input))
         }
 
-        func stopSorting() {
+        package func stopSorting() {
             sortGeneration += 1
             sortJob?.cancel()
             sortJob = nil
@@ -496,7 +597,7 @@ struct FileTable: NSViewRepresentable {
 
         /// Update existing cells in place. Recreating visible views on each
         /// measurement flashes selection chrome and interrupts pointer tracking.
-        func refreshVisibleCells() {
+        package func refreshVisibleCells() {
             guard let table else { return }
             table.enumerateAvailableRowViews { rowView, row in
                 guard self.shown.indices.contains(row) else { return }
@@ -510,7 +611,7 @@ struct FileTable: NSViewRepresentable {
             }
         }
 
-        func bindWindow(_ window: NSWindow?) {
+        package func bindWindow(_ window: NSWindow?) {
             if let window, observedWindow === window { return }
             for token in windowObservers { NotificationCenter.default.removeObserver(token) }
             windowObservers = []
@@ -529,7 +630,7 @@ struct FileTable: NSViewRepresentable {
             setPresentationActive(window.isVisible && !window.isMiniaturized && window.occlusionState.contains(.visible))
         }
 
-        func setPresentationActive(_ active: Bool) {
+        package func setPresentationActive(_ active: Bool) {
             guard presentationActive != active else { return }
             presentationActive = active
             resume?.cancel()
@@ -553,7 +654,7 @@ struct FileTable: NSViewRepresentable {
             DispatchQueue.main.async(execute: item)
         }
 
-        func stopPresentation() {
+        package func stopPresentation() {
             resume?.cancel()
             for token in windowObservers { NotificationCenter.default.removeObserver(token) }
             windowObservers = []
@@ -563,18 +664,18 @@ struct FileTable: NSViewRepresentable {
 
         // Rows the menu or a key acts on: the selection, or the clicked row
         // when it's outside the selection (as in Finder).
-        func targetIDs(clicked: Int) -> [String] {
+        package func targetIDs(clicked: Int) -> [String] {
             guard let table else { return [] }
             if clicked >= 0, clicked < shown.count, !table.selectedRowIndexes.contains(clicked) { return [shown[clicked].id] }
             return table.selectedRowIndexes.compactMap { $0 < shown.count ? shown[$0].id : nil }
         }
 
-        var selectedPaths: [String] { FileActions.paths(parent.filePaths(targetIDs(clicked: -1))) }
-        var previewURLs: [URL] { selectedPaths.map { URL(fileURLWithPath: $0) } }
+        package var selectedPaths: [String] { FileActions.paths(parent.filePaths(targetIDs(clicked: -1))) }
+        package var previewURLs: [URL] { selectedPaths.map { URL(fileURLWithPath: $0) } }
 
         // MARK: Data source and delegate
 
-        func numberOfRows(in tableView: NSTableView) -> Int { shown.count }
+        package func numberOfRows(in tableView: NSTableView) -> Int { shown.count }
 
         private func configure(_ cell: FileNameCell, for row: FileRow) {
             cell.configure(row, marked: marks.map { $0.contains(row.id) }, dimUnmeasured: parent.columns.contains(.size)) { [weak self] in
@@ -584,7 +685,7 @@ struct FileTable: NSViewRepresentable {
             cell.setChoosingEnabled(enabled)
         }
 
-        func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        package func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
             guard let id = tableColumn?.identifier, let col = FileColumn(rawValue: id.rawValue), row < shown.count else { return nil }
             let r = shown[row]
             if col == .name {
@@ -597,22 +698,22 @@ struct FileTable: NSViewRepresentable {
             return cell
         }
 
-        func tableView(_ tableView: NSTableView, sizeToFitWidthOfColumn column: Int) -> CGFloat {
+        package func tableView(_ tableView: NSTableView, sizeToFitWidthOfColumn column: Int) -> CGFloat {
             tableView.visibleContentWidth(of: column)
         }
 
-        func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+        package func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
             LinedRowView.make(in: tableView)
         }
 
-        func tableView(_ tableView: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) {
+        package func tableView(_ tableView: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) {
             if let d = tableView.sortDescriptors.first, let key = d.key {
                 UserDefaults.standard.set("\(key):\(d.ascending ? "a" : "d")", forKey: parent.autosave + ".sort")
             }
             resort()
         }
 
-        func tableViewSelectionDidChange(_ notification: Notification) {
+        package func tableViewSelectionDidChange(_ notification: Notification) {
             guard !syncing else { return }
             let ids = selectedIDs
             requestedSelection = ids
@@ -622,17 +723,17 @@ struct FileTable: NSViewRepresentable {
             }
         }
 
-        func tableView(_ tableView: NSTableView, typeSelectStringFor tableColumn: NSTableColumn?, row: Int) -> String? {
+        package func tableView(_ tableView: NSTableView, typeSelectStringFor tableColumn: NSTableColumn?, row: Int) -> String? {
             tableColumn?.identifier.rawValue == FileColumn.name.rawValue && row < shown.count ? shown[row].name : nil
         }
 
-        @objc func doubleClicked() {
+        @objc package func doubleClicked() {
             guard let table, table.clickedRow >= 0 else { return }
             open(clicked: table.clickedRow)
         }
 
-        func open(clicked: Int = -1) { let ids = targetIDs(clicked: clicked); if !ids.isEmpty { parent.onOpen(ids) } }
-        func mark() {
+        package func open(clicked: Int = -1) { let ids = targetIDs(clicked: clicked); if !ids.isEmpty { parent.onOpen(ids) } }
+        package func mark() {
             let ids = targetIDs(clicked: -1)
             guard enabled, !ids.isEmpty else { return }
             if let action = parent.onMark {
@@ -649,11 +750,11 @@ struct FileTable: NSViewRepresentable {
                 if !chosen.isEmpty { action(chosen, false) }
             }
         }
-        func hover(row: Int) { parent.onHover(row >= 0 && row < shown.count ? shown[row].id : nil) }
+        package func hover(row: Int) { parent.onHover(row >= 0 && row < shown.count ? shown[row].id : nil) }
 
         // MARK: Menus
 
-        func menuNeedsUpdate(_ menu: NSMenu) {
+        package func menuNeedsUpdate(_ menu: NSMenu) {
             Timings.measure(.menu) { updateMenu(menu) }
         }
 
@@ -670,7 +771,7 @@ struct FileTable: NSViewRepresentable {
             table.addColumnSubmenu(to: menu)
         }
 
-        func keyboardMenu() -> NSMenu {
+        package func keyboardMenu() -> NSMenu {
             let menu = NSMenu()
             add(parent.menu(targetIDs(clicked: -1)), to: menu, clickedRow: -1)
             addListedChoices(to: menu)
@@ -680,7 +781,7 @@ struct FileTable: NSViewRepresentable {
 
         /// A tracked menu can outlive a sort. Resolve its original identities,
         /// never a saved row number that now belongs to a different file.
-        func selectForPreview(_ ids: Set<String>) -> Bool {
+        package func selectForPreview(_ ids: Set<String>) -> Bool {
             let current = Set(ids.filter { rowIndex[$0] != nil })
             guard !current.isEmpty else { return false }
             parent.selection = current
@@ -723,28 +824,33 @@ struct FileTable: NSViewRepresentable {
 }
 
 /// The table view itself: keys, hover, Quick Look.
-final class FileTableView: NSTableView, LinedTable, UserColumnTable {
-    var lineGeometry: LineGeometry?
+package final class FileTableView: NSTableView, LinedTable, UserColumnTable {
+    package var lineGeometry: LineGeometry?
 
-    var defaultHiddenColumns = Set<String>()
-    var columnViewport: ColumnViewport?
-    var sizeOutOfView = false
-    weak var coordinator: FileTable.Coordinator?
-    var lines = TableLines.none
-    var lineColor = NSColor.separatorColor
+    package override func viewWillDraw() {
+        prepareRowLines()
+        super.viewWillDraw()
+    }
+
+    package var defaultHiddenColumns = Set<String>()
+    package var columnViewport: ColumnViewport?
+    package var sizeOutOfView = false
+    package weak var coordinator: FileTable.Coordinator?
+    package var lines = TableLines.none
+    package var lineColor = NSColor.separatorColor
     private var tracking: NSTrackingArea?
 
-    override func viewDidMoveToWindow() {
+    package override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         coordinator?.bindWindow(window)
     }
 
-    override func drawBackground(inClipRect clipRect: NSRect) {
+    package override func drawBackground(inClipRect clipRect: NSRect) {
         super.drawBackground(inClipRect: clipRect)
         drawColumnLinesAboveRows(in: clipRect)
     }
 
-    override func hitTest(_ point: NSPoint) -> NSView? {
+    package override func hitTest(_ point: NSPoint) -> NSView? {
         let hit = super.hitTest(point)
         guard hit != nil, let superview else { return hit }
         if let event = window?.currentEvent,
@@ -762,7 +868,7 @@ final class FileTableView: NSTableView, LinedTable, UserColumnTable {
         return cell.choosingControl(at: cell.convert(location, from: self)) ?? hit
     }
 
-    override func keyDown(with event: NSEvent) {
+    package override func keyDown(with event: NSEvent) {
         if handleFileKey(event) { return }
         let plain = event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
         switch event.keyCode {
@@ -778,7 +884,7 @@ final class FileTableView: NSTableView, LinedTable, UserColumnTable {
         }
     }
 
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    package override func performKeyEquivalent(with event: NSEvent) -> Bool {
         handleFileKey(event) || super.performKeyEquivalent(with: event)
     }
 
@@ -791,7 +897,7 @@ final class FileTableView: NSTableView, LinedTable, UserColumnTable {
         return true
     }
 
-    func togglePreview() {
+    package func togglePreview() {
         let panel = QLPreviewPanel.shared()!
         if QLPreviewPanel.sharedPreviewPanelExists() && panel.isVisible {
             panel.orderOut(nil)
@@ -800,41 +906,41 @@ final class FileTableView: NSTableView, LinedTable, UserColumnTable {
         }
     }
 
-    override func updateTrackingAreas() {
+    package override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
+        guard tracking == nil else { return }
         let t = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self)
         addTrackingArea(t)
         tracking = t
     }
 
-    override func mouseMoved(with event: NSEvent) {
+    package override func mouseMoved(with event: NSEvent) {
         super.mouseMoved(with: event)
         coordinator?.hover(row: row(at: convert(event.locationInWindow, from: nil)))
     }
 
-    override func mouseExited(with event: NSEvent) {
+    package override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
         coordinator?.hover(row: -1)
     }
 
-    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { true }
+    package override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { true }
 
     // Quick Look declares these without an actor, but always calls them on
     // the main thread, where the panel's data source is set.
-    override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
+    package override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
         MainActor.assumeIsolated { panel.dataSource = self }
     }
 
-    override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
+    package override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
         MainActor.assumeIsolated { panel.dataSource = nil }
     }
 }
 
 extension FileTableView: @preconcurrency QLPreviewPanelDataSource {
-    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { coordinator?.previewURLs.count ?? 0 }
+    package func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { coordinator?.previewURLs.count ?? 0 }
 
-    func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! {
+    package func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! {
         guard let urls = coordinator?.previewURLs, index < urls.count else { return nil }
         return urls[index] as NSURL
     }
@@ -842,8 +948,8 @@ extension FileTableView: @preconcurrency QLPreviewPanelDataSource {
 
 // MARK: - Cells (laid out by hand: cheap, and exact at a fixed row height)
 
-@MainActor enum FileCellResources {
-    static let byteCount: ByteCountFormatter = {
+@MainActor package enum FileCellResources {
+    package static let byteCount: ByteCountFormatter = {
         let formatter = ByteCountFormatter()
         formatter.countStyle = .file
         return formatter
@@ -855,7 +961,7 @@ extension FileTableView: @preconcurrency QLPreviewPanelDataSource {
     }()
     /// The padlock of a folder that couldn't be read, loaded once for every
     /// cell: a symbol looked up for each new cell slowed a list's first rows.
-    static let lock = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: String(localized: "Unreadable"))
+    package static let lock = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: String(localized: "Unreadable"))
     private static let symbols: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()
         cache.countLimit = 64
@@ -863,19 +969,19 @@ extension FileTableView: @preconcurrency QLPreviewPanelDataSource {
     }()
 
     /// Set from Settings → Responsiveness; NSCache also lets go under memory pressure.
-    static func setLimits(textWidths: Int, symbols: Int) {
+    package static func setLimits(textWidths: Int, symbols: Int) {
         widths.countLimit = textWidths
         self.symbols.countLimit = symbols
     }
 
-    static func namePartWidth(_ text: String) -> CGFloat {
+    package static func namePartWidth(_ text: String) -> CGFloat {
         if let width = widths.object(forKey: text as NSString) { return CGFloat(width.doubleValue) }
         let width = (text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13)]).width
         widths.setObject(NSNumber(value: Double(width)), forKey: text as NSString)
         return width
     }
 
-    static func symbol(_ name: String) -> NSImage? {
+    package static func symbol(_ name: String) -> NSImage? {
         if let image = symbols.object(forKey: name as NSString) { return image }
         guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil) else { return nil }
         symbols.setObject(image, forKey: name as NSString)
@@ -883,7 +989,7 @@ extension FileTableView: @preconcurrency QLPreviewPanelDataSource {
     }
 }
 
-final class FileNameCell: NSTableCellView, ColumnWidthProviding {
+package final class FileNameCell: NSTableCellView, ColumnWidthProviding {
     private let check = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     private let icon = NSImageView()
     private let label = NSTextField(wrappingLabelWithString: "")
@@ -899,7 +1005,7 @@ final class FileNameCell: NSTableCellView, ColumnWidthProviding {
     private var subtitle: String?
     private var sizeText: String?
     /// The table's Size column is out of view, so the size leads the second line.
-    var sizeInSubtitle = false {
+    package var sizeInSubtitle = false {
         didSet { if sizeInSubtitle != oldValue { showSubtitle() } }
     }
     private var badgeWidth: CGFloat = 0
@@ -914,11 +1020,11 @@ final class FileNameCell: NSTableCellView, ColumnWidthProviding {
     private var reviewBeforeChoosing = false
     private var markedState: NSControl.StateValue = .off
 
-    override var backgroundStyle: NSView.BackgroundStyle {
+    package override var backgroundStyle: NSView.BackgroundStyle {
         didSet { updateBadgeColors() }
     }
 
-    init(identifier: NSUserInterfaceItemIdentifier) {
+    package init(identifier: NSUserInterfaceItemIdentifier) {
         super.init(frame: .zero)
         self.identifier = identifier
         check.target = self
@@ -944,9 +1050,9 @@ final class FileNameCell: NSTableCellView, ColumnWidthProviding {
         for v in [check, icon, label, sub, badge, lock] { addSubview(v) }
     }
 
-    required init?(coder: NSCoder) { fatalError() }
+    package required init?(coder: NSCoder) { fatalError() }
 
-    func configure(_ r: FileRow, marked: Bool?, dimUnmeasured: Bool = true, onToggle: @escaping () -> Void) {
+    package func configure(_ r: FileRow, marked: Bool?, dimUnmeasured: Bool = true, onToggle: @escaping () -> Void) {
         showsCheck = marked != nil
         check.isHidden = marked == nil || !r.showsChoiceControl
         markedState = marked == true ? .on : .off
@@ -1004,7 +1110,7 @@ final class FileNameCell: NSTableCellView, ColumnWidthProviding {
         needsLayout = true
     }
 
-    override func viewDidMoveToSuperview() {
+    package override func viewDidMoveToSuperview() {
         super.viewDidMoveToSuperview()
         sizeInSubtitle = (enclosingTable as? any UserColumnTable)?.sizeOutOfView ?? false
     }
@@ -1015,7 +1121,7 @@ final class FileNameCell: NSTableCellView, ColumnWidthProviding {
         return view as? NSTableView
     }
 
-    var preferredColumnWidth: CGFloat {
+    package var preferredColumnWidth: CGFloat {
         let text = max(nameWidth, subtitleWidth)
         let trailing = (badge.isHidden ? 0 : badgeWidth + 16) + (lock.isHidden ? 0 : 18)
         return ceil(text + DS.Table.cellInset + DS.Table.iconStep + (showsCheck ? DS.Table.tickStep : 0) + trailing + 16)
@@ -1027,7 +1133,7 @@ final class FileNameCell: NSTableCellView, ColumnWidthProviding {
         badge.layer?.backgroundColor = color.withAlphaComponent(0.15).cgColor
     }
 
-    override func viewDidChangeEffectiveAppearance() {
+    package override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         updateBadgeColors()
     }
@@ -1037,7 +1143,7 @@ final class FileNameCell: NSTableCellView, ColumnWidthProviding {
         onToggle()
     }
 
-    func setMarked(_ marked: Bool?) {
+    package func setMarked(_ marked: Bool?) {
         let visible = marked != nil
         if showsCheck != visible {
             showsCheck = visible
@@ -1053,18 +1159,18 @@ final class FileNameCell: NSTableCellView, ColumnWidthProviding {
         if check.state != state { check.state = state }
     }
 
-    func setChoosingEnabled(_ enabled: Bool, help: String? = nil) {
+    package func setChoosingEnabled(_ enabled: Bool, help: String? = nil) {
         let isEnabled = enabled && choiceIsEditable
         if check.isEnabled != isEnabled { check.isEnabled = isEnabled }
         if let help { check.hoverHelp = help }
     }
 
-    func choosingControl(at point: NSPoint) -> NSButton? {
+    package func choosingControl(at point: NSPoint) -> NSButton? {
         guard check.isEnabled, !check.isHidden, check.frame.contains(point) else { return nil }
         return check
     }
 
-    override func layout() {
+    package override func layout() {
         super.layout()
         let h = bounds.height
         var x: CGFloat = DS.Table.cellInset
@@ -1102,7 +1208,9 @@ final class FileNameCell: NSTableCellView, ColumnWidthProviding {
         // shortened in the middle, as Finder does, rather than broken.
         // A little room to spare: the field's own insets take some of it.
         setNameWrapping(longestNamePart <= width - 6)
-        let textSize = NSSize(width: width, height: h)
+        // Once the whole name fits, increasing the available width cannot
+        // change its height. Keep the text measurement across those frames.
+        let textSize = NSSize(width: min(width, ceil(nameWidth) + 8), height: h)
         if measuredTextSize != textSize {
             let fit = label.cell?.cellSize(forBounds: NSRect(origin: .zero, size: textSize)) ?? .zero
             measuredTextHeight = min(ceil(fit.height), h)
@@ -1122,12 +1230,12 @@ final class FileNameCell: NSTableCellView, ColumnWidthProviding {
     }
 }
 
-final class FileTextCell: NSTableCellView, ColumnWidthProviding {
+package final class FileTextCell: NSTableCellView, ColumnWidthProviding {
     private let label = NSTextField(wrappingLabelWithString: "")
     private var measuredTextSize: NSSize?
     private var measuredTextHeight: CGFloat = 0
 
-    init(identifier: NSUserInterfaceItemIdentifier) {
+    package init(identifier: NSUserInterfaceItemIdentifier) {
         super.init(frame: .zero)
         self.identifier = identifier
         label.isSelectable = false
@@ -1136,9 +1244,9 @@ final class FileTextCell: NSTableCellView, ColumnWidthProviding {
         addSubview(label)
     }
 
-    required init?(coder: NSCoder) { fatalError() }
+    package required init?(coder: NSCoder) { fatalError() }
 
-    func configure(_ r: FileRow, column: FileColumn) {
+    package func configure(_ r: FileRow, column: FileColumn) {
         label.alignment = column.isNumber ? .right : .left
         label.maximumNumberOfLines = column == .location ? 2 : 1
         label.textColor = column == .size ? .labelColor : .secondaryLabelColor
@@ -1177,17 +1285,19 @@ final class FileTextCell: NSTableCellView, ColumnWidthProviding {
         needsLayout = true
     }
 
-    var preferredColumnWidth: CGFloat {
+    package var preferredColumnWidth: CGFloat {
         ceil((label.stringValue as NSString).size(withAttributes: [.font: label.font as Any]).width + 16)
     }
 
-    override func layout() {
+    package override func layout() {
         super.layout()
         let h = bounds.height
-        if measuredTextSize != bounds.size {
-            let fit = label.cell?.cellSize(forBounds: NSRect(origin: .zero, size: bounds.size)) ?? .zero
-            measuredTextHeight = min(ceil(fit.height), h)
-            measuredTextSize = bounds.size
+        let singleLine = label.maximumNumberOfLines == 1
+        let textSize = NSSize(width: singleLine ? 0 : bounds.width, height: h)
+        if measuredTextSize != textSize {
+            let fit = singleLine ? label.cell?.cellSize : label.cell?.cellSize(forBounds: bounds)
+            measuredTextHeight = min(ceil(fit?.height ?? 0), h)
+            measuredTextSize = textSize
         }
         let lh = measuredTextHeight
         label.frame = NSRect(x: 0, y: (h - lh) / 2, width: bounds.width, height: lh)
@@ -1198,7 +1308,7 @@ extension NSTableView {
     /// Draws again the rows that have cells: those on screen and the few
     /// AppKit prepared just past its edges, which would otherwise show what
     /// they showed before when scrolled in.
-    func reloadRowsWithViews(columns: IndexSet? = nil) {
+    package func reloadRowsWithViews(columns: IndexSet? = nil) {
         var rows = IndexSet()
         enumerateAvailableRowViews { _, row in if row >= 0 { rows.insert(row) } }
         guard !rows.isEmpty else { return }
@@ -1207,16 +1317,16 @@ extension NSTableView {
 }
 
 /// A menu item that runs a closure.
-final class ClosureMenuItem: NSMenuItem {
+package final class ClosureMenuItem: NSMenuItem {
     private let run: () -> Void
 
-    init(_ title: String, _ run: @escaping () -> Void) {
+    package init(_ title: String, _ run: @escaping () -> Void) {
         self.run = run
         super.init(title: title, action: #selector(fire), keyEquivalent: "")
         target = self
     }
 
-    required init(coder: NSCoder) { fatalError() }
+    package required init(coder: NSCoder) { fatalError() }
 
     @objc private func fire() { run() }
 }

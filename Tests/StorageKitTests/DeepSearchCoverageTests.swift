@@ -1,7 +1,8 @@
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageAppRules
 
 @Suite struct DeepSearchCoverageTests {
     private func app(_ name: String = "Canvas 4", id: String = "org.example.Canvas", path: String = "/synthetic/Canvas.app") -> AppBundle {

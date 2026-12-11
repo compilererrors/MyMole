@@ -4,10 +4,14 @@ import SwiftUI
 /// controls in the column beside it and help under its control. Every row
 /// has the same control height and the same gap to the next, so sections
 /// built from it line up with each other.
-struct DSFormGrid<Content: View>: View {
-    @ViewBuilder var content: Content
+package struct DSFormGrid<Content: View>: View {
+    @ViewBuilder package var content: Content
 
-    var body: some View {
+    package init(@ViewBuilder content: () -> Content) {
+        self.content = content()
+    }
+
+    package var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.md) {
             content
         }
@@ -18,14 +22,26 @@ struct DSFormGrid<Content: View>: View {
 /// One row of a `DSFormGrid`. A row without a label continues the group
 /// above it, as the second checkbox under "Notifications" does. When the
 /// width can't hold both columns, the label goes above its control.
-struct DSFormRow<Control: View, Help: View>: View {
-    var label: Phrase?
+package struct DSFormRow<Control: View, Help: View>: View {
+    package var label: Phrase?
     /// Indents the help to a checkbox's title rather than its box.
-    var checkbox = false
-    @ViewBuilder var control: Control
-    @ViewBuilder var help: Help
+    package var checkbox = false
+    @ViewBuilder package var control: Control
+    @ViewBuilder package var help: Help
 
-    var body: some View {
+    package init(
+        label: Phrase? = nil,
+        checkbox: Bool = false,
+        @ViewBuilder control: () -> Control,
+        @ViewBuilder help: () -> Help
+    ) {
+        self.label = label
+        self.checkbox = checkbox
+        self.control = control()
+        self.help = help()
+    }
+
+    package var body: some View {
         FormRowLayout(labelWidth: DS.Size.formLabel, gap: DS.Space.md, stackGap: DS.Space.xs,
                       controlMinimum: DS.Size.formControlMinimum, controlHeight: DS.Size.formControlHeight) {
             Group {
@@ -54,28 +70,28 @@ struct DSFormRow<Control: View, Help: View>: View {
 }
 
 extension DSFormRow {
-    init(_ label: LocalizedStringResource?, checkbox: Bool = false,
+    package init(_ label: LocalizedStringResource?, checkbox: Bool = false,
          @ViewBuilder control: () -> Control, @ViewBuilder help: () -> Help) {
         self.init(label: label.map(Phrase.init), checkbox: checkbox, control: control, help: help)
     }
 }
 
 extension DSFormRow where Help == EmptyView {
-    init(_ label: LocalizedStringResource?, checkbox: Bool = false, @ViewBuilder control: () -> Control) {
+    package init(_ label: LocalizedStringResource?, checkbox: Bool = false, @ViewBuilder control: () -> Control) {
         self.init(label: label.map(Phrase.init), checkbox: checkbox, control: control, help: { EmptyView() })
     }
 }
 
 extension DSFormRow where Help == Text {
     /// Help that is a phrase of the interface.
-    init(_ label: LocalizedStringResource?, checkbox: Bool = false, help: LocalizedStringResource,
+    package init(_ label: LocalizedStringResource?, checkbox: Bool = false, help: LocalizedStringResource,
          @ViewBuilder control: () -> Control) {
         self.init(label: label.map(Phrase.init), checkbox: checkbox, control: control, help: { Text(help) })
     }
 
     /// Help made elsewhere, shown as it is.
     @_disfavoredOverload
-    init(_ label: LocalizedStringResource?, checkbox: Bool = false, help: String,
+    package init(_ label: LocalizedStringResource?, checkbox: Bool = false, help: String,
          @ViewBuilder control: () -> Control) {
         self.init(label: label.map(Phrase.init), checkbox: checkbox, control: control, help: { Text(verbatim: help) })
     }

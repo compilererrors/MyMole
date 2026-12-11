@@ -2,7 +2,8 @@ import Darwin
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
 
 @Suite struct DirectoryReaderTests {
     @Test func bulkReadSaysHowFilesShareBlocks() throws {

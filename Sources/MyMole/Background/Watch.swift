@@ -268,13 +268,17 @@ final class Watch {
     }
 
     /// Says the disk is nearly full when it is and that's news.
-    func check(_ volume: SystemSnapshot.Volume?, finds: [(pane: Pane, bytes: Int64)], now: Date = Date()) async {
+    /// `finds` is read only when there is something to say: adding up every
+    /// pane's findings is work for the main thread, and this runs every minute.
+    func check(_ volume: SystemSnapshot.Volume?, finds: @autoclosure () -> [(pane: Pane, bytes: Int64)], now: Date = Date()) async {
         guard defaults.bool(forKey: WatchSettings.diskKey), let volume else { return }
         var state = Alerts.load(from: defaults)
         let before = state
         let say = state.diskIsLow(free: volume.available, total: volume.total, now: now)
         if state != before { state.save(to: defaults) }
-        if say { await notifier.post(.disk(free: volume.available, total: volume.total, finds: finds.isEmpty ? nil : Alert.summary(finds))) }
+        guard say else { return }
+        let finds = finds()
+        await notifier.post(.disk(free: volume.available, total: volume.total, finds: finds.isEmpty ? nil : Alert.summary(finds)))
     }
 
     var notifiesTrashedApps: Bool { defaults.bool(forKey: WatchSettings.trashedAppsKey) }
@@ -308,21 +312,13 @@ final class Watch {
 
 extension AppModel {
     /// What the last scan of a pane found that could go.
-    func found(_ pane: Pane) -> Int64 {
-        switch pane {
-        case .projects: projects.freeableBytes
-        case .installer: installers.totalBytes
-        case .clean: deepClean.totalBytes
-        case .systemClean: systemClean.totalBytes
-        case .duplicates: duplicates.spareBytes
-        default: 0
-        }
-    }
+    func found(_ pane: Pane) -> Int64 { pane.descriptor.found(self) }
 
-    /// The panes that found something, most first.
+    /// Keep the notification order for equally sized findings.
     var finds: [(pane: Pane, bytes: Int64)] {
-        [Pane.projects, .clean, .installer, .duplicates, .systemClean].filter(\.isAvailable)
-            .map { ($0, found($0)) }.filter { $0.1 > 0 }.sorted { $0.1 > $1.1 }
+        Pane.notificationFindPanes.filter { $0.descriptor.available(in: edition) }
+            .map { (pane: $0, bytes: found($0)) }
+            .filter { $0.bytes > 0 }.sorted { $0.bytes > $1.bytes }
     }
 
     /// The longest a background scan is waited for before its findings are read.
@@ -332,17 +328,19 @@ extension AppModel {
     /// scan, a move to the Trash or an Undo that's already running. Scans
     /// only read; what they find waits for the user.
     func backgroundScan() async {
-        guard canScan, !anyScanRunning, !smartScanning, takeBackBlocker == nil, !TrashJobs.shared.isBusy else { return }
+        guard !Task.isCancelled, scansMayStart, !anyScanRunning, !systemClean.scanning, !smartScanning, takeBackBlocker == nil, !TrashJobs.shared.isBusy else { return }
+        let generation = access.generation
         let started = Date()
         scanAll(background: true)
         projects.scan(background: true)
         let deadline = ContinuousClock.now + Self.backgroundScanLimit
-        // A scan reports that it started a moment after it's asked for.
-        try? await Task.sleep(for: .milliseconds(500))
-        while anyScanRunning || smartScanning, ContinuousClock.now < deadline { try? await Task.sleep(for: .seconds(1)) }
+        while anyScanRunning || smartScanning, ContinuousClock.now < deadline {
+            guard canScan, generation == access.generation else { return }
+            do { try await Task.sleep(for: .seconds(1)) } catch { return }
+        }
         // Only what this run found is news: a pane whose scan was stopped
         // (access taken back, a move began) still shows what it had before.
-        guard canScan else { return }
+        guard !Task.isCancelled, canScan, generation == access.generation else { return }
         await watch.scanned(finds(since: started))
     }
 
@@ -351,16 +349,7 @@ extension AppModel {
         finds.filter { scannedAt(of: $0.pane).map { $0 >= date } ?? false }
     }
 
-    func scannedAt(of pane: Pane) -> Date? {
-        switch pane {
-        case .projects: projects.scannedAt
-        case .installer: installers.scannedAt
-        case .clean: deepClean.scannedAt
-        case .systemClean: systemClean.scannedAt
-        case .duplicates: duplicates.scannedAt
-        default: nil
-        }
-    }
+    func scannedAt(of pane: Pane) -> Date? { pane.descriptor.scannedAt(self) }
 }
 
 extension AppModel {

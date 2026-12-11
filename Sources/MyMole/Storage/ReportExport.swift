@@ -1,3 +1,4 @@
+import MyMoleDesign
 import AppKit
 import StorageKit
 import SwiftUI
@@ -98,7 +99,7 @@ struct ReportExportSheet: View {
             }
             .primaryAction()
             .keyboardShortcut(.defaultAction)
-            .disabled(model.root == nil || model.scanning)
+            .disabled(model.root == nil || model.scanning || model.trashing)
         }
         .status {
             if let counts {
@@ -106,6 +107,10 @@ struct ReportExportSheet: View {
             }
         }
         .task(id: options) { await count() }
+        // Not counted while a move changes the map; counted once it has.
+        .onChange(of: model.trashing) { _, moving in
+            if !moving { Task { await count() } }
+        }
     }
 
     private func summary(_ c: (folders: Int, files: Int, leftOut: Int)) -> String {
@@ -114,9 +119,9 @@ struct ReportExportSheet: View {
     }
 
     private func count() async {
-        guard let root = model.root else { counts = nil; return }
         let options = options
-        let report = await Task.detached(priority: .userInitiated) { ScanReport(root: root, options: options) }.value
+        // As a reader of the map: a move waits for the count, and none starts during a move.
+        guard let report = await model.readMap({ ScanReport(root: $0, options: options) }) else { counts = nil; return }
         guard !Task.isCancelled else { return }
         counts = (report.folders.count, report.files.count, report.foldersLeftOut + report.filesLeftOut)
     }
@@ -125,7 +130,7 @@ struct ReportExportSheet: View {
 extension StorageModel {
     /// Builds the report off the main thread, asks where to save it and writes it there.
     func exportReport(_ options: ScanReport.Options, format: ReportFormat) {
-        guard let root, !scanning else { return }
+        guard let root, !scanning, !trashing, !exportingReport else { return }
         let incomplete = incomplete
         let panel = NSSavePanel()
         panel.allowedContentTypes = [format.type]
@@ -133,13 +138,19 @@ extension StorageModel {
             .replacingOccurrences(of: "/", with: "-") + "." + format.rawValue
         panel.message = String(localized: "Save the report of this map")
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        let asText = format == .csv
+        exportingReport = true
         Task {
-            let report = await Task.detached(priority: .userInitiated) { ScanReport(root: root, options: options, incomplete: incomplete) }.value
-            let data: Data = switch format {
-            case .csv: Data(report.csv().utf8)
-            case .pdf: ReportPDF.data(report)
+            defer { exportingReport = false }
+            // A row per folder and file: the text is put together with the report, off the main thread.
+            // As a reader of the map, so a move started meanwhile waits for it.
+            let built = await readMap { root -> (ScanReport, Data?) in
+                let report = ScanReport(root: root, options: options, incomplete: incomplete)
+                return (report, asText ? Data(report.csv().utf8) : nil)
             }
+            guard let (report, text) = built else { return }
             let failed = await Task.detached(priority: .userInitiated) { () -> String? in
+                let data = text ?? ReportPDF.data(report)
                 do {
                     try data.write(to: url, options: .atomic)
                     return nil
@@ -154,8 +165,10 @@ extension StorageModel {
 }
 
 /// The report as pages of A4: what was scanned and how the report was
-/// chosen, then the folders and the files, a row each.
-@MainActor enum ReportPDF {
+/// chosen, then the folders and the files, a row each. Drawn with
+/// CoreGraphics and attributed strings into a PDF context of its own, which
+/// works on any thread, so a large report is drawn off the main thread.
+nonisolated enum ReportPDF {
     static let page = CGSize(width: 595, height: 842)
     static let margin: CGFloat = 40
     /// Printed on white whatever the Mac's appearance.

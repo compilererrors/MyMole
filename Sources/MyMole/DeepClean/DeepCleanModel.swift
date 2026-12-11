@@ -1,6 +1,7 @@
+import MyMoleDesign
 import AppKit
 import StorageKit
-import SwiftUI
+import Observation
 
 /// State of the Deep Clean pane: caches, logs and tool downloads found by
 /// MyMole's own rules, what's chosen, the user's keep list, and what the
@@ -8,14 +9,15 @@ import SwiftUI
 @MainActor
 @Observable
 final class DeepCleanModel {
-    struct Notice: Equatable {
-        let text: String
-        let canUndo: Bool
-    }
+    typealias Notice = TrashNotice
 
-    private(set) var candidates: [CleanCandidate] = []
+    private(set) var candidates: [CleanCandidate] = [] { didSet { dashboardRevision &+= 1; inUseKnown = [:] } }
+    private(set) var dashboardRevision: UInt64 = 0
     private(set) var scanning = false
-    private(set) var trashing = false
+    private(set) var trashing: Bool {
+        get { removal.isRunning }
+        set { removal.isRunning = newValue }
+    }
     private(set) var startedAt: Date?
     /// While scanning: how far it has come, 0 to 1.
     private(set) var scanFraction: Double?
@@ -26,17 +28,31 @@ final class DeepCleanModel {
     /// The list is the saved result of an earlier launch, or something
     /// changed since it was measured.
     private(set) var isStale = false
-    private(set) var notice: Notice?
+    private let removal = TrashFlow<Run>()
+    var moveStopping: Bool { removal.moveStopping }
+    var moveProgress: (done: Int, total: Int)? { removal.moveProgress }
+    var canStopMove: Bool { trashing && removal.canStopMove }
+    /// Ends the move before its next item. What already moved can be undone.
+    func stopMove() { removal.stopMove() }
+    var notice: Notice? { removal.notice }
     /// Current activity while visible; newly active caches lose their old choices.
-    private(set) var running: Set<String> = []
+    private(set) var running: Set<String> = [] { didSet { inUseKnown = [:] } }
+    /// Whether each listed item is in use, worked out once for the apps and
+    /// tools running now. The list asks for every row each time it is drawn,
+    /// and an answer takes the rules of every tool.
+    @ObservationIgnored private var inUseKnown: [String: Bool] = [:]
     /// Places the last scan couldn't read, such as app containers without
     /// Full Disk Access: what's there isn't listed.
     private(set) var unreadablePlaces: [String] = []
-    private(set) var keepFile: KeepListFile
+    private(set) var keepFile: KeepListFile {
+        didSet { if keepFile.list != oldValue.list { dashboardRevision &+= 1 } }
+    }
     var keep: CleanKeepList { keepFile.list }
     /// Paths kept in Projects, as last read: shown as kept and never chosen.
     /// The move reads the project rules again itself.
-    private(set) var keptInProjects = CleanKeepList()
+    private(set) var keptInProjects = CleanKeepList() {
+        didSet { if keptInProjects != oldValue { dashboardRevision &+= 1 } }
+    }
     /// Kept here or in Projects: itself, inside something kept, or holding it.
     func isKept(_ path: String) -> Bool { keep.protects(path) || keptInProjects.protects(path) }
 
@@ -66,7 +82,9 @@ final class DeepCleanModel {
     /// found in the home folder is shown and can be chosen meanwhile, and
     /// neither the launch's other scans nor Smart Scan wait for them.
     private(set) var lookingInTemporary = false
-    private(set) var temporaryJob: Task<Void, Never>?
+    private(set) var temporaryJob: Task<Void, Never>? {
+        didSet { fileScans.track(temporaryJob) }
+    }
     @ObservationIgnored private var temporaryRun: ScanProgress?
     @ObservationIgnored private var temporaryDeferred = false
     /// Looks through the temporary folders; tests hold it to see what waits.
@@ -88,7 +106,7 @@ final class DeepCleanModel {
     /// Names of command-line tools running, nil when they can't be read.
     private let runningTools: @Sendable () -> Set<String>?
     @ObservationIgnored private var activityRevision: UInt64 = 0
-    private var tools: Set<String>? = []
+    private var tools: Set<String>? = [] { didSet { inUseKnown = [:] } }
     private var progress: ScanProgress?
     /// A move that can still be put back: what moved, the entries it
     /// took off the list, and what each freed, by where it was.
@@ -99,31 +117,18 @@ final class DeepCleanModel {
         var sizes: [String: Int64]
     }
 
-    private var shelf = UndoShelf<Run>()
-    /// The move an Undo works on: one History asked for, or else the latest.
-    private var target: UUID?
-    private var undone: Run? { target.flatMap(shelf.run) ?? shelf.latest }
-    private var undoRecords: [TrashRecord] {
-        get { undone?.records ?? [] }
-        set { if let id = undone?.id { shelf.update(id) { $0.records = newValue } } }
-    }
-    private var undoCandidates: [CleanCandidate] {
-        get { undone?.candidates ?? [] }
-        set { if let id = undone?.id { shelf.update(id) { $0.candidates = newValue } } }
-    }
-    private var undoSizes: [String: Int64] {
-        get { undone?.sizes ?? [:] }
-        set { if let id = undone?.id { shelf.update(id) { $0.sizes = newValue } } }
-    }
     /// The history record of the move Undo would put back.
-    var undoLogID: UUID? { undone?.id }
+    var undoLogID: UUID? { removal.latestID }
     /// Something from the last move can still be put back, and nothing else runs.
-    var canUndo: Bool { !undoRecords.isEmpty && !trashing }
+    var canUndo: Bool { removal.canUndo() }
     /// Whether the move of this history record can still be put back.
-    func canUndo(run id: UUID) -> Bool { !(shelf.run(id)?.records.isEmpty ?? true) && !trashing }
+    func canUndo(run id: UUID) -> Bool { removal.canUndo(id) }
     private let trash: TrashBackend
     /// Where its moves and Undos wait their turn among every pane's.
-    var jobs: TrashJobs = .shared
+    var jobs: TrashJobs {
+        get { removal.jobs }
+        set { removal.jobs = newValue }
+    }
     private var scannedThisLaunch = false
 
     /// A cache written this recently is probably in use by something
@@ -194,7 +199,10 @@ final class DeepCleanModel {
     // MARK: Scanning
 
     static let freshFor: TimeInterval = 10 * 60
-    private(set) var scanJob: Task<Void, Never>?
+    let fileScans = FileScanJobs()
+    private(set) var scanJob: Task<Void, Never>? {
+        didSet { fileScans.track(scanJob) }
+    }
 
     func scanIfNeeded() {
         guard !scanning else { return }
@@ -359,7 +367,12 @@ final class DeepCleanModel {
 
     /// In use by an app or command-line tool running at the last check.
     func isRunning(_ c: CleanCandidate) -> Bool {
-        Self.inUse(c, home: home, apps: running, tools: tools)
+        // Read first, so a view that asks is drawn again when what runs changes.
+        let (apps, tools) = (running, tools)
+        if let known = inUseKnown[c.path] { return known }
+        let answer = Self.inUse(c, home: home, apps: apps, tools: tools)
+        inUseKnown[c.path] = answer
+        return answer
     }
 
     func refreshActivity() async {
@@ -477,9 +490,14 @@ final class DeepCleanModel {
         let keepURL = keepURL
         let backend = trash
         let jobs = jobs
+        let job = jobs.prepare(.moveToTrash)
+        let progress = removal.beginMove(job, total: all.count)
         Task {
-            let job = await jobs.begin(.moveToTrash)
-            defer { jobs.end(job) }
+            _ = await jobs.begin(job)
+            defer {
+                jobs.end(job)
+                removal.endMove(job)
+            }
             let (reloaded, projects) = await Task.detached(priority: .userInitiated) {
                 var reloaded = savedKeep
                 reloaded.reload()
@@ -506,6 +524,9 @@ final class DeepCleanModel {
             var failed: [(path: String, reason: String)] = []
             var sizes: [String: Int64] = [:]
             for c in all {
+                // Stop or a quit stops the job: what's left stays, and what went is recorded below.
+                if job.isStopped { break }
+                defer { progress.add(1) }
                 // An app or tool may start at any point in the run, so each
                 // item is checked against what's running right before it goes.
                 let apps = runningApps()
@@ -517,11 +538,13 @@ final class DeepCleanModel {
                     let paths = CleanScanner.trashPaths(for: c, keep: fresh)
                     guard !paths.isEmpty else { return ([], none, [:], tools) }
                     // Each path goes only while the item still meets the rules
-                    // and the keep list as it is now protects none of it.
+                    // and the keep list as it is now protects none of it. The
+                    // rules are read once for the item; the item is checked for each path.
+                    let targets = c.category == .temporary ? nil : CleanRules.targets(home: home)
                     let gate = TrashGate(
                         still: { _ in
                             CleanScanner.isStillCandidate(c.path, home: home, temporary: temporary,
-                                                          inUse: c.category == .temporary ? programsAtWork() : nil)
+                                                          inUse: c.category == .temporary ? programsAtWork() : nil, targets: targets)
                         },
                         protections: {
                             let kept = try UserProtections.kept(keepList: keepURL, projectBase: projectRules)
@@ -566,7 +589,7 @@ final class DeepCleanModel {
         let record = CleanupRecord(source: CleanupSource.deepClean.rawValue, items: outcome.moved.count, bytes: freed, failed: outcome.failed.count)
         CleanupLog.submit(record, to: logURL)
         if !outcome.moved.isEmpty {
-            shelf.add(Run(id: record.id, records: outcome.moved, candidates: gone, sizes: sizes))
+            removal.shelf.add(Run(id: record.id, records: outcome.moved, candidates: gone, sizes: sizes))
         }
         let skipped = picked.count - plan.count
         var text = outcome.moved.isEmpty && !outcome.failed.isEmpty
@@ -577,72 +600,51 @@ final class DeepCleanModel {
     }
 
     /// The running Undo, so a caller can wait for it.
-    private(set) var undoJob: Task<Void, Never>?
+    private(set) var undoJob: Task<Void, Never>? {
+        get { removal.job }
+        set { removal.job = newValue }
+    }
 
     /// Puts a move back, off the main thread: the one of history record
     /// `id`, or the latest.
-    func undoTrash(run id: UUID? = nil) {
-        guard !trashing else { return }
-        target = id ?? shelf.latest?.id
-        guard target.flatMap(shelf.run) != nil, !undoRecords.isEmpty else {
-            target = nil
-            return
-        }
-        let records = undoRecords
+    @discardableResult
+    func undoTrash(run id: UUID? = nil) -> Task<Void, Never>? {
+        guard !trashing, let run = removal.runToRestore(id) else { return nil }
         trashing = true
         activityRevision &+= 1
-        let jobs = jobs
         undoJob = Task {
-            let failed = await jobs.perform(.putBack) { $0.putBack(records) }
+            let result = await removal.restore(run)
             trashing = false
-            applyUndo(failed)
-            target = nil
+            applyUndo(result, to: run)
             startScanAfterTrash()
         }
+        return undoJob
     }
 
-    private func applyUndo(_ failed: [TrashRecord]) {
-        let failedPaths = Set(failed.map(\.original.path))
-        let back = Set(undoRecords.map(\.original.path)).subtracting(failedPaths)
+    private func applyUndo(_ result: TrashRestoration, to run: Run) {
+        let back = Set(result.restoredPaths)
         // Only what really came back returns to the list.
-        let returned = undoCandidates.filter { c in back.contains { $0 == c.path || $0.hasPrefix(c.path + "/") } }
+        let returned = run.candidates.filter { c in back.contains { $0 == c.path || $0.hasPrefix(c.path + "/") } }
         candidates = (candidates + returned).sorted { $0.bytes != $1.bytes ? $0.bytes > $1.bytes : $0.path < $1.path }
-        let restored = undoRecords.count - failed.count
-        if let id = undoLogID {
-            CleanupLog.submitRestore(id, restored: restored, bytes: back.reduce(0) { $0 + (undoSizes[$1] ?? 0) }, failed: failed.count, in: logURL)
-        }
-        for p in back { undoSizes[p] = nil }
+        result.record(bytes: back.reduce(0) { $0 + (run.sizes[$1] ?? 0) }, in: logURL)
         // Emptied folders were never removed from the list; their sizes are
         // right again only once measured.
         isStale = true
-        undoRecords = failed
-        undoCandidates = undoCandidates.filter { c in failedPaths.contains { $0 == c.path || $0.hasPrefix(c.path + "/") } }
-        if failed.isEmpty, let id = undone?.id { shelf.remove(id) }
-        show(Notice(
-            text: failed.isEmpty ? String(localized: "Restored \(restored) items") : String(localized: "Restored \(restored); \(failed.count) couldn't be put back. Undo tries those again."),
-            canUndo: !failed.isEmpty))
+        var remaining = run
+        remaining.records = result.failed
+        remaining.sizes = run.sizes.filter { !back.contains($0.key) }
+        remaining.candidates = run.candidates.filter { c in
+            result.failedPaths.contains { $0 == c.path || $0.hasPrefix(c.path + "/") }
+        }
+        removal.shelf.keepRemainder(remaining)
+        show(result.notice)
     }
 
-    /// The last move's notice with its Undo, shown again after a passing
-    /// notice while there's still something to put back.
-    private var undoNotice: Notice?
-
-    /// A notice with Undo stays until it's used, closed or replaced; any
-    /// other passes after a few seconds.
-    private func show(_ n: Notice) {
-        withAnimation(Motion.snappy) { notice = n }
-        if n.canUndo {
-            undoNotice = n
-            return
-        }
-        Task {
-            try? await Task.sleep(for: .seconds(4))
-            guard notice == n else { return }
-            withAnimation(Motion.snappy) { notice = undoRecords.isEmpty ? nil : undoNotice }
-        }
+    private func show(_ notice: Notice) {
+        removal.show(notice, resumeUndo: true)
     }
 
-    func dismissNotice() { withAnimation(Motion.snappy) { notice = nil } }
+    func dismissNotice() { removal.dismissNotice() }
 }
 
 private func fmt(_ b: Int64) -> String { ByteCountFormatter.string(fromByteCount: b, countStyle: .file) }

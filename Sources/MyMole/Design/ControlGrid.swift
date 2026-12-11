@@ -2,9 +2,14 @@ import SwiftUI
 
 /// Labelled fields share column edges and keep their labels with their control.
 /// Rows grow to their content instead of clipping multiline labels.
-struct DSControlGrid: Layout {
-    var minimum: CGFloat = 240
-    var spacing: CGFloat
+package struct DSControlGrid: Layout {
+    package var minimum: CGFloat = 240
+    package var spacing: CGFloat
+
+    package init(minimum: CGFloat = 240, spacing: CGFloat) {
+        self.minimum = minimum
+        self.spacing = spacing
+    }
 
     private func columns(count: Int, width: CGFloat, minimum: CGFloat) -> Int {
         guard count > 0 else { return 1 }
@@ -26,14 +31,14 @@ struct DSControlGrid: Layout {
         return (columns, cell, heights)
     }
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    package func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width.flatMap { $0.isFinite ? max(0, $0) : nil }
             ?? CGFloat(subviews.count) * minimum + CGFloat(max(0, subviews.count - 1)) * spacing
         let heights = plan(subviews, width: width).heights
         return CGSize(width: width, height: heights.reduce(0, +) + CGFloat(max(0, heights.count - 1)) * spacing)
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    package func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let layout = plan(subviews, width: bounds.width)
         var y = bounds.minY
         for index in subviews.indices {

@@ -52,17 +52,55 @@ final class FolderAccess {
     /// What security-scoped bookmarks and the folder panel do; injected so
     /// tests check the rules without real bookmarks or a panel.
     struct Bookmarks {
+        /// What a saved bookmark led to when opened again at launch.
+        enum Saved: Sendable {
+            case found(URL, stale: Bool)
+            /// The disk or network share it's on isn't mounted: the bookmark
+            /// may work again once it is.
+            case volumeAbsent
+            case invalid
+        }
+
         var resolve: @MainActor (Data) -> (url: URL, stale: Bool)?
         var startAccessing: @MainActor (URL) -> Bool
         var stopAccessing: @MainActor (URL) -> Void
         var make: @MainActor (URL) throws -> Data
         var choose: @MainActor (Place) -> URL?
+        /// Resolves a saved bookmark, with its path as saved, off the main
+        /// actor: nobody just asked for the folder, so nothing is mounted.
+        var resolveSaved: @Sendable (Data, String) -> Saved = { Bookmarks.resolveSaved($0, path: $1) }
+
+        /// Resolving never mounts a volume or asks anything: a disk that
+        /// isn't there, or a share away from its network, fails at once
+        /// instead of holding the caller while macOS tries to reach it.
+        static let options: URL.BookmarkResolutionOptions = [.withSecurityScope, .withoutUI, .withoutMounting]
+
+        static func resolveSaved(_ data: Data, path: String) -> Saved {
+            var stale = false
+            if let url = try? URL(resolvingBookmarkData: data, options: options, bookmarkDataIsStale: &stale) {
+                return .found(url, stale: stale)
+            }
+            return volumeAbsent(data, path: path) ? .volumeAbsent : .invalid
+        }
+
+        /// Whether the volume the bookmark was made on, as the bookmark
+        /// recorded it, is missing: not mounted and not there at all. A
+        /// bookmark that fails on a volume that is there is invalid.
+        static func volumeAbsent(_ data: Data, path: String) -> Bool {
+            let recorded = URL.resourceValues(forKeys: [.volumeURLKey], fromBookmarkData: data)?.volume?.standardizedFileURL.path
+            let parts = path.split(separator: "/", omittingEmptySubsequences: true)
+            let fromPath = parts.count >= 2 && parts[0] == "Volumes" ? "/Volumes/" + parts[1] : nil
+            guard let volume = recorded ?? fromPath, volume != "/" else { return false }
+            let mounted = (FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: nil, options: []) ?? [])
+                .map(\.standardizedFileURL.path)
+            return !mounted.contains(volume) && !FileManager.default.fileExists(atPath: volume)
+        }
 
         static var live: Bookmarks {
             Bookmarks(
                 resolve: { data in
                     var stale = false
-                    guard let url = try? URL(resolvingBookmarkData: data, options: .withSecurityScope, bookmarkDataIsStale: &stale)
+                    guard let url = try? URL(resolvingBookmarkData: data, options: options, bookmarkDataIsStale: &stale)
                     else { return nil }
                     return (url, stale)
                 },
@@ -91,10 +129,10 @@ final class FolderAccess {
     private let bookmarks: Bookmarks
     private var opened: [Place: URL] = [:]
 
-    init(defaults: UserDefaults = .standard, bookmarks: Bookmarks? = nil) {
+    init(defaults: UserDefaults = .standard, bookmarks: Bookmarks? = nil, sandboxed: Bool = Edition.current.isSandboxed) {
         self.defaults = defaults
         self.bookmarks = bookmarks ?? .live
-        granted = Edition.current.isSandboxed ? [] : Set(Place.allCases)
+        granted = sandboxed ? [] : Set(Place.allCases)
         #if SMOKE
         // The screenshot run's own build shows the App Store edition with
         // its folders already chosen; shipping builds have no such switch.
@@ -103,7 +141,7 @@ final class FolderAccess {
             return
         }
         #endif
-        guard Edition.current.isSandboxed else { return }
+        guard sandboxed else { return }
         for place in Place.allCases { resolve(place) }
     }
 

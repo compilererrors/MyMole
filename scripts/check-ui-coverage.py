@@ -21,7 +21,7 @@ def inventory():
 
 def sources(config):
     found = {}
-    for path in sorted((REPO / "Sources/MyMole").rglob("*.swift")):
+    for path in sorted((REPO / "Sources").rglob("*.swift")):
         text = path.read_text()
         counts = {name: len(re.findall(pattern, text)) for name, pattern in config["sourcePatterns"].items() if re.search(pattern, text)}
         if counts:
@@ -29,7 +29,10 @@ def sources(config):
     if found != config["adjustmentSources"]:
         raise ValueError("UI adjustment handlers changed: update the inventory and its behavioral/KPI coverage.")
     for file, key in [("UIResponsivenessBenchmarkTests.swift", "benchmarkTests"), ("UIInteractionEndToEndTests.swift", "e2eTests")]:
-        functions = re.findall(r"@Test(?:\([^\n]*\))?\s+func (\w+)", (REPO / "Tests/MyMoleTests" / file).read_text())
+        paths = list((REPO / "Tests/MyMoleTests").rglob(file))
+        if len(paths) != 1:
+            raise ValueError("Expected one UI scenario file: " + file)
+        functions = re.findall(r"@Test(?:\([^\n]*\))?\s+func (\w+)", paths[0].read_text())
         if set(functions) != set(config[key]) or len(functions) != len(config[key]):
             raise ValueError("UI scenario inventory differs from its test functions: " + file)
 

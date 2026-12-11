@@ -1,10 +1,11 @@
+import TestSupport
 import Darwin
 import Foundation
 import Testing
 
 import PrivilegedKit
 @testable import MyMole
-@testable import StorageKit
+import StorageKit
 
 /// Each panel's move and its Undo, checked byte for byte: what was chosen
 /// is in the Trash exactly as it was, nothing else in the home folder

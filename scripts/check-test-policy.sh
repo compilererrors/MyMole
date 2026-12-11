@@ -44,24 +44,24 @@ only() {
     [ $allowed = 1 ] || fail "Only $* may use $pattern: $file"
   done
 }
-only 'trashItem\(' Sources/StorageKit/Trash.swift
+only 'trashItem\(' Sources/StorageKit/Core/Trash.swift
 only '\.recycle\(' Sources/MyMole/Uninstall/AppsModel.swift
 # NSToolbar's removeItem(at:) takes an item off the window's toolbar.
-ONLY_EXCEPT='^[^:]+:[0-9]+: *toolbar\.removeItem\(at: ' only '(removeItem|moveItem|replaceItem)\(at(Path)?:|replaceItemAt\(|(^|[^a-zA-Z_.])(unlink|unlinkat|rmdir|removefile)\(' Sources/StorageKit/Trash.swift Sources/StorageKit/Snapshot.swift \
-  Sources/StorageKit/TrashEmpty.swift Sources/StorageKit/SpillTable.swift \
+ONLY_EXCEPT='^[^:]+:[0-9]+: *toolbar\.removeItem\(at: ' only '(removeItem|moveItem|replaceItem)\(at(Path)?:|replaceItemAt\(|(^|[^a-zA-Z_.])(unlink|unlinkat|rmdir|removefile)\(' Sources/StorageKit/Core/Trash.swift Sources/StorageKit/Core/Snapshot.swift Sources/StorageKit/Core/SavedResults.swift Sources/StorageKit/Duplicates/FingerprintCache.swift \
+  Sources/StorageKit/Core/TrashEmpty.swift Sources/StorageKit/Core/SpillTable.swift \
   Sources/PrivilegedKit/SystemCleanup.swift Sources/PrivilegedKit/SecureRemove.swift Sources/PrivilegedKit/Staging.swift Sources/PrivilegedKit/SystemLeftovers.swift \
   Sources/PrivilegedKit/ApplicationTrash.swift
 # Renames move things too: Undo, staging, and the helper's exact app/Trash move.
-only '(^|[^a-zA-Z_.])(rename|renamex_np|renameat|renameatx_np)\(' Sources/StorageKit/Trash.swift Sources/PrivilegedKit/Staging.swift Sources/PrivilegedKit/ApplicationTrash.swift
+only '(^|[^a-zA-Z_.])(rename|renamex_np|renameat|renameatx_np)\(' Sources/StorageKit/Core/Trash.swift Sources/PrivilegedKit/Staging.swift Sources/PrivilegedKit/ApplicationTrash.swift
 # Root is asked for in one place only, and never in the App Store edition.
 only 'administrator privileges|/usr/bin/osascript|NSAppleScript' Sources/MyMole/Privileged/PrivilegedClient.swift
 only 'AEDeterminePermissionToAutomateTarget|AESendMessage' Sources/MyMole/Access/FinderAppTrash.swift
 grep -q '#if !APPSTORE' Sources/MyMole/Privileged/PrivilegedClient.swift ||
   fail "The administrator prompt must be left out of the App Store edition (#if !APPSTORE)."
 # The sandboxed edition's home is the user's real one, not the container.
-only 'NSHomeDirectory\(\)' Sources/StorageKit/Home.swift
+only 'NSHomeDirectory\(\)' Sources/StorageKit/Core/Home.swift
 # Programs start only through the command runner and the process list reader.
-only 'Process\(\)|posix_spawn|NSTask|(^|[^a-zA-Z_.])(system|popen|execv|execve|fork)\(' Sources/StorageKit/CommandRunner.swift Sources/SystemKit/SystemReaders.swift
+only 'Process\(\)|posix_spawn|NSTask|(^|[^a-zA-Z_.])(system|popen|execv|execve|fork)\(' Sources/StorageKit/Core/CommandRunner.swift Sources/SystemKit/SystemReaders.swift
 
 if [ $failed = 0 ]; then echo 'Test policy: tests use their own folders, stores, runners, roots and Trash; moves, renames, deletions and programs go only through their own places.'; fi
 exit $failed

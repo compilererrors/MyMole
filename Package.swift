@@ -18,13 +18,15 @@ let package = Package(
         .executable(name: "MyMoleHelper", targets: ["MyMoleHelper"]),
     ],
     targets: [
-        // Disk analysis: parallel bulk-attribute scanner, folder tree, file
-        // kinds, chart layouts, snapshots for change tracking, projects,
-        // installers, Deep Clean rules, apps and leftovers, Trash + undo,
-        // cleanup history.
+        .target(name: "StorageCore", path: "Sources/StorageKit/Core"),
+        .target(name: "StorageAppRules", dependencies: ["StorageCore"], path: "Sources/StorageKit/Apps"),
+        .target(name: "StorageCleanup", dependencies: ["StorageCore", "StorageAppRules"], path: "Sources/StorageKit/Clean"),
+        .target(name: "StorageProjects", dependencies: ["StorageCore"], path: "Sources/StorageKit/Projects"),
+        .target(name: "StorageDuplicates", dependencies: ["StorageCore"], path: "Sources/StorageKit/Duplicates"),
         .target(
             name: "StorageKit",
-            path: "Sources/StorageKit"
+            dependencies: ["StorageCore", "StorageAppRules", "StorageCleanup", "StorageProjects", "StorageDuplicates"],
+            path: "Sources/StorageKit/Facade"
         ),
         // Live readings of the Mac itself: CPU, memory, volumes, disk and
         // network throughput, battery and the busiest processes.
@@ -37,29 +39,39 @@ let package = Package(
         // prints (versioned JSON on its command line/output or authenticated XPC).
         .target(
             name: "PrivilegedKit",
-            dependencies: ["StorageKit"],
+            dependencies: ["StorageCore", "StorageAppRules"],
             path: "Sources/PrivilegedKit"
         ),
         // The privileged tool: handles approved requests under a shared lock,
         // as an on-demand service or a one-shot command.
         .executableTarget(
             name: "MyMoleHelper",
-            dependencies: ["PrivilegedKit", "StorageKit"],
+            dependencies: ["PrivilegedKit"],
             path: "Sources/MyMoleHelper"
         ),
+        .target(name: "MyMoleDesign", dependencies: ["StorageCore"], path: "Sources/MyMole/Design"),
         .executableTarget(
             name: "MyMole",
-            dependencies: ["StorageKit", "SystemKit", "PrivilegedKit"],
-            path: "Sources/MyMole"
+            dependencies: ["StorageKit", "SystemKit", "PrivilegedKit", "MyMoleDesign"],
+            path: "Sources/MyMole",
+            exclude: ["Design"]
         ),
+        .target(name: "TestSupport", path: "Tests/TestSupport"),
         .testTarget(
             name: "MyMoleTests",
-            dependencies: ["MyMole"],
+            dependencies: [
+                "MyMole", "MyMoleDesign", "PrivilegedKit", "SystemKit",
+                "StorageKit", "StorageCore", "StorageAppRules", "StorageCleanup", "StorageProjects", "StorageDuplicates",
+                "TestSupport",
+            ],
             path: "Tests/MyMoleTests"
         ),
         .testTarget(
             name: "StorageKitTests",
-            dependencies: ["StorageKit"],
+            dependencies: [
+                "StorageKit", "StorageCore", "StorageAppRules", "StorageCleanup", "StorageProjects", "StorageDuplicates",
+                "TestSupport",
+            ],
             path: "Tests/StorageKitTests",
             resources: [.copy("Fixtures/UninstallCorpus.json"), .copy("Fixtures/Receipts.json")]
         ),

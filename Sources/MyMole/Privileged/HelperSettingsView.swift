@@ -1,4 +1,5 @@
 #if !APPSTORE
+import MyMoleDesign
 import SwiftUI
 
 struct HelperSettingsView: View {

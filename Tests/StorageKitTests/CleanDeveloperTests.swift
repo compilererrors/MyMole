@@ -1,7 +1,8 @@
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCleanup
 
 /// Developer tools' downloads and saved states in Deep Clean, in a home
 /// folder of the test's own. All of them cost a download or a saved state,

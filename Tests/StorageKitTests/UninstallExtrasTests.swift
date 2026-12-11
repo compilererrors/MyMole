@@ -2,7 +2,9 @@ import Darwin
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
+@testable import StorageAppRules
 
 /// Crash reports, recent-document lists, Finder locks and disk images, in
 /// folders of the test's own.

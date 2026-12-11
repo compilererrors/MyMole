@@ -1,28 +1,28 @@
 import AppKit
 import SwiftUI
 
-enum NativeListViewport {
+package enum NativeListViewport {
     /// A bounded scroll viewport takes the parent's proposal. Document rows
     /// and manually widened columns must not resize the surrounding SwiftUI.
-    nonisolated static func size(_ proposal: ProposedViewSize) -> CGSize? {
+    package nonisolated static func size(_ proposal: ProposedViewSize) -> CGSize? {
         guard let width = proposal.width, let height = proposal.height,
               width.isFinite, height.isFinite else { return nil }
         return CGSize(width: max(0, width), height: max(0, height))
     }
 }
 
-@MainActor protocol ColumnWidthProviding {
+@MainActor package protocol ColumnWidthProviding {
     var preferredColumnWidth: CGFloat { get }
 }
 
 extension NSTableView {
-    func configureRows(height: CGFloat) {
+    package func configureRows(height: CGFloat) {
         usesAutomaticRowHeights = false
         rowSizeStyle = .custom
         rowHeight = height
     }
 
-    func configureUserColumns(hiddenByDefault: Set<String> = []) {
+    package func configureUserColumns(hiddenByDefault: Set<String> = []) {
         (self as? any UserColumnTable)?.defaultHiddenColumns = hiddenByDefault
         tableColumn(withIdentifier: .init(FileColumn.name.rawValue))?.isHidden = false
         allowsColumnResizing = true
@@ -38,7 +38,7 @@ extension NSTableView {
     }
 
     /// Fill unused space without shrinking any user-chosen column width.
-    func fitFlexibleColumn(_ id: String) {
+    package func fitFlexibleColumn(_ id: String) {
         if let viewport = (self as? any UserColumnTable)?.columnViewport, viewport.id == id {
             viewport.fit()
             return
@@ -52,7 +52,7 @@ extension NSTableView {
 
     /// Whether the Size column ends past the viewport's width: then the
     /// size moves under each name until the column fits again.
-    var sizeColumnOutOfView: Bool {
+    package var sizeColumnOutOfView: Bool {
         guard let clip = enclosingScrollView?.contentView, clip.bounds.width > 0,
               let index = tableColumns.firstIndex(where: { $0.identifier.rawValue == FileColumn.size.rawValue }),
               !tableColumns[index].isHidden else { return false }
@@ -77,7 +77,7 @@ extension NSTableView {
         return rect(ofColumn: last).maxX + rect(ofColumn: first).minX
     }
 
-    func updateScrollableWidth() {
+    package func updateScrollableWidth() {
         updateSizeOutOfView()
         let width = max(enclosingScrollView?.contentView.bounds.width ?? 0, columnsWidth)
         if abs(frame.width - width) > 0.5 { setFrameSize(NSSize(width: width, height: frame.height)) }
@@ -96,7 +96,7 @@ extension NSTableView {
 
     /// Use existing visible views only: never enumerate a large data source,
     /// make offscreen cells, or read the filesystem from a header action.
-    func visibleContentWidth(of index: Int) -> CGFloat {
+    package func visibleContentWidth(of index: Int) -> CGFloat {
         guard tableColumns.indices.contains(index) else { return 0 }
         let column = tableColumns[index]
         var width = (column.title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12, weight: .semibold)]).width + 32
@@ -112,7 +112,7 @@ extension NSTableView {
         return min(column.maxWidth, max(column.minWidth, ceil(width)))
     }
 
-    func addColumnWidthActions(to menu: NSMenu) {
+    package func addColumnWidthActions(to menu: NSMenu) {
         if !menu.items.isEmpty { menu.addItem(.separator()) }
         menu.addItem(ClosureMenuItem(String(localized: "Fit Visible Contents")) { [weak self] in
             guard let self else { return }
@@ -128,7 +128,7 @@ extension NSTableView {
 
     /// Every column back at the width the list gives it itself, and the
     /// flexible column free to follow the viewport again.
-    func resetColumnWidths() {
+    package func resetColumnWidths() {
         let standard = columnStore?.standardWidths ?? [:]
         for column in tableColumns {
             let id = column.identifier.rawValue
@@ -139,14 +139,14 @@ extension NSTableView {
         columnsChanged()
     }
 
-    static func stopFitting(_ observers: inout [NSObjectProtocol]) {
+    package static func stopFitting(_ observers: inout [NSObjectProtocol]) {
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
         observers = []
     }
 
     /// Viewport growth may fill the name column; manual drags never trigger
     /// a fit or take width away from another column.
-    func keepFitting(_ id: String, defaults: UserDefaults = .standard) -> [NSObjectProtocol] {
+    package func keepFitting(_ id: String, defaults: UserDefaults = .standard) -> [NSObjectProtocol] {
         guard let clip = enclosingScrollView?.contentView else { return [] }
         let state = ColumnViewport(table: self, id: id, defaults: defaults)
         (self as? any UserColumnTable)?.columnViewport = state
@@ -163,17 +163,17 @@ extension NSTableView {
     }
 }
 
-@MainActor final class ColumnViewport {
-    weak var table: NSTableView?
-    let id: String
+@MainActor package final class ColumnViewport {
+    package weak var table: NSTableView?
+    package let id: String
     private var width: CGFloat = -1
     /// The width the user gave the column, by a divider or a menu; nil
     /// until they have. The width a list starts with is the list's own.
-    private(set) var userWidth: CGFloat?
+    package private(set) var userWidth: CGFloat?
     private var expectedWidth: CGFloat
     private var fitting = false
     /// Setting the width itself: no column change of the user's.
-    var isFitting: Bool { fitting }
+    package var isFitting: Bool { fitting }
     private let defaults: UserDefaults
     private let storageKey: String?
 
@@ -181,9 +181,9 @@ extension NSTableView {
     /// viewport while the user has chosen no width for it, or its own
     /// minimum when that is wider. Enough for a tick box, an icon and the
     /// start of a name.
-    static let unchosenFloor: CGFloat = 160
+    package static let unchosenFloor: CGFloat = 160
 
-    init(table: NSTableView, id: String, defaults: UserDefaults) {
+    package init(table: NSTableView, id: String, defaults: UserDefaults) {
         self.table = table
         self.id = id
         self.defaults = defaults
@@ -199,13 +199,13 @@ extension NSTableView {
         expectedWidth = nativeWidth
     }
 
-    func resized() {
+    package func resized() {
         guard let table, let current = table.enclosingScrollView?.contentView.bounds.width, abs(width - current) > 0.5 else { return }
         width = current
         fit()
     }
 
-    func fit() {
+    package func fit() {
         guard !fitting, let table, let clip = table.enclosingScrollView?.contentView, clip.bounds.width > 0,
               let column = table.tableColumn(withIdentifier: .init(id)), !column.isHidden else { return }
         // Some outline tracking paths deliver their resize notification after
@@ -226,27 +226,55 @@ extension NSTableView {
         table.updateScrollableWidth()
     }
 
-    func columnResized() {
+    package func columnResized() {
         guard !fitting, let table, let column = table.tableColumn(withIdentifier: .init(id)) else { return }
         if abs(column.width - expectedWidth) > 0.5 {
-            rememberUserWidth()
+            // A divider drag reports every step. The width is the user's at
+            // once; it is written when the drag is over, since each write to
+            // the defaults wakes every setting's view and draws the window anew.
+            userWidth = column.width
+            expectedWidth = column.width
+            saveUserWidthSoon()
         }
         table.updateScrollableWidth()
     }
 
-    func rememberUserWidth() {
+    package func rememberUserWidth() {
         guard let column = table?.tableColumn(withIdentifier: .init(id)) else { return }
         userWidth = column.width
         expectedWidth = column.width
-        if let storageKey { defaults.set(Double(column.width), forKey: storageKey) }
+        saveUserWidth()
         table?.columnsChanged()
     }
 
     /// The column follows the viewport again, as before the user chose a width.
-    func forgetUserWidth() {
+    package func forgetUserWidth() {
         guard let column = table?.tableColumn(withIdentifier: .init(id)) else { return }
+        pendingSave?.cancel()
+        pendingSave = nil
         userWidth = nil
         expectedWidth = column.width
         if let storageKey { defaults.removeObject(forKey: storageKey) }
+    }
+
+    private var pendingSave: Task<Void, Never>?
+
+    private func saveUserWidthSoon() {
+        pendingSave?.cancel()
+        pendingSave = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            // Still dragging the divider: written once it's let go.
+            while !Task.isCancelled, NSEvent.pressedMouseButtons & 1 != 0 { try? await Task.sleep(for: .milliseconds(200)) }
+            guard !Task.isCancelled else { return }
+            self?.saveUserWidth()
+        }
+    }
+
+    /// Writes the width the user chose, as the end of a drag does.
+    package func saveUserWidth() {
+        pendingSave?.cancel()
+        pendingSave = nil
+        guard let userWidth, let storageKey else { return }
+        defaults.set(Double(userWidth), forKey: storageKey)
     }
 }

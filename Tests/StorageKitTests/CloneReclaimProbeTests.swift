@@ -2,7 +2,8 @@ import Darwin
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
 
 /// What removing clones really frees on APFS, against what `Reclaim`
 /// counts and what comparing the files' physical blocks would count. Off

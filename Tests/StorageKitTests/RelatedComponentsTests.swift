@@ -1,7 +1,8 @@
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageAppRules
 
 @Suite struct RelatedComponentsTests {
     @Test func modernAndLegacyUpdatersAreReportedSeparatelyFromBrowserData() throws {

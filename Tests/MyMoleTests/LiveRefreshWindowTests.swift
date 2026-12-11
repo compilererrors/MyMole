@@ -40,4 +40,20 @@ import Testing
         for _ in 0..<100 where count.reads == 0 { try await Task.sleep(for: .milliseconds(20)) }
         #expect(count.reads > 0)
     }
+
+    /// Only a window of the app's own shows panes: the menu bar item's
+    /// panel and its borderless window never keep a pane reading.
+    @Test func onlyTheAppsOwnWindowsCountAsShowingPanes() {
+        // AppKit lets only a window on screen become main, so these say what they would say there.
+        final class OnScreenWindow: NSWindow { override var canBecomeMain: Bool { true } }
+        final class OnScreenPanel: NSPanel { override var canBecomeMain: Bool { true } }
+        let frame = NSRect(x: 0, y: 0, width: 300, height: 200)
+        let main = OnScreenWindow(contentRect: frame, styleMask: [.titled, .resizable], backing: .buffered, defer: true)
+        let panel = OnScreenPanel(contentRect: frame, styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: true)
+        let borderless = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: true)
+        for window in [main, panel, borderless] { window.isReleasedWhenClosed = false }
+        #expect(LiveRefreshModifier.showsPanes(main))
+        #expect(!LiveRefreshModifier.showsPanes(panel))
+        #expect(!LiveRefreshModifier.showsPanes(borderless))
+    }
 }

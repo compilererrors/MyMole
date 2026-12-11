@@ -2,7 +2,9 @@ import Darwin
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
+@testable import StorageDuplicates
 
 /// A server whose disk tells case apart can hold two files whose names
 /// differ only by case. A Mac reaching it over SMB opens one of them by
@@ -286,7 +288,7 @@ struct SlowShareTests {
     @Test func theShareIsKnownByItsAddress() throws {
         let id = try #require(Volumes.identity(of: share))
         #expect(!id.isStartup && id.uuid?.hasPrefix("share:http://127.0.0.1:") == true)
-        print("share-history-key " + Volumes.historyKey(for: share))
+        print("share-history-key " + (try #require(Volumes.historyKey(for: share))))
     }
 
     /// The share sends a folder's whole listing in one answer, which the

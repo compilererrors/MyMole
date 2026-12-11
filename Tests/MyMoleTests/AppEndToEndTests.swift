@@ -241,7 +241,7 @@ struct AppEndToEndTests {
         model.load()
         await model.job?.value
         #expect(model.items.count == 2)
-        model.chooseLeftovers()
+        model.chooseLeftovers(in: model.items)
         #expect(model.chosen == [agent])
         model.trashChosen()
         await model.job?.value
@@ -550,6 +550,63 @@ struct AppEndToEndTests {
         #else
         #expect(!FolderAccess(defaults: testDefaults(in: f.root)).needsHome)
         #endif
+    }
+
+    @Test func takingBackAccessWaitsForStartupAndASupersededMapRead() async throws {
+        let f = try EndToEndFixture()
+        let startup = StartupModel(home: f.home, root: f.home + "/System", logURL: f.log, trash: f.backend)
+        startup.protections = f.protections
+        startup.readLive = { [:] }
+        let reader = Mutex((entered: false, finished: false))
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        var closedAfterStop = false
+        let bookmarks = FolderAccess.Bookmarks(resolve: { data in
+            (URL(fileURLWithPath: String(decoding: data, as: UTF8.self)), false)
+        }, startAccessing: { _ in true },
+            stopAccessing: { _ in closedAfterStop = !startup.loading && reader.withLock { $0.finished } },
+            make: { Data($0.path.utf8) }, choose: { URL(fileURLWithPath: $0.path) })
+        let access = FolderAccess(defaults: testDefaults(in: f.root), bookmarks: bookmarks)
+        if Edition.current.isSandboxed {
+            access.request(.home)
+            try #require(access.has(.home))
+        }
+        let app = AppModel(startup: startup, access: access)
+        let map = app.storage
+        map.snapshotBase = f.root.appending(path: "maps")
+        map.scanBudget = ScanBudget(slots: 2)
+        map.readSpace = { _ in nil }
+        try f.file("First/sample.bin")
+        try f.file("Second/sample.bin")
+        map.scanFolder = { path, progress, workers, root, subtree, skips in
+            let found = StorageScanner.scan(path: path, progress: progress, workers: workers, onRoot: root, onSubtree: subtree, skip: skips)
+            if path.hasSuffix("/First") {
+                reader.withLock { $0.entered = true }
+                release.wait()
+                reader.withLock { $0.finished = true }
+            }
+            return found
+        }
+        map.scan(path: f.home + "/First")
+        try await f.wait { reader.withLock { $0.entered } }
+        map.scan(path: f.home + "/Second")
+        await map.scanJob?.value
+        try #require(!map.scanning)
+        let generation = access.generation
+        var started = false
+        let takingBack = Task {
+            startup.load()
+            started = true
+            #expect(app.anyScanRunning)
+            await app.takeBack(.home)
+        }
+        try await f.wait { started && !startup.loading }
+        #expect(access.has(.home) && access.generation == generation)
+        release.signal()
+        await takingBack.value
+        #expect(!app.anyScanRunning && !startup.loading && startup.loadedAt == nil)
+        #expect(access.generation == generation + 1)
+        if Edition.current.isSandboxed { #expect(closedAfterStop && access.needsHome) }
     }
 
     @Test func selfRemovalUsesOnlyAFakeOwnBundleAndInjectedShutdownCallbacks() async throws {

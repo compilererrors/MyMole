@@ -1,7 +1,9 @@
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
+@testable import StorageAppRules
 
 /// Launch agents and daemons in folders of the test's own.
 @Suite struct StartupItemsTests {

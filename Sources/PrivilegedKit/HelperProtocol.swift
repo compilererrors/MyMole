@@ -1,6 +1,6 @@
 import Darwin
 import Foundation
-import StorageKit
+import StorageCore
 
 // MyMole's privileged tool: a program inside the app that macOS runs as root
 // for one request at a time, through an approved service or a one-shot prompt.
@@ -57,31 +57,29 @@ public struct PrivilegedEnvelope: Codable, Sendable, Equatable {
 public enum ToolLanguage {
     /// Held for the request being answered and for nothing else, so two
     /// requests answered at once each keep their own language.
-    @TaskLocal private static var current: Bundle?
-
-    public static var bundle: Bundle { current ?? .main }
+    public static var bundle: Bundle { OperationLocalization.bundle }
 
     /// A translation file larger than this isn't one of MyMole's.
     static let fileLimit = 8 << 20
 
     /// Answers `body` in the first of `languages` the catalog has.
-    static func answering<T>(in languages: [String]?, base: String? = privateBase(), _ body: () -> T) -> T {
+    static func answering<T>(in languages: [String]?, catalog: Bundle = .main, base: String? = privateBase(), _ body: () -> T) -> T {
         // English has a file too: the forms its texts take for one of something.
-        let language = Bundle.preferredLocalizations(from: Bundle.main.localizations, forPreferences: languages ?? ["en"]).first
-        let source = language.flatMap { Bundle.main.path(forResource: $0, ofType: "lproj") }
+        let language = Bundle.preferredLocalizations(from: catalog.localizations, forPreferences: languages ?? ["en"]).first
+        let source = language.flatMap { catalog.path(forResource: $0, ofType: "lproj") }
         let checked = source.flatMap { lproj in base.flatMap { CheckedTexts(from: lproj, in: $0) } }
         defer { checked?.remove() }
-        return $current.withValue(checked?.bundle ?? english, operation: body)
+        return OperationLocalization.$bundle.withValue(checked?.bundle ?? english, operation: body)
     }
 
     /// A bundle with no texts of its own, so each text is the English one
-    /// compiled into the tool: a folder only root can write, or the main
-    /// bundle where there's no such folder.
+    /// compiled into the tool: a folder only root can write, or Foundation's
+    /// system bundle if that folder is unavailable.
     static var english: Bundle {
         var st = stat()
         guard lstat("/var/empty", &st) == 0, st.st_mode & S_IFMT == S_IFDIR, st.st_uid == 0, st.st_mode & 0o022 == 0,
               let empty = Bundle(path: "/var/empty")
-        else { return .main }
+        else { return Bundle(for: NSObject.self) }
         return empty
     }
 
@@ -98,7 +96,12 @@ public enum ToolLanguage {
     /// and its width. Nil for a format this can't vouch for: a conversion
     /// it doesn't know, a width or precision taken from the values, or
     /// numbered and unnumbered placeholders together.
-    static func placeholders(of format: String) -> [Int: String]? {
+    static func placeholders(of format: String, requirePositions: Bool = false) -> [Int: String]? {
+        guard format.utf8.count <= 4096, !format.utf8.contains(0) else { return nil }
+        guard format.utf8.contains(37) else { return [:] }
+        // Foundation sees each ASCII percent even beside a combining mark.
+        // Our Character parser must account for every one before trusting it.
+        guard format.utf8.count(where: { $0 == 37 }) == format.count(where: { $0 == "%" }) else { return nil }
         var found: [Int: String] = [:]
         var next = 1
         var numbered: Bool?
@@ -110,17 +113,23 @@ public enum ToolLanguage {
                 text = text.dropFirst()
                 continue
             }
-            var digits = text.prefix { $0.isASCII && $0.isNumber }
+            let digits = text.prefix { $0.isASCII && $0.isNumber }
             var position: Int?
             if !digits.isEmpty, text.dropFirst(digits.count).first == "$" {
                 guard let n = Int(digits), n >= 1, n <= 64 else { return nil }
                 position = n
                 text = text.dropFirst(digits.count + 1)
-                digits = text.prefix(0)
             }
             text = text.drop { "-+ #0'".contains($0) }
-            text = text.drop { $0.isASCII && $0.isNumber }
-            if text.first == "." { text = text.dropFirst().drop { $0.isASCII && $0.isNumber } }
+            let width = text.prefix { $0.isASCII && $0.isNumber }
+            guard width.count <= 3 else { return nil }
+            text = text.dropFirst(width.count)
+            if text.first == "." {
+                text = text.dropFirst()
+                let precision = text.prefix { $0.isASCII && $0.isNumber }
+                guard precision.count <= 3 else { return nil }
+                text = text.dropFirst(precision.count)
+            }
             var length = ""
             for modifier in ["hh", "ll", "h", "l", "q", "L", "z", "t", "j"] where text.hasPrefix(modifier) {
                 length = modifier
@@ -131,14 +140,19 @@ public enum ToolLanguage {
             text = text.dropFirst()
             let kind: String
             switch conversion {
-            case "@": kind = "object"
-            case "d", "i", "u", "x", "X", "o", "D", "U", "O", "c", "C":
-                kind = ["ll", "l", "q", "z", "t", "j"].contains(length) || "DUO".contains(conversion) ? "integer64" : "integer32"
-            case "f", "F", "e", "E", "g", "G", "a", "A": kind = length == "L" ? "longdouble" : "double"
-            case "s", "S": kind = "cstring"
-            case "p": kind = "pointer"
+            case "@" where length.isEmpty: kind = "object"
+            case "d", "i", "u", "x", "X", "o":
+                guard length != "L" else { return nil }
+                kind = ["ll", "l", "q", "z", "t", "j"].contains(length) ? "integer64" : "integer32"
+            case "f", "F", "e", "E", "g", "G", "a", "A":
+                guard ["", "l", "L"].contains(length) else { return nil }
+                kind = length == "L" ? "longdouble" : "double"
+            case "s" where length.isEmpty: kind = "cstring"
+            case "S" where length.isEmpty: kind = "utf16string"
+            case "p" where length.isEmpty: kind = "pointer"
             default: return nil
             }
+            guard !requirePositions || position != nil else { return nil }
             guard numbered == nil || numbered == (position != nil) else { return nil }
             numbered = position != nil
             let place = position ?? next
@@ -164,7 +178,8 @@ public enum ToolLanguage {
     /// name, and what the format holds beside them, must read the values
     /// the English text reads, as the same kinds, and together all of them.
     static func vouches(for key: String, plural entry: [String: Any]) -> Bool {
-        guard let wanted = placeholders(of: key), var format = entry["NSStringLocalizedFormatKey"] as? String else { return false }
+        guard let wanted = placeholders(of: key), let format = entry["NSStringLocalizedFormatKey"] as? String,
+              format.utf8.count <= 4096 else { return false }
         var read: [Int: String] = [:]
         func take(_ given: [Int: String]) -> Bool {
             for (place, kind) in given {
@@ -174,26 +189,34 @@ public enum ToolLanguage {
             return true
         }
         var named = Set<String>()
-        while let match = format.firstMatch(of: /%(\d+)\$#@([A-Za-z0-9_]+)@/) {
-            let name = String(match.2)
-            guard let place = Int(match.1), let rule = entry[name] as? [String: Any], !named.contains(name),
+        var expanded = ""
+        var start = format.startIndex
+        for match in format.matches(of: /%%|%(\d+)\$#@([A-Za-z0-9_]+)@/) {
+            // Escaped percentages remain literal; never interpret their second
+            // character as the start of a plural reference.
+            guard let digits = match.1, let token = match.2 else { continue }
+            let name = String(token)
+            guard let place = Int(digits), (1...64).contains(place), let rule = entry[name] as? [String: Any], !named.contains(name),
                   rule["NSStringFormatSpecTypeKey"] as? String == "NSStringPluralRuleType",
-                  let type = rule["NSStringFormatValueTypeKey"] as? String, let kind = placeholders(of: "%" + type)?[1],
+                  let type = rule["NSStringFormatValueTypeKey"] as? String, ["d", "ld", "lld"].contains(type),
+                  let kind = placeholders(of: "%" + type)?[1],
                   take([place: kind])
             else { return false }
             named.insert(name)
             var other = false
             for (form, value) in rule where form != "NSStringFormatSpecTypeKey" && form != "NSStringFormatValueTypeKey" {
-                guard pluralForms.contains(form), let text = value as? String, let given = placeholders(of: text),
-                      given.isEmpty || text.contains("$"), take(given)
+                guard pluralForms.contains(form), let text = value as? String, let given = placeholders(of: text, requirePositions: true),
+                      take(given)
                 else { return false }
                 other = other || form == "other"
             }
             guard other else { return false }
-            format.replaceSubrange(match.range, with: "")
+            expanded += format[start..<match.range.lowerBound] + "%\(place)$\(type)"
+            start = match.range.upperBound
         }
-        guard !named.isEmpty, entry.count == named.count + 1, !format.contains("#@"),
-              let rest = placeholders(of: format), rest.isEmpty || format.contains("$"), take(rest)
+        expanded += format[start...]
+        guard !named.isEmpty, entry.count == named.count + 1,
+              let rest = placeholders(of: expanded, requirePositions: true), take(rest)
         else { return false }
         return read == wanted
     }
@@ -242,7 +265,7 @@ struct CheckedTexts {
     /// The file's translations by their English text: a plain file, opened
     /// without following a link, of a size a catalog can have.
     static func read(_ path: String) -> Any? {
-        let fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        let fd = open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
         var st = stat()
@@ -303,7 +326,7 @@ public enum PrivilegedTool {
     ) -> PrivilegedReply {
         guard let data = Data(base64Encoded: argument),
             let envelope = try? JSONDecoder().decode(PrivilegedEnvelope.self, from: data)
-        else { return .refused(String(localized: "The request couldn't be read.", bundle: ToolLanguage.bundle)) }
+        else { return .refused(String(localized: "The request couldn't be read.", bundle: ToolLanguage.english)) }
         return ToolLanguage.answering(in: envelope.languages) { answer(envelope, isRoot: isRoot, runner: runner, lockPath: lockPath) }
     }
 

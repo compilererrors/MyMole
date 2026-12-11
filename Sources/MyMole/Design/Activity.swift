@@ -10,21 +10,21 @@ import SwiftUI
 // re-run the view graph and the window layout on every frame. With Reduce
 // Motion on, everything holds still.
 
-enum Pulse {
+package enum Pulse {
     /// One breath, in seconds.
-    static let period: CFTimeInterval = 1.4
+    package static let period: CFTimeInterval = 1.4
 }
 
 /// A progress bar that breathes while work is going on. `value` nil means
 /// "busy, amount unknown": the bar is full and a light sweeps along it.
-struct PulseBar: View {
-    var value: Double?
+package struct PulseBar: View {
+    package var value: Double?
     /// Nil: the theme's accent.
-    var tint: Color?
-    var active = true
+    package var tint: Color?
+    package var active = true
     @Environment(\.palette) private var palette
 
-    var body: some View {
+    package var body: some View {
         let tint = tint ?? palette.accentText.color
         GeometryReader { g in
             let fraction = min(max(value ?? 1, 0), 1)
@@ -50,13 +50,18 @@ struct PulseBar: View {
 }
 
 /// A small breathing dot: "this is working", for sidebars, badges, rows.
-struct PulseDot: View {
+package struct PulseDot: View {
     /// Nil: the theme's accent.
-    var tint: Color?
-    var size: CGFloat = 8
+    package var tint: Color?
+    package var size: CGFloat = 8
+
+    package init(tint: Color? = nil, size: CGFloat = 8) {
+        self.tint = tint
+        self.size = size
+    }
     @Environment(\.palette) private var palette
 
-    var body: some View {
+    package var body: some View {
         LayerAnimation(kind: .dot, tint: tint.map { NSColor($0) } ?? palette.accentText.ns)
             .frame(width: size, height: size)
             .accessibilityLabel("Working")
@@ -78,7 +83,7 @@ private struct PulseGlow: View {
 extension View {
     /// A soft light breathing over the view while `active`, in the colour of
     /// what's working: for a card or row whose content is being refreshed.
-    func pulsing(_ active: Bool, tint: Color? = nil, cornerRadius: CGFloat = DS.Radius.card) -> some View {
+    package func pulsing(_ active: Bool, tint: Color? = nil, cornerRadius: CGFloat = DS.Radius.card) -> some View {
         overlay {
             if active { PulseGlow(tint: tint, cornerRadius: cornerRadius) }
         }
@@ -86,14 +91,14 @@ extension View {
 }
 
 /// A whole area that's loading: the pulse with a line saying what.
-struct DSLoading: View {
-    var text: Phrase
+package struct DSLoading: View {
+    package var text: Phrase
 
-    init(_ text: LocalizedStringResource = "Loading…") { self.text = Phrase(text) }
+    package init(_ text: LocalizedStringResource = "Loading…") { self.text = Phrase(text) }
     @_disfavoredOverload
-    init(_ text: String) { self.text = Phrase(verbatim: text) }
+    package init(_ text: String) { self.text = Phrase(verbatim: text) }
 
-    var body: some View {
+    package var body: some View {
         VStack(spacing: DS.Space.md) {
             PulseDot(size: 14)
             DSText(phrase: text, .lead)

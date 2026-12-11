@@ -4,7 +4,9 @@ import ImageIO
 import Testing
 import UniformTypeIdentifiers
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageCore
+@testable import StorageDuplicates
 
 /// Pictures drawn by the test, in folders of its own.
 @Suite struct SimilarImagesTests {
@@ -128,6 +130,30 @@ import UniformTypeIdentifiers
         stopped.cancel()
         #expect(SimilarImages.group([(image, 0xF0F0), (other, 0xF0F1)], progress: stopped).isEmpty)
         #expect(SimilarImages.group([(image, 0xF0F0), (other, 0xF0F1)]).count == 1)
+    }
+
+    @Test func withTheLimitLiftedEveryPictureIsLookedAt() throws {
+        let box = try Sandbox()
+        for (n, size) in [400, 300, 200].enumerated() { try picture(box.url.appending(path: "Pictures/\(n).png"), size: size) }
+        let roots = [box.path + "/Pictures"]
+        // A small limit stands in for the one below Hyperspeed.
+        let cut = SimilarImages.find(in: roots, minimum: 1, workers: 1, limit: 2)
+        #expect(cut.truncated && cut.limit == 2 && cut.groups.map(\.images.count) == [2])
+        let exact = SimilarImages.find(in: roots, minimum: 1, workers: 1, limit: 3)
+        #expect(!exact.truncated && exact.groups.map(\.images.count) == [3])
+        let all = SimilarImages.find(in: roots, minimum: 1, workers: 1, limit: nil)
+        #expect(!all.truncated && all.limit == nil && all.groups.map(\.images.count) == [3])
+        #expect(PerformanceLevel.hyperspeed.similarPictureLimit == nil)
+        #expect(PerformanceLevel.allCases.filter { $0 != .hyperspeed }.allSatisfy { $0.similarPictureLimit == SimilarImages.limit })
+    }
+
+    @Test func manyPicturesWithOneFingerprintAreOneGroup() {
+        let prints = (0..<500).map { n in
+            (SimilarImage(path: "/synthetic/\(n).jpg", bytes: 1, modified: .distantPast, width: 1, height: 1, inode: UInt64(n), length: 1),
+             n % 2 == 0 ? UInt64(0xF0F0_F0F0) : UInt64(0xF0F0_F0F1))
+        }
+        let groups = SimilarImages.group(prints)
+        #expect(groups.count == 1 && groups.first?.images.count == 500)
     }
 }
 

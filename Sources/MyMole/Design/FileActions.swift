@@ -1,15 +1,15 @@
 import AppKit
-import StorageKit
+import StorageCore
 import SwiftUI
 
 /// What the app can do with files on disk outside its own model: show,
 /// open, copy. Shared by every context menu so they read the same.
-enum FileActions {
-    enum CopyStyle: String, CaseIterable, Identifiable {
+package enum FileActions {
+    package enum CopyStyle: String, CaseIterable, Identifiable {
         case path, absolutePath, name, shellPath, fileURL
-        var id: Self { self }
+        package var id: Self { self }
 
-        func title(count: Int) -> String {
+        package func title(count: Int) -> String {
             switch self {
             case .path: count == 1 ? String(localized: "Copy Path") : String(localized: "Copy \(count) Paths")
             case .absolutePath: count == 1 ? String(localized: "Copy Absolute Path") : String(localized: "Copy \(count) Absolute Paths")
@@ -22,12 +22,12 @@ enum FileActions {
 
     /// Row IDs can also be group hashes or event identifiers. Only actual
     /// absolute paths enter file actions; preserve their spelling and order.
-    static func paths(_ values: [String]) -> [String] {
+    package static func paths(_ values: [String]) -> [String] {
         var seen = Set<String>()
         return values.filter { $0.hasPrefix("/") && !$0.contains("\0") && seen.insert($0).inserted }
     }
 
-    static func reveal(_ paths: [String]) {
+    package static func reveal(_ paths: [String]) {
         #if !SMOKE
         let paths = Self.paths(paths)
         guard !paths.isEmpty else { return }
@@ -35,13 +35,13 @@ enum FileActions {
         #endif
     }
 
-    static func open(_ path: String) {
+    package static func open(_ path: String) {
         #if !SMOKE
         NSWorkspace.shared.open(URL(fileURLWithPath: path))
         #endif
     }
 
-    static func copy(_ paths: [String], as style: CopyStyle = .path) {
+    package static func copy(_ paths: [String], as style: CopyStyle = .path) {
         let value = copyText(paths, as: style, home: Home.path)
         guard !value.isEmpty else { return }
         #if SMOKE
@@ -55,7 +55,7 @@ enum FileActions {
     }
 
     /// Formatting does no filesystem access, canonicalization or shell execution.
-    static func copyText(_ values: [String], as style: CopyStyle, home: String) -> String {
+    package static func copyText(_ values: [String], as style: CopyStyle, home: String) -> String {
         paths(values).map { path in
             switch style {
             case .path:
@@ -68,16 +68,16 @@ enum FileActions {
         }.joined(separator: "\n")
     }
 
-    static let additionalCopyStyles: [CopyStyle] = [.name, .shellPath, .fileURL]
+    package static let additionalCopyStyles: [CopyStyle] = [.name, .shellPath, .fileURL]
 
-    @MainActor static func inspectionMenu(_ values: [String]) -> [TableMenuEntry] {
+    @MainActor package static func inspectionMenu(_ values: [String]) -> [TableMenuEntry] {
         let paths = paths(values)
         guard !paths.isEmpty else { return [] }
         return [.quickLook, .divider] + menu(paths, canOpen: false)
     }
 
     /// The same items as `FileMenuItems`, for AppKit-backed tables.
-    @MainActor static func menu(_ values: [String], canOpen: Bool = true) -> [TableMenuEntry] {
+    @MainActor package static func menu(_ values: [String], canOpen: Bool = true) -> [TableMenuEntry] {
         let paths = paths(values)
         guard !paths.isEmpty else { return [] }
         var out: [TableMenuEntry] = [.action(String(localized: "Show in Finder")) { reveal(paths) }]
@@ -94,11 +94,16 @@ enum FileActions {
 }
 
 /// The same file actions in SwiftUI, including menus on standalone paths.
-struct FileMenuItems: View {
-    let paths: [String]
-    var canOpen = true
+package struct FileMenuItems: View {
+    package let paths: [String]
+    package var canOpen = true
 
-    var body: some View {
+    package init(paths: [String], canOpen: Bool = true) {
+        self.paths = paths
+        self.canOpen = canOpen
+    }
+
+    package var body: some View {
         let paths = FileActions.paths(paths)
         if !paths.isEmpty {
             Button("Show in Finder") { FileActions.reveal(paths) }

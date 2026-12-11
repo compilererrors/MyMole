@@ -1,8 +1,9 @@
+import MyMoleDesign
 import AppKit
 import CoreServices
 import Foundation
 import StorageKit
-import SwiftUI
+import Observation
 
 /// What apps that are no longer on the Mac left in the user's Library, for
 /// the sheet Uninstall opens: what's chosen, and what the last move can
@@ -13,10 +14,7 @@ import SwiftUI
 final class OrphansModel {
     static let source = CleanupSource.removedApps.rawValue
 
-    struct Notice: Equatable {
-        let text: String
-        let canUndo: Bool
-    }
+    typealias Notice = TrashNotice
 
     private var data = OrphanDataset() { didSet { presentationRevision &+= 1; chosenSummary = nil } }
     var items: [Orphan] { data.items }
@@ -26,7 +24,8 @@ final class OrphansModel {
     private(set) var loadedAt: Date?
     private(set) var searchProblem: String?
     private(set) var stopped = false
-    private(set) var notice: Notice?
+    private let removal = TrashFlow<Run>()
+    var notice: Notice? { removal.notice }
     var chosen = Set<String>()
     var selection = Set<String>()
     /// Set when something outside Uninstall, such as a notification, asks
@@ -37,16 +36,18 @@ final class OrphansModel {
     var protections: UserProtections = .live { didSet { keep = SharedKeep(protections: protections) } }
     private(set) var keep = SharedKeep(protections: .live) { didSet { presentationRevision &+= 1 } }
 
-    private struct Run: UndoableRun {
-        let id: UUID
-        var records: [TrashRecord]
-        var items: [Orphan]
-    }
+    private typealias Run = FileTrashRun<Orphan>
 
-    private var shelf = UndoShelf<Run>()
-    private(set) var trashing = false
+    private(set) var trashing: Bool {
+        get { removal.isRunning }
+        set { removal.isRunning = newValue }
+    }
     /// The running search, move or Undo, so a caller can wait for it.
-    private(set) var job: Task<Void, Never>?
+    private(set) var job: Task<Void, Never>? {
+        get { removal.job }
+        set { removal.job = newValue }
+    }
+    let fileScans = FileScanJobs()
     private var installed: [AppBundle] = []
 
     private let home: String
@@ -63,7 +64,10 @@ final class OrphansModel {
     private(set) var unreadable: [String] = []
     /// Hears when a keep list is saved anywhere, to mark what's kept at once.
     @ObservationIgnored private var keepWatch: NSObjectProtocol?
-    var jobs: TrashJobs = .shared
+    var jobs: TrashJobs {
+        get { removal.jobs }
+        set { removal.jobs = newValue }
+    }
 
     init(
         home: String = Home.path, logURL: URL = CleanupLog.defaultURL, trash: TrashBackend = .live,
@@ -122,6 +126,7 @@ final class OrphansModel {
         loading = true
         searchProblem = nil
         stopped = false
+        closing = false
         let p = ScanProgress()
         progress = p
         let (home, known, running, installedNow, budget, readers) = (home, known, running(), installedNow, scanBudget, identityReaders)
@@ -144,7 +149,7 @@ final class OrphansModel {
             guard !p.isCancelled, let listing, !listing.cancelled else {
                 loading = false
                 progress = nil
-                stopped = true
+                stopped = !closing
                 return
             }
             guard !listing.unknownOwners else {
@@ -157,7 +162,7 @@ final class OrphansModel {
             guard progress === p, !p.isCancelled else {
                 loading = false
                 progress = nil
-                stopped = true
+                stopped = !closing
                 return
             }
             let found = listing.orphans
@@ -167,7 +172,7 @@ final class OrphansModel {
             let firstResult = loadedAt == nil
             let prepared = await Task.detached(priority: .userInitiated) { OrphanDataset(found) }.value
             guard progress === p else { return }
-            guard !p.isCancelled else { loading = false; progress = nil; stopped = true; return }
+            guard !p.isCancelled else { loading = false; progress = nil; stopped = !closing; return }
             replaceData(prepared)
             loadedAt = .now
             loading = false
@@ -176,6 +181,7 @@ final class OrphansModel {
             chosen = firstResult ? Set(found.filter { $0.kind.chosenByDefault && !keep.protects($0.path) }.map(\.path)) : chosen.intersection(paths)
             selection.formIntersection(paths)
         }
+        fileScans.track(job)
     }
 
     func loadIfNeeded(now: Date = .now) {
@@ -185,6 +191,15 @@ final class OrphansModel {
     }
 
     func stop() { progress?.cancel() }
+
+    /// The sheet closed while a search ran: the search ends, but that isn't
+    /// the user's Stop, so the next opening searches again as it would have.
+    func stopForClosing() {
+        closing = true
+        progress?.cancel()
+    }
+
+    @ObservationIgnored private var closing = false
 
     private func replaceData(_ replacement: OrphanDataset) {
         let previous = RetiredValue(data)
@@ -238,8 +253,20 @@ final class OrphansModel {
         return nil
     }
 
-    var canUndo: Bool { !(shelf.latest?.records.isEmpty ?? true) && !trashing }
-    func canUndo(run id: UUID) -> Bool { !(shelf.run(id)?.records.isEmpty ?? true) && !trashing }
+    var canUndo: Bool { removal.canUndo() }
+    func canUndo(run id: UUID) -> Bool { removal.canUndo(id) }
+
+    var moveStopping: Bool { removal.moveStopping }
+    var moveProgress: (done: Int, total: Int)? { removal.moveProgress }
+    var canStopMove: Bool { trashing && removal.canStopMove }
+
+    /// Stops the move before its next leftover. What already moved can be undone.
+    func stopMove() { removal.stopMove() }
+
+    private func finishMove(_ job: TrashJob) {
+        jobs.end(job)
+        removal.endMove(job)
+    }
 
     private struct Owners: Sendable {
         let apps: [AppBundle]
@@ -259,7 +286,9 @@ final class OrphansModel {
         let input = data
         let keepSnapshot = keep
         let (home, backend, listed, known, installedNow, readers) = (home, trash, installed, known, installedNow, identityReaders)
-        job = Task {
+        let job = jobs.prepare(.moveToTrash)
+        let progress = removal.beginMove(job, total: requested.count)
+        self.job = Task {
             let prepared = await Task.detached(priority: .userInitiated) {
                 var refreshed = keepSnapshot
                 refreshed.reload()
@@ -269,20 +298,23 @@ final class OrphansModel {
             applyKeep(prepared.0)
             chosen = chosen.filter { !keep.protects($0) }
             guard prepared.0.blocker == nil, !prepared.1.isEmpty else {
+                finishMove(job)
                 trashing = false
                 if let why = prepared.0.blocker { show(Notice(text: why, canUndo: false)) }
                 return
             }
             let picked = prepared.1
             let kept = prepared.0.gate
-            let job = await jobs.begin(.moveToTrash)
+            // Those the keep list took out are settled before the move.
+            progress.add(requested.count - picked.count)
+            _ = await jobs.begin(job)
             let current = await Task.detached(priority: .userInitiated) { () -> Owners? in
                 guard let apps = installedNow(), let ids = Orphans.claimedIDs(of: apps, readers: readers) else { return nil }
                 return Owners(apps: apps, ids: ids)
             }.value
             let runningNow = running()
             guard !job.isStopped, let current else {
-                jobs.end(job)
+                finishMove(job)
                 trashing = false
                 show(Notice(
                     text: job.isStopped
@@ -295,9 +327,9 @@ final class OrphansModel {
                 let owners = Orphans.Owners(installed: listed + current.apps, running: runningNow, claimedIDs: current.ids)
                 return job.moveToTrash(picked.map(\.path), through: TrashGate(still: { p in
                     Orphans.isStillOrphan(p, home: home, owners: owners, known: known)
-                }, protections: kept), backend: backend)
+                }, protections: kept), backend: backend, progress: progress)
             }.value
-            jobs.end(job)
+            finishMove(job)
             let moved = Set(outcome.moved.map(\.original.path))
             let gone = picked.filter { moved.contains($0.path) }
             let remaining = await Task.detached(priority: .userInitiated) {
@@ -307,7 +339,7 @@ final class OrphansModel {
             trashing = false
             chosen.subtract(picked.map(\.path))
             let record = CleanupRecord(source: Self.source, items: gone.count, bytes: gone.reduce(0) { $0 + $1.bytes }, failed: outcome.failed.count)
-            if !outcome.moved.isEmpty { shelf.add(Run(id: record.id, records: outcome.moved, items: gone)) }
+            if !outcome.moved.isEmpty { removal.shelf.add(Run(id: record.id, records: outcome.moved, items: gone)) }
             CleanupLog.submit(record, to: logURL)
             var text = gone.isEmpty
                 ? String(localized: "Nothing was moved")
@@ -318,47 +350,31 @@ final class OrphansModel {
     }
 
     /// Puts a move back: the one of history record `id`, or the latest.
-    func undoTrash(run id: UUID? = nil) {
-        guard !trashing, let run = id.flatMap(shelf.run) ?? shelf.latest, !run.records.isEmpty else { return }
+    @discardableResult
+    func undoTrash(run id: UUID? = nil) -> Task<Void, Never>? {
+        guard !trashing, let run = removal.runToRestore(id) else { return nil }
         trashing = true
         job = Task {
-            let failedRecords = await jobs.perform(.putBack) { $0.putBack(run.records) }
-            let failed = Set(failedRecords.map(\.original.path))
-            let back = run.items.filter { !failed.contains($0.path) }
-            CleanupLog.submitRestore(run.id, restored: back.count, bytes: back.reduce(0) { $0 + $1.bytes }, failed: failed.count, in: logURL)
-            if failed.isEmpty {
-                shelf.remove(run.id)
-            } else {
-                shelf.update(run.id) {
-                    $0.records = failedRecords
-                    $0.items = run.items.filter { failed.contains($0.path) }
-                }
-            }
+            let result = await removal.restoreFiles(run, path: \.path, bytes: \.bytes, logURL: logURL)
             let previous = items
             let restored = await Task.detached(priority: .userInitiated) {
-                OrphanDataset((previous + back).sorted { $0.bytes != $1.bytes ? $0.bytes > $1.bytes : $0.path < $1.path })
+                OrphanDataset((previous + result.restored).sorted { $0.bytes != $1.bytes ? $0.bytes > $1.bytes : $0.path < $1.path })
             }.value
             replaceData(restored)
             trashing = false
             show(Notice(
-                text: failed.isEmpty
-                    ? String(localized: "Restored \(back.count) leftovers")
-                    : String(localized: "Restored \(back.count); \(failed.count) couldn't be put back. Undo tries those again."),
-                canUndo: !failed.isEmpty))
+                text: result.failedCount == 0
+                    ? String(localized: "Restored \(result.restored.count) leftovers")
+                    : TrashNotice.partialRestore(restored: result.restored.count, failed: result.failedCount),
+                canUndo: result.failedCount > 0,
+                undoTarget: result.failedCount > 0 ? .run(run.id) : nil))
         }
+        return job
     }
 
-    /// A notice with Undo stays until it's used, closed or replaced; any
-    /// other passes after a few seconds.
-    private func show(_ n: Notice) {
-        withAnimation(Motion.snappy) { notice = n }
-        guard !n.canUndo else { return }
-        Task {
-            try? await Task.sleep(for: .seconds(4))
-            guard notice == n else { return }
-            withAnimation(Motion.snappy) { notice = nil }
-        }
+    private func show(_ notice: Notice) {
+        removal.show(notice)
     }
 
-    func dismissNotice() { withAnimation(Motion.snappy) { notice = nil } }
+    func dismissNotice() { removal.dismissNotice() }
 }

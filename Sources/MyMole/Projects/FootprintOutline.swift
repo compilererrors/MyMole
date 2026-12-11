@@ -1,3 +1,4 @@
+import MyMoleDesign
 import AppKit
 import StorageKit
 import SwiftUI
@@ -45,22 +46,9 @@ struct FootprintOutline: NSViewRepresentable {
         outline.columnAutoresizingStyle = .noColumnAutoresizing
         outline.indentationPerLevel = DS.Table.indent
         outline.autoresizesOutlineColumn = false
-        // The same widths as the file tables', so the columns line up from pane to pane.
-        for c in [FileColumn.name, .modified, .size] {
-            let id = c.rawValue
-            let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
-            col.title = c.title
-            col.minWidth = c == .name ? 100 : c.width.min
-            col.width = c == .name ? 260 : c.width.ideal
-            col.maxWidth = c.width.max
-            col.resizingMask = .userResizingMask
-            col.sortDescriptorPrototype = NSSortDescriptor(key: id, ascending: c.ascendingFirst)
-            if c.isNumber { col.headerCell.alignment = .right }
-            outline.addTableColumn(col)
-            if c == .name { outline.outlineTableColumn = col }
-        }
+        Self.addColumns(to: outline)
         outline.sortDescriptors = [NSSortDescriptor(key: FileColumn.size.rawValue, ascending: false)]
-        outline.persistColumns(as: "projects.detail")
+        outline.persistColumns(as: Self.autosave)
         outline.dataSource = context.coordinator
         outline.delegate = context.coordinator
         outline.target = context.coordinator
@@ -85,6 +73,28 @@ struct FootprintOutline: NSViewRepresentable {
         context.coordinator.rebuild()
         context.coordinator.fitting = outline.keepFitting("name")
         return scroll
+    }
+
+    /// Versioned: "projects.detail" held Name widths that older builds saved
+    /// while filling the column themselves. Read as the user's choice, they
+    /// kept Name from giving way, and Size was cut off in the inspector.
+    static let autosave = "projects.detail.2"
+
+    /// The same widths as the file tables', so the columns line up from pane to pane.
+    static func addColumns(to outline: NSOutlineView) {
+        for c in [FileColumn.name, .modified, .size] {
+            let id = c.rawValue
+            let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
+            col.title = c.title
+            col.minWidth = c == .name ? 100 : c.width.min
+            col.width = c == .name ? 260 : c.width.ideal
+            col.maxWidth = c.width.max
+            col.resizingMask = .userResizingMask
+            col.sortDescriptorPrototype = NSSortDescriptor(key: id, ascending: c.ascendingFirst)
+            if c.isNumber { col.headerCell.alignment = .right }
+            outline.addTableColumn(col)
+            if c == .name { outline.outlineTableColumn = col }
+        }
     }
 
     static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
@@ -185,7 +195,9 @@ struct FootprintOutline: NSViewRepresentable {
             outline.indentationPerLevel = DS.Table.indent
             outline.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<outline.numberOfRows))
             refreshCells()
-            outline.updateScrollableWidth()
+            // The inset style's margins come and go with the density: Name
+            // gives way again so Size stays in view.
+            outline.fitFlexibleColumn(FileColumn.name.rawValue)
             anchor.restore(in: outline) { key in nodesByKey[key].map { outline.row(forItem: $0) } }
         }
 
@@ -445,7 +457,7 @@ struct FootprintOutline: NSViewRepresentable {
                 outline.selectRowIndexes(IndexSet(selected.compactMap { selected in
                     let row = outline.row(forItem: selected)
                     return row >= 0 ? row : nil
-                }), byExtendingSelection: false)
+                }.sorted()), byExtendingSelection: false)
                 refreshCells()
                 anchor?.restore(in: outline) { key in self.nodesByKey[key].map { outline.row(forItem: $0) } }
             }
@@ -740,6 +752,20 @@ struct FootprintOutline: NSViewRepresentable {
         /// Ticks or unticks rows so each ends as `on`; a folder ticked goes
         /// whole, with everything inside it.
         func setTicks(_ nodes: [Node], on: Bool) {
+            // Plain rows that don't depend on each other change together, so
+            // the choices are read once for a selection of thousands. Rows of
+            // another kind, or one inside another, go one at a time, in order.
+            let changing = nodes.filter { tick($0) == !on }
+            let paths = changing.compactMap { n -> String? in
+                switch n.kind {
+                case .item, .smallFiles: nil
+                default: n.path
+                }
+            }
+            if changing.count > 1, paths.count == changing.count, model.toggle(paths: paths) {
+                refreshVisible()
+                return
+            }
             for n in nodes where tick(n) == !on { toggle(n) }
             refreshVisible()
         }
@@ -790,6 +816,11 @@ extension NSMenu {
 /// The outline itself: Space ticks the selected rows.
 final class FootprintOutlineView: NSOutlineView, LinedTable, UserColumnTable {
     var lineGeometry: LineGeometry?
+
+    override func viewWillDraw() {
+        prepareRowLines()
+        super.viewWillDraw()
+    }
 
     var defaultHiddenColumns = Set<String>()
     var columnViewport: ColumnViewport?

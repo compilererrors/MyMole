@@ -1,7 +1,8 @@
 import Foundation
 import Testing
 
-@testable import StorageKit
+import StorageKit
+@testable import StorageAppRules
 
 /// Leftovers of real apps, as Homebrew's maintainers list them for
 /// `brew uninstall --zap`, laid out side by side in a test home folder.

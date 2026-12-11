@@ -4,7 +4,7 @@ import SwiftUI
 /// says what it does, the sheet's own content, and a footer bar with its
 /// status on the leading side and its buttons on the trailing side, the
 /// main action last. Escape, ⌘W and the close control come with it.
-struct DSDialog<Accessory: View, Content: View, Status: View, Actions: View>: View {
+package struct DSDialog<Accessory: View, Content: View, Status: View, Actions: View>: View {
     private let title: Phrase
     private let message: Phrase?
     private var icon: AnyView?
@@ -18,7 +18,7 @@ struct DSDialog<Accessory: View, Content: View, Status: View, Actions: View>: Vi
     private let status: Status
     private let actions: Actions
 
-    var body: some View {
+    package var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
             if let scrollHeight {
@@ -80,34 +80,34 @@ struct DSDialog<Accessory: View, Content: View, Status: View, Actions: View>: Vi
     }
 
     /// Shows the sheet's subject, such as an app's own icon, beside the title.
-    func icon<Icon: View>(@ViewBuilder _ view: () -> Icon) -> Self {
+    package func icon<Icon: View>(@ViewBuilder _ view: () -> Icon) -> Self {
         var copy = self
         copy.icon = AnyView(view().frame(width: DSDialogSymbol.side, height: DSDialogSymbol.side))
         return copy
     }
 
     /// Names the title for tests and assistive tools.
-    func titleID(_ id: String) -> Self {
+    package func titleID(_ id: String) -> Self {
         var copy = self
         copy.titleID = id
         return copy
     }
 
     /// Names the scrolling viewport of a sheet that has one.
-    func contentID(_ id: String) -> Self {
+    package func contentID(_ id: String) -> Self {
         var copy = self
         copy.contentID = id
         return copy
     }
 
     /// Controls that act on the whole sheet, such as Refresh, beside the title.
-    func accessory<A: View>(@ViewBuilder _ view: () -> A) -> DSDialog<A, Content, Status, Actions> {
+    package func accessory<A: View>(@ViewBuilder _ view: () -> A) -> DSDialog<A, Content, Status, Actions> {
         DSDialog<A, Content, Status, Actions>(title: title, message: message, icon: icon, width: width, scrollHeight: scrollHeight,
                                               canClose: canClose, titleID: titleID, contentID: contentID, accessory: view(), content: content, status: status, actions: actions)
     }
 
     /// What is chosen or happening, on the leading side of the footer.
-    func status<S: View>(@ViewBuilder _ view: () -> S) -> DSDialog<Accessory, Content, S, Actions> {
+    package func status<S: View>(@ViewBuilder _ view: () -> S) -> DSDialog<Accessory, Content, S, Actions> {
         DSDialog<Accessory, Content, S, Actions>(title: title, message: message, icon: icon, width: width, scrollHeight: scrollHeight,
                                                  canClose: canClose, titleID: titleID, contentID: contentID, accessory: accessory, content: content, status: view(), actions: actions)
     }
@@ -135,14 +135,14 @@ extension DSDialog where Accessory == EmptyView, Status == EmptyView {
     ///   - scrollHeight: Content that can outgrow the sheet scrolls in a viewport this tall,
     ///     under a header and above a footer that stay in place.
     ///   - canClose: False while a job runs that the sheet must stay open for.
-    init(_ title: LocalizedStringResource, message: LocalizedStringResource? = nil, symbol: String? = nil,
+    package init(_ title: LocalizedStringResource, message: LocalizedStringResource? = nil, symbol: String? = nil,
          width: CGFloat = DS.Size.reviewWidth, scrollHeight: CGFloat? = nil, canClose: Bool = true,
          @ViewBuilder content: () -> Content, @ViewBuilder actions: () -> Actions) {
         self.init(phrase: Phrase(title), message: message.map(Phrase.init), symbol: symbol, width: width,
                   scrollHeight: scrollHeight, canClose: canClose, content: content, actions: actions)
     }
 
-    init(phrase title: Phrase, message: Phrase? = nil, symbol: String? = nil,
+    package init(phrase title: Phrase, message: Phrase? = nil, symbol: String? = nil,
          width: CGFloat = DS.Size.reviewWidth, scrollHeight: CGFloat? = nil, canClose: Bool = true,
          @ViewBuilder content: () -> Content, @ViewBuilder actions: () -> Actions) {
         self.init(title: title, message: message, icon: symbol.map { AnyView(DSDialogSymbol(symbol: $0)) }, width: width,
@@ -152,13 +152,13 @@ extension DSDialog where Accessory == EmptyView, Status == EmptyView {
 }
 
 /// A sheet's symbol on an accent tile, as System Settings marks its panes.
-struct DSDialogSymbol: View {
-    static let side: CGFloat = 36
+package struct DSDialogSymbol: View {
+    package static let side: CGFloat = 36
     @Environment(\.palette) private var palette
-    let symbol: String
-    var tint: Color?
+    package let symbol: String
+    package var tint: Color?
 
-    var body: some View {
+    package var body: some View {
         Image(systemName: symbol)
             .font(.system(size: 17, weight: .semibold))
             .symbolRenderingMode(.monochrome)
@@ -170,11 +170,16 @@ struct DSDialogSymbol: View {
 
 /// A list, or the loading or empty state standing in for it, framed as one
 /// inset box so an empty result reads as an empty list, not a gap.
-struct DSDialogWell<Content: View>: View {
-    var height: CGFloat
-    @ViewBuilder var content: Content
+package struct DSDialogWell<Content: View>: View {
+    package var height: CGFloat
+    @ViewBuilder package var content: Content
 
-    var body: some View {
+    package init(height: CGFloat, @ViewBuilder content: () -> Content) {
+        self.height = height
+        self.content = content()
+    }
+
+    package var body: some View {
         content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .frame(height: height)
@@ -189,29 +194,29 @@ struct DSDialogWell<Content: View>: View {
 
 extension View {
     /// Frames a list in a dialog as one inset box of a fixed height.
-    func dialogWell(height: CGFloat) -> some View { DSDialogWell(height: height) { self } }
+    package func dialogWell(height: CGFloat) -> some View { DSDialogWell(height: height) { self } }
 }
 
 /// What a dialog's list shows when it has nothing in it.
-struct DSDialogEmpty: View {
-    let title: Phrase
-    let symbol: String
-    var detail: Phrase?
+package struct DSDialogEmpty: View {
+    package let title: Phrase
+    package let symbol: String
+    package var detail: Phrase?
 
-    init(_ title: LocalizedStringResource, symbol: String, detail: LocalizedStringResource? = nil) {
+    package init(_ title: LocalizedStringResource, symbol: String, detail: LocalizedStringResource? = nil) {
         self.title = Phrase(title)
         self.symbol = symbol
         self.detail = detail.map(Phrase.init)
     }
 
     @_disfavoredOverload
-    init<S: StringProtocol>(_ title: S, symbol: String, detail: LocalizedStringResource? = nil) {
+    package init<S: StringProtocol>(_ title: S, symbol: String, detail: LocalizedStringResource? = nil) {
         self.title = Phrase(verbatim: String(title))
         self.symbol = symbol
         self.detail = detail.map(Phrase.init)
     }
 
-    var body: some View {
+    package var body: some View {
         VStack(spacing: DS.Space.sm) {
             Image(systemName: symbol)
                 .font(.system(size: 30, weight: .light))

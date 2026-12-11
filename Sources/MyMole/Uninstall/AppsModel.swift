@@ -1,7 +1,8 @@
+import MyMoleDesign
 import AppKit
 import PrivilegedKit
 import StorageKit
-import SwiftUI
+import Observation
 
 /// State of the Uninstall pane: installed apps, and the last uninstall that
 /// can be undone. Lives on `AppModel`, so a slow first listing isn't lost
@@ -9,10 +10,7 @@ import SwiftUI
 @MainActor
 @Observable
 final class AppsModel {
-    struct Notice: Equatable {
-        let text: String
-        let canUndo: Bool
-    }
+    typealias Notice = TrashNotice
 
     /// What an app left system-wide: where it's looked for (empty: the real
     /// system), and the privileged tool that removes it.
@@ -38,14 +36,28 @@ final class AppsModel {
         static let unavailable = SystemSide(base: "", isReady: { false }, remove: { _, _, _, _ in RemovalReport() })
     }
 
-    private(set) var apps: [AppBundle] = [] { didSet { appListRevision &+= 1 } }
+    private(set) var apps: [AppBundle] = [] {
+        didSet {
+            appListRevision &+= 1
+            if Self.inventoryMetadata(oldValue) != Self.inventoryMetadata(apps) { inventoryRevision &+= 1 }
+        }
+    }
+    /// Changes with every step of a listing, sizes included: what the grid draws from.
     private(set) var appListRevision: UInt64 = 0
+    /// Changes only when an app comes, goes or changes its name, ID, version
+    /// or source. An open review or search starts over for this, never for
+    /// the sizes that arrive many times a second while the list is measured.
+    private(set) var inventoryRevision: UInt64 = 0
     private(set) var loading = false
     private(set) var scannedAt: Date?
     private(set) var isStale = false
-    private(set) var uninstalling = false
+    private(set) var uninstalling: Bool {
+        get { removal.isRunning }
+        set { removal.isRunning = newValue }
+    }
     private(set) var authorizingApp: String?
-    private(set) var notice: Notice?
+    private let removal = TrashFlow<Run>()
+    var notice: Notice? { removal.notice }
     private(set) var undoProblem: Problem?
     private(set) var undoNeedsAutomation = false
     /// System-wide items the last uninstall couldn't delete, and why.
@@ -121,15 +133,15 @@ final class AppsModel {
 
     func prepareReview(_ app: AppBundle) {
         guard !app.sizePending, !uninstalling else { return }
-        reviewWarmup.prepare(.init(app: app, revision: appListRevision))
+        reviewWarmup.prepare(.init(app: app, revision: inventoryRevision))
     }
 
     func reviewHints(for app: AppBundle) async -> ReviewWarmup.Value {
-        await reviewWarmup.value(for: .init(app: app, revision: appListRevision))
+        await reviewWarmup.value(for: .init(app: app, revision: inventoryRevision))
     }
 
     func cancelReviewHints(for app: AppBundle) {
-        reviewWarmup.cancel(.init(app: app, revision: appListRevision))
+        reviewWarmup.cancel(.init(app: app, revision: inventoryRevision))
     }
 
     func reviewPreview(for app: AppBundle) async -> [LeftoverPreview] {
@@ -172,6 +184,7 @@ final class AppsModel {
         var sizes: [String: Int64]
         var administratorMove: ApplicationTrash.Receipt? = nil
         var finderMove: FinderMove? = nil
+        var batchID: UUID? = nil
     }
 
     private struct FinderMove {
@@ -181,35 +194,28 @@ final class AppsModel {
         var reference: Data? = nil
     }
 
-    private var shelf = UndoShelf<Run>()
-    /// The uninstall an Undo works on: one History asked for, or else the latest.
-    private var target: UUID?
-    private var undone: Run? { target.flatMap(shelf.run) ?? shelf.latest }
-    private var undoRecords: [TrashRecord] {
-        get { undone?.records ?? [] }
-        set { if let id = undone?.id { shelf.update(id) { $0.records = newValue } } }
-    }
-    private var undoApp: AppBundle? {
-        get { undone?.app }
-        set { if let id = undone?.id { shelf.update(id) { $0.app = newValue } } }
-    }
-    private var undoDeleted: Int { undone?.deleted ?? 0 }
-    private var undoSizes: [String: Int64] { undone?.sizes ?? [:] }
     /// The history record of the move Undo would put back.
-    var undoLogID: UUID? { undone?.id }
+    var undoLogID: UUID? { removal.latestID }
     /// Something from the last move can still be put back, and nothing else runs.
-    var canUndo: Bool { !undoRecords.isEmpty && !uninstalling }
+    var canUndo: Bool { removal.canUndo() }
+    func canUndo(_ notice: Notice) -> Bool { !uninstalling && removal.canRestore(notice) }
     /// Whether the uninstall of this history record can still be put back.
-    func canUndo(run id: UUID) -> Bool { !(shelf.run(id)?.records.isEmpty ?? true) && !uninstalling }
+    func canUndo(run id: UUID) -> Bool { removal.canUndo(id) }
     private let trash: TrashBackend
     /// What the user keeps in other panes: Deep Clean's keep list and the
     /// paths kept in Projects for what goes to the Trash, System Clean's
     /// list for what's deleted system-wide.
     private let protections: UserProtections
     /// Where its uninstalls and Undos wait their turn among every pane's.
-    var jobs: TrashJobs = .shared
+    var jobs: TrashJobs {
+        get { removal.jobs }
+        set { removal.jobs = newValue }
+    }
     /// The running Undo, so a caller can wait for it.
-    private(set) var undoJob: Task<Void, Never>?
+    private(set) var undoJob: Task<Void, Never>? {
+        get { removal.job }
+        set { removal.job = newValue }
+    }
 
     init(
         home: String = Home.path, folders: [String]? = nil, base: URL = AppStore.defaultBase,
@@ -229,7 +235,7 @@ final class AppsModel {
         ownAppPath: String? = AppsModel.ownBundlePath,
         ownAppID: String? = Bundle.main.bundleIdentifier,
         identityReaders: AppIdentity.Readers = .live,
-        knownCopies: KnownAppCopies = KnownAppCopies(), runtimeRoots: [RuntimeLeftovers.Root] = []
+        knownCopies: KnownAppCopies = KnownAppCopies(), runtimeRoots: [RuntimeLeftovers.Root] = [], edition: Edition = .current
     ) {
         self.runtimeRoots = runtimeRoots
         self.knownCopies = knownCopies
@@ -249,7 +255,7 @@ final class AppsModel {
         #if SMOKE
         self.finderTrash = finderTrash
         #else
-        self.finderTrash = finderTrash ?? (recycle == nil && recycleURL == nil && Edition.current.isSandboxed ? .live : nil)
+        self.finderTrash = finderTrash ?? (recycle == nil && recycleURL == nil && edition.usesFinderForProtectedApps ? .live : nil)
         #endif
         self.isRunning = isRunning ?? AppsModel.liveIsRunning
         if let isRunning {
@@ -282,11 +288,19 @@ final class AppsModel {
 
     // MARK: Listing
 
-    private(set) var loadJob: Task<Void, Never>?
+    let fileScans = FileScanJobs()
+    private(set) var loadJob: Task<Void, Never>? {
+        didSet { fileScans.track(loadJob) }
+    }
     private var listingStopped = false
 
-    /// Stops the listing under way; what's listed now stays.
-    func stop() { listingStopped = true; progress?.cancel() }
+    /// Stops the listing under way; what's listed now stays. With none under
+    /// way nothing is stopped, so a Stop meant for other panes' scans leaves
+    /// the list following what is installed and removed.
+    func stop() {
+        if loading { listingStopped = true }
+        progress?.cancel()
+    }
 
     /// Live inventory is metadata-only. Existing scans remain timestamped snapshots;
     /// a real install, removal or version change requests one bounded background load.
@@ -439,8 +453,9 @@ final class AppsModel {
             // differently. Identity comparisons must not invent a second copy.
             var listed = fresh.map { URL(fileURLWithPath: $0.path).resolvingSymlinksInPath().path == target ? app : $0 }
             for copy in copies where !listed.contains(where: { $0.path == copy.path }) {
-                guard let metadata = AppFinder.metadata(copy.path), metadata.bundleID != nil else { return nil }
-                listed.append(metadata)
+                // As an owner, by the same reading as the apps in the Applications folders.
+                guard let owner = AppFinder.owner(copy.path) else { return nil }
+                listed.append(owner)
             }
             return discovered.adding(to: listed)
         }.value
@@ -725,27 +740,30 @@ final class AppsModel {
     /// leftovers only go once the app itself has, and each is checked again
     /// first, the system-wide ones by the tool itself.
     func uninstall(_ app: AppBundle, leftovers: [Leftover], system chosenSystem: [SystemLeftover] = [], manualReview: ManualLeftoverReview? = nil) async -> Result {
+        guard !uninstalling else { return .refused(String(localized: "Another uninstall is running.")) }
+        beginUninstall()
+        defer { finishUninstall() }
+        return await performUninstall(app, leftovers: leftovers, system: chosenSystem, manualReview: manualReview)
+    }
+
+    /// The caller holds the uninstall across all of its work, including a Finder batch.
+    private func performUninstall(
+        _ app: AppBundle, leftovers: [Leftover], system chosenSystem: [SystemLeftover] = [],
+        manualReview: ManualLeftoverReview? = nil, preMoved: PreMoved? = nil
+    ) async -> Result {
         appMoveFailures.removeValue(forKey: app.path)
         appMoveNeedsAdministrator.remove(app.path)
         appMoveNeedsAutomation.remove(app.path)
         guard leftovers.allSatisfy(\.canRemove) || manualReview != nil else { return .refused(String(localized: "Unverified matches are for inspection only. Search again before choosing data to remove.")) }
-        // Taken before the first wait, so a second request can't slip in
-        // while this one looks things up, and released however it ends.
-        guard !uninstalling else { return .refused(String(localized: "Another uninstall is running.")) }
         let itself = isSelf(app)
         if itself, prepareSelfRemoval == nil || !chosenSystem.isEmpty {
             return .refused(String(localized: "Use Uninstall MyMole in Settings to remove this running copy."))
         }
-        beginUninstall()
         leftoverProblems = []
-        defer {
-            uninstalling = false
-            startLoadAfterUninstall()
-        }
         // Moved by Finder with the rest of its batch, under one approval:
         // checked as every app is before it went, verified in the Trash now.
         // It's in the Trash already, so nothing may refuse before it's recorded.
-        if let pre = finderPreMoved.removeValue(forKey: app.path) {
+        if let pre = preMoved {
             let jobs = jobs
             let job = await jobs.begin(.moveToTrash)
             defer { jobs.end(job) }
@@ -920,7 +938,7 @@ final class AppsModel {
         if appLocked, appOutcome.moved.isEmpty, let sourceProof, await sourceIsCurrent(sourceProof) { Locks.lock(app.path) }
         job.record(.moveToTrash, done: appOutcome.moved.map(\.original.path),
                    failed: Dictionary(appOutcome.failed.map { ($0.path, $0.reason) }, uniquingKeysWith: { a, _ in a }), refused: [])
-        guard let appRecord = appOutcome.moved.first else {
+        guard var appRecord = appOutcome.moved.first else {
             appMoveFailures[app.path] = appOutcome.failureInfo[app.path]
             if appOutcome.failureInfo[app.path]?.permissionDenied == true, let sourceProof,
                await Task.detached(priority: .userInitiated, operation: { ApplicationTrash.Request.isEligible(app, source: sourceProof) }).value {
@@ -929,6 +947,9 @@ final class AppsModel {
             return .failed(
                 appOutcome.failed.first.map { String(localized: "\(app.name) wasn't moved: \($0.reason)") }
                     ?? String(localized: "\(app.name) wasn't moved."))
+        }
+        if administratorMove == nil, finderMove == nil, appRecord.trashedIdentity == nil, let sourceProof {
+            appRecord.trashedIdentity = sourceProof.originalIdentity
         }
         return await completeUninstall(app, leftovers: leftovers, system: chosenSystem, manualReview: manualReview, approved: approved,
                                        appRecord: appRecord, administratorMove: administratorMove, finderMove: finderMove, itself: itself, job: job)
@@ -976,7 +997,10 @@ final class AppsModel {
                 let paths = chosenSystem.map(\.path)
                 systemKept = paths.filter(keeps)
                 let going = paths.filter { !keeps($0) }
-                if !going.isEmpty {
+                if !going.isEmpty, job.isStopped {
+                    // A quit stopped the job: the part that can't be undone isn't begun.
+                    systemError = String(localized: "Stopped before anything was moved.")
+                } else if !going.isEmpty {
                     do {
                         systemReport = try await system.remove(going, id, approved?.systemIDs ?? [], Self.systemPath(of: app, base: system.base))
                         job.record(.deleteForGood, done: systemReport.removed, failed: systemReport.failed, refused: systemReport.refused)
@@ -1006,11 +1030,12 @@ final class AppsModel {
         // Writing our own history after its folder moved would recreate it.
         if !itself { CleanupLog.submit(record, to: logURL) }
         if itself { loadAfterUninstall = false }
-        shelf.add(Run(
+        removal.shelf.add(Run(
             id: record.id, records: [appRecord] + rest.moved, app: app, deleted: systemReport.removed.count,
             sizes: Dictionary(
                 [(app.path, app.bytes)] + leftovers.filter { moved.contains($0.path) }.map { ($0.path, $0.bytes) },
-                uniquingKeysWith: { a, _ in a }), administratorMove: administratorMove, finderMove: finderMove))
+                uniquingKeysWith: { a, _ in a }), administratorMove: administratorMove, finderMove: finderMove, batchID: activeBatchID))
+        if activeBatchID != nil { return .done }
         var text = rest.moved.isEmpty
             ? String(localized: "Moved \(app.name) (\(fmt(bytes))) to the Trash")
             : String(localized: "Moved \(app.name) and \(rest.moved.count) leftovers (\(fmt(bytes))) to the Trash")
@@ -1018,7 +1043,7 @@ final class AppsModel {
         let deleted = systemReport.removed.count
         if deleted > 0 { text += String(localized: " · \(deleted) system items deleted for good") }
         if systemFailed > 0 { text += String(localized: " · \(systemFailed) system items stayed") }
-        show(Notice(text: text, canUndo: true))
+        show(Notice(text: text, canUndo: true, undoTarget: .run(record.id)))
         return .done
     }
 
@@ -1101,14 +1126,14 @@ final class AppsModel {
                 ? reason.map { String(localized: "Nothing was reset: \($0)") } ?? String(localized: "Nothing was reset.")
                 : reason.map { String(localized: "Nothing was moved: \($0)") } ?? String(localized: "Nothing was moved."))
         }
-        shelf.add(Run(
+        removal.shelf.add(Run(
             id: record.id, records: rest.moved, app: nil, deleted: 0,
             sizes: Dictionary(gone.map { ($0.path, $0.bytes) }, uniquingKeysWith: { a, _ in a })))
         var text = removed == nil
             ? String(localized: "Reset \(app.name): moved \(gone.count) items (\(fmt(bytes))) to the Trash")
             : String(localized: "Moved \(gone.count) leftovers of \(app.name) (\(fmt(bytes))) to the Trash")
         if !rest.failed.isEmpty { text += String(localized: " · \(rest.failed.count) couldn't be moved") }
-        show(Notice(text: text, canUndo: true))
+        show(Notice(text: text, canUndo: true, undoTarget: .run(record.id)))
         return .done
     }
 
@@ -1134,31 +1159,25 @@ final class AppsModel {
 
     /// Puts an uninstall back, off the main thread: the one of history
     /// record `id`, or the latest.
-    func undoUninstall(run id: UUID? = nil) {
-        guard !uninstalling else { return }
-        target = id ?? shelf.latest?.id
-        guard target.flatMap(shelf.run) != nil, !undoRecords.isEmpty else {
-            target = nil
-            return
-        }
-        let run = target
+    @discardableResult
+    func undoUninstall(run id: UUID? = nil) -> Task<Void, Never>? {
+        guard !uninstalling, let run = removal.runToRestore(id) else { return nil }
         beginUninstall()
         undoJob = Task {
-            if let run { _ = await putBack(run, announce: true) }
+            _ = await putBack(run.id, announce: true)
             uninstalling = false
             startLoadAfterUninstall()
         }
+        return undoJob
     }
 
     /// Puts back what's left of run `id`, while `uninstalling` is held;
     /// how many came back and how many didn't.
     private func putBack(_ id: UUID, announce: Bool) async -> (restored: Int, failed: Int) {
-        target = id
-        defer { target = nil }
-        let records = undoRecords
-        guard !records.isEmpty else { return (0, 0) }
-        let administratorMove = undone?.administratorMove
-        let finderMove = undone?.finderMove
+        guard let run = removal.runToRestore(id) else { return (0, 0) }
+        let records = run.records
+        let administratorMove = run.administratorMove
+        let finderMove = run.finderMove
         let job = await jobs.begin(.putBack)
         defer { jobs.end(job) }
         // A Finder receipt must be checked before any normal restore: a new
@@ -1181,7 +1200,9 @@ final class AppsModel {
                 }
             } catch { /* Keep the verified receipt available for another explicit Undo. */ }
         }
-        return applyUndo(failed, announce: announce)
+        // Finder can have supplied a new location or reference during this attempt.
+        let current = removal.shelf.run(id) ?? run
+        return applyUndo(TrashRestoration(current, failed: failed), to: current, announce: announce)
     }
 
     private func restoreFinderMove(_ receipt: FinderMove, run: UUID, job: TrashJob) async -> Bool {
@@ -1211,7 +1232,7 @@ final class AppsModel {
                    await Task.detached(priority: .userInitiated, operation: {
                        receipt.source.restoreLocationIsCurrent(location.path, record: receipt.record, home: home)
                    }).value {
-                    shelf.update(run) {
+                    removal.shelf.update(run) {
                         $0.finderMove?.location = location
                         $0.finderMove?.reference = reply.reference
                     }
@@ -1232,6 +1253,11 @@ final class AppsModel {
     /// A listing asked for while an uninstall or Undo ran.
     private var loadAfterUninstall = false
 
+    private func finishUninstall() {
+        uninstalling = false
+        startLoadAfterUninstall()
+    }
+
     private func startLoadAfterUninstall() {
         guard loadAfterUninstall else { return }
         loadAfterUninstall = false
@@ -1239,59 +1265,59 @@ final class AppsModel {
     }
 
     @discardableResult
-    private func applyUndo(_ failed: [TrashRecord], announce: Bool = true) -> (restored: Int, failed: Int) {
-        let failedPaths = Set(failed.map(\.original.path))
-        if let app = undoApp, !failedPaths.contains(app.path) {
+    private func applyUndo(_ result: TrashRestoration, to run: Run, announce: Bool) -> (restored: Int, failed: Int) {
+        let failed = result.failed
+        let failedPaths = result.failedPaths
+        if let app = run.app, !failedPaths.contains(app.path) {
             apps = (apps + [app]).sorted { $0.bytes > $1.bytes }
         }
-        let back = undoRecords.map(\.original.path).filter { !failedPaths.contains($0) }
-        let restored = back.count
-        if let id = undoLogID {
-            CleanupLog.submitRestore(id, restored: restored, bytes: back.reduce(0) { $0 + (undoSizes[$1] ?? 0) }, failed: failed.count, in: logURL)
-        }
+        let restored = result.restoredPaths.count
+        result.record(bytes: result.restoredPaths.reduce(0) { $0 + (run.sizes[$1] ?? 0) }, in: logURL)
         var text = failed.isEmpty
             ? String(localized: "Restored \(restored) items")
             : String(localized: "Restored \(restored); \(failed.count) couldn't be put back. Undo tries those again, or use Put Back in the Trash.")
-        if undoDeleted > 0 { text += String(localized: " System items deleted for good stay deleted.") }
+        if run.deleted > 0 { text += String(localized: " System items deleted for good stay deleted.") }
         // What couldn't come back stays ready for another try.
-        undoRecords = failed
-        if !failedPaths.contains(undoApp?.path ?? "") { undoApp = nil }
-        if failed.isEmpty, let id = undone?.id { shelf.remove(id) }
-        if announce { show(Notice(text: text, canUndo: !failed.isEmpty)) }
+        var remaining = run
+        remaining.records = failed
+        if let app = run.app, !failedPaths.contains(app.path) { remaining.app = nil }
+        removal.shelf.keepRemainder(remaining)
+        if announce {
+            show(Notice(text: text, canUndo: !failed.isEmpty, undoTarget: failed.isEmpty ? nil : .run(run.id)))
+        }
         return (restored, failed.count)
     }
 
-    /// The last move's notice with its Undo, shown again after a passing
-    /// notice while there's still something to put back.
-    private var undoNotice: Notice?
-
-    /// A notice with Undo stays until it's used, closed or replaced; any
-    /// other passes after a few seconds.
-    private func show(_ n: Notice) {
-        withAnimation(Motion.snappy) { notice = n }
-        if n.canUndo {
-            undoNotice = n
-            return
-        }
-        Task {
-            try? await Task.sleep(for: .seconds(5))
-            guard notice == n else { return }
-            withAnimation(Motion.snappy) { notice = undoRecords.isEmpty ? nil : undoNotice }
-        }
+    private func show(_ notice: Notice) {
+        removal.show(notice, duration: .seconds(5), resumeUndo: true)
     }
 
-    func dismissNotice() { withAnimation(Motion.snappy) { notice = nil; undoProblem = nil; undoNeedsAutomation = false } }
+    func dismissNotice() {
+        removal.dismissNotice()
+        undoProblem = nil
+        undoNeedsAutomation = false
+    }
 
     // MARK: Dropped apps
 
     /// An app opened from a mounted disk image: it can't be moved off the
     /// image, so the image file goes once ejected. `image` is nil when the
     /// image file couldn't be looked up.
-    struct ImageApp: Identifiable, Equatable {
+    struct ImageApp: Identifiable, Equatable, Sendable {
         let app: AppBundle
         let mountPoint: String
         let image: MountedImage?
+        let fileIdentity: Trasher.Identity?
+        let parentIdentity: Trasher.Identity?
         var id: String { app.path }
+
+        init(app: AppBundle, mountPoint: String, image: MountedImage?) {
+            self.app = app
+            self.mountPoint = mountPoint
+            self.image = image
+            fileIdentity = image.flatMap { Trasher.identity(of: $0.image) }
+            parentIdentity = image.flatMap { Trasher.identity(of: ($0.image as NSString).deletingLastPathComponent) }
+        }
     }
 
     /// Apps dropped on the pane or on MyMole's icon, for the pane to open.
@@ -1304,6 +1330,7 @@ final class AppsModel {
     /// in the list. Apps on a disk image are offered as their image; other
     /// files are left out with a word why.
     func open(_ urls: [URL]) {
+        dropJob?.cancel()
         let paths = urls.filter(\.isFileURL).map { $0.standardizedFileURL.path }
         let apps = paths.filter { $0.lowercased().hasSuffix(".app") }
         guard !apps.isEmpty else {
@@ -1313,18 +1340,21 @@ final class AppsModel {
         let listed = self.apps
         let imageOf = imageOf
         dropJob = Task {
-            let read = await Task.detached(priority: .userInitiated) {
-                apps.map { p -> (path: String, app: AppBundle?, image: MountedImage?) in
+            let work = Task.detached(priority: .userInitiated) {
+                apps.compactMap { p -> (app: AppBundle?, image: ImageApp?)? in
+                    guard !Task.isCancelled else { return nil }
                     let app = listed.first { $0.path == p } ?? AppFinder.read(p)
-                    return (p, app, p.hasPrefix("/Volumes/") ? imageOf(p) : nil)
+                    guard let app, p.hasPrefix("/Volumes/"), let image = imageOf(p) else { return (app, nil) }
+                    return (app, ImageApp(app: app, mountPoint: image.mountPoint, image: image))
                 }
-            }.value
+            }
+            let read = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+            guard !Task.isCancelled else { return }
             let unread = read.filter { $0.app == nil }.count
-            let onImage = read.compactMap { r in r.app.flatMap { a in r.image.map { ImageApp(app: a, mountPoint: $0.mountPoint, image: $0) } } }
             let plain = read.filter { $0.image == nil }.compactMap(\.app)
             if !plain.isEmpty {
                 dropped = plain
-            } else if let first = onImage.first {
+            } else if let first = read.compactMap(\.image).first {
                 droppedImage = first
             }
             if unread > 0 {
@@ -1345,8 +1375,13 @@ final class AppsModel {
             uninstalling = false
             startLoadAfterUninstall()
         }
-        let (home, backend, protections, eject, jobs) = (home, trash.unlockingLocked(), protections, eject, jobs)
-        let gate = TrashGate(still: { DiskImages.mayGo($0, home: home) }, protections: { try protections.read() })
+        let (home, backend, protections, eject, jobs, imageOf) = (home, trash.unlockingLocked(), protections, eject, jobs, imageOf)
+        let parent = (image.image as NSString).deletingLastPathComponent
+        let gate = TrashGate(still: { path in
+            guard let file = item.fileIdentity, let folder = item.parentIdentity,
+                  Trasher.identity(of: path) == file, Trasher.identity(of: parent) == folder else { return false }
+            return DiskImages.mayGo(path, home: home)
+        }, protections: { try protections.read() })
         let job = await jobs.begin(.moveToTrash)
         defer { jobs.end(job) }
         if job.isStopped { return .refused(String(localized: "Stopped before anything was moved.")) }
@@ -1360,12 +1395,21 @@ final class AppsModel {
             }
             return .refused(text)
         }
+        guard await Task.detached(priority: .userInitiated, operation: { imageOf(item.app.path) == image }).value else {
+            return .refused(String(localized: "The mounted disk image changed. Open the app again to review it."))
+        }
+        if job.isStopped { return .refused(String(localized: "Stopped before anything was moved.")) }
+        if isRunning(item.app) { return .refused(String(localized: "\(item.app.name) is open. Quit it first.")) }
         if let why = await Task.detached(priority: .userInitiated, operation: { eject(item.mountPoint) }).value {
             return .failed(String(localized: "\(image.name) couldn't be ejected: \(why)"))
         }
-        let bytes = AppLeftovers.measure(image.image) ?? 0
-        let outcome = await Task.detached(priority: .userInitiated) {
-            job.moveToTrash([image.image], through: gate, backend: backend)
+        let (outcome, bytes) = await Task.detached(priority: .userInitiated) {
+            let outcome = job.moveToTrash([image.image], through: gate, backend: backend)
+            let bytes = outcome.moved.first.flatMap { record -> Int64? in
+                guard let identity = record.trashedIdentity, Trasher.identity(of: record.trashed.path) == identity else { return nil }
+                return AppLeftovers.measure(record.trashed.path)
+            } ?? 0
+            return (outcome, bytes)
         }.value
         let record = CleanupRecord(source: CleanupSource.uninstall.rawValue, items: outcome.moved.count, bytes: outcome.moved.isEmpty ? 0 : bytes, failed: outcome.failed.count)
         CleanupLog.submit(record, to: logURL)
@@ -1373,8 +1417,9 @@ final class AppsModel {
             return .failed(outcome.failed.first.map { String(localized: "\(image.name) was ejected but not moved: \($0.reason)") }
                 ?? String(localized: "\(image.name) was ejected but not moved."))
         }
-        shelf.add(Run(id: record.id, records: outcome.moved, app: nil, deleted: 0, sizes: [image.image: bytes]))
-        show(Notice(text: String(localized: "Ejected \(image.name) and moved it (\(fmt(bytes))) to the Trash"), canUndo: true))
+        removal.shelf.add(Run(id: record.id, records: outcome.moved, app: nil, deleted: 0, sizes: [image.image: bytes]))
+        show(Notice(text: String(localized: "Ejected \(image.name) and moved it (\(fmt(bytes))) to the Trash"),
+                    canUndo: true, undoTarget: .run(record.id)))
         return .done
     }
 
@@ -1395,15 +1440,29 @@ final class AppsModel {
         let leftovers: [Leftover]
     }
 
-    /// The history records of the last batch, which the notice's Undo puts back together.
-    private var lastBatch: [UUID] = []
+    struct BatchProgress {
+        let total: Int
+        var completed = 0
+
+        var fraction: Double { Double(completed) / Double(total) }
+    }
+
+    @ObservationIgnored private var activeBatchID: UUID?
+    private(set) var batchProgress: BatchProgress?
+    /// The batch's Stop: the app being uninstalled finishes, no other begins.
+    private(set) var batchStopping = false
+    var canStopBatch: Bool { batchProgress != nil && !batchStopping }
+
+    func stopBatch() {
+        guard canStopBatch else { return }
+        batchStopping = true
+    }
 
     /// Apps of a batch Finder moved together, by where they were, until each one's leftovers follow.
     private struct PreMoved {
         let record: TrashRecord
         let source: RemovedApp.Source
     }
-    private var finderPreMoved: [String: PreMoved] = [:]
     /// Whether only Finder (or the helper) can move an app; tests decide it themselves.
     var needsApprovalToMove: @Sendable (String) -> Bool = AppsModel.needsApproval(toMove:)
 
@@ -1418,12 +1477,8 @@ final class AppsModel {
     /// checked first as it would be alone: closed, not kept, no uninstaller
     /// of its own, leftovers it's verified to own, and still the same app.
     /// What Finder doesn't move goes the usual way, one at a time.
-    private func moveTogetherInFinder(_ batch: [BatchItem]) async {
-        finderPreMoved = [:]
-        guard let finderTrash, let moveAll = finderTrash.moveAll, batch.count > 1, !uninstalling else { return }
-        // Nothing else uninstalls meanwhile; each app's own turn comes after.
-        uninstalling = true
-        defer { uninstalling = false }
+    private func moveTogetherInFinder(_ batch: [BatchItem]) async -> [String: PreMoved] {
+        guard let finderTrash, let moveAll = finderTrash.moveAll, batch.count > 1 else { return [:] }
         var ready: [(app: AppBundle, source: RemovedApp.Source)] = []
         for item in batch {
             let app = item.app
@@ -1442,20 +1497,20 @@ final class AppsModel {
                await selectionApproval(of: app, leftovers: item.leftovers, hasSystem: false, manualReview: nil) == nil { continue }
             ready.append((app, source))
         }
-        guard ready.count > 1 else { return }
+        guard ready.count > 1 else { return [:] }
         let jobs = jobs
         let job = await jobs.begin(.moveToTrash)
         defer { jobs.end(job) }
-        guard !job.isStopped else { return }
+        guard !job.isStopped else { return [:] }
         authorizingApp = ready[0].app.path
         defer { authorizingApp = nil }
-        guard await finderTrash.authorize() == noErr else { return }
+        guard await finderTrash.authorize() == noErr else { return [:] }
         // Its turn may have come later: each is cleared again right before it's sent.
         var going: [(app: AppBundle, source: RemovedApp.Source)] = []
         for r in ready where !job.isStopped && !isRunning(r.app) {
             if await refusal(for: r.app) == nil, await sourceIsCurrent(r.source) { going.append(r) }
         }
-        guard !going.isEmpty else { return }
+        guard !going.isEmpty else { return [:] }
         let protections = protections
         _ = await moveAll(going.map { r in
             FinderAppTrash.Request(source: URL(fileURLWithPath: r.app.path), stillCurrent: {
@@ -1463,31 +1518,56 @@ final class AppsModel {
                 return !kept(r.app.path)
             })
         })
+        var movedByPath: [String: PreMoved] = [:]
         for r in going {
             guard let moved = await movedInFinder(r.source) else { continue }
-            finderPreMoved[r.app.path] = PreMoved(
+            movedByPath[r.app.path] = PreMoved(
                 record: TrashRecord(original: URL(fileURLWithPath: r.app.path), trashed: URL(fileURLWithPath: moved.app.path)), source: r.source)
         }
+        return movedByPath
     }
 
     /// Uninstalls each app in turn, as one at a time would, each with its
     /// own history record. What one can't (open, its own uninstaller, kept)
     /// stays, and the reasons are returned by app name.
     func uninstall(batch: [BatchItem]) async -> [(name: String, reason: String)] {
+        guard !batch.isEmpty else { return [] }
+        guard !uninstalling else {
+            return batch.map { ($0.app.name, String(localized: "Another uninstall is running.")) }
+        }
+        beginUninstall()
+        activeBatchID = UUID()
+        batchProgress = BatchProgress(total: batch.count)
+        defer {
+            activeBatchID = nil
+            batchProgress = nil
+            batchStopping = false
+            finishUninstall()
+        }
         var problems: [(name: String, reason: String)] = []
         var runs: [UUID] = []
         var apps = 0, items = 0
         var bytes: Int64 = 0
-        await moveTogetherInFinder(batch)
-        defer { finderPreMoved = [:] }
+        // A stop reaches the app being uninstalled; the apps after it get jobs of their own, so they are held here.
+        let stops = jobs.stops
+        var preMoved = await moveTogetherInFinder(batch)
         for item in batch {
+            defer { batchProgress?.completed += 1 }
+            let movedTogether = preMoved.removeValue(forKey: item.app.path)
+            // The batch's own Stop still lets an app Finder already moved take its leftovers along.
+            if jobs.stops != stops || (batchStopping && movedTogether == nil) {
+                problems.append((item.app.name, String(localized: "Stopped before anything was moved.")))
+                continue
+            }
             if isSelf(item.app) {
                 problems.append((item.app.name, String(localized: "Uninstall MyMole on its own from Settings.")))
                 continue
             }
-            switch await uninstall(item.app, leftovers: item.leftovers) {
+            switch await performUninstall(
+                item.app, leftovers: item.leftovers, preMoved: movedTogether
+            ) {
             case .done:
-                if let run = shelf.latest {
+                if let run = removal.shelf.latest {
                     runs.append(run.id)
                     apps += 1
                     items += run.records.count - 1
@@ -1497,39 +1577,53 @@ final class AppsModel {
                 problems.append((item.app.name, why))
             }
         }
-        lastBatch = runs
         guard !runs.isEmpty else { return problems }
         var text = String(localized: "Moved \(apps) apps and \(items) leftovers (\(fmt(bytes))) to the Trash")
         if !problems.isEmpty { text += String(localized: " · \(problems.count) stayed") }
-        show(Notice(text: text, canUndo: true))
+        let undoable = runs.filter { removal.runToRestore($0) != nil }
+        if undoable.count < apps { text += " " + Self.batchUndoLimit(undoable.count) }
+        show(Notice(text: text, canUndo: !undoable.isEmpty, undoTarget: .batch(undoable)))
         return problems
     }
 
-    /// Undo for the notice: the whole last batch when it was one, else the latest move.
-    func undoLatest() {
-        let batch = lastBatch.filter { shelf.run($0) != nil }
-        lastBatch = []
-        guard batch.count > 1 else {
-            undoUninstall()
+    static func batchUndoLimit(_ count: Int) -> String {
+        String(localized: "MyMole can undo the last \(count) apps. Use Put Back in the Trash for earlier apps.")
+    }
+
+    /// The notice owns its exact runs. The menu takes the newest undoable action.
+    func undoLatest(target: TrashUndoTarget? = nil) {
+        guard !uninstalling else { return }
+        let target = target ?? latestUndoTarget
+        if case .run(let id) = target {
+            undoUninstall(run: id)
             return
         }
-        guard !uninstalling else { return }
+        guard case .batch(let ids) = target else { return }
+        let batch = ids.filter { removal.runToRestore($0) != nil }
+        guard !batch.isEmpty else { return }
         beginUninstall()
         undoJob = Task {
             var restored = 0, failed = 0
+            var retry: [UUID] = []
             for id in batch.reversed() {
                 let r = await putBack(id, announce: false)
                 restored += r.restored
                 failed += r.failed
+                if r.failed > 0 { retry.append(id) }
             }
-            uninstalling = false
             show(Notice(
                 text: failed == 0
                     ? String(localized: "Restored \(batch.count) apps and their leftovers (\(restored) items)")
                     : String(localized: "Restored \(restored); \(failed) couldn't be put back. Undo tries those again, or use Put Back in the Trash."),
-                canUndo: failed > 0))
-            startLoadAfterUninstall()
+                canUndo: failed > 0, undoTarget: failed > 0 ? .batch(Array(retry.reversed())) : nil))
+            finishUninstall()
         }
+    }
+
+    private var latestUndoTarget: TrashUndoTarget? {
+        guard let latest = removal.shelf.latest else { return nil }
+        guard let batchID = latest.batchID else { return .run(latest.id) }
+        return .batch(removal.shelf.runs.filter { $0.batchID == batchID }.map(\.id))
     }
 
     // MARK: Live system
