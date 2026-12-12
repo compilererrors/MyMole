@@ -154,6 +154,19 @@ import Testing
         #expect(detailed.withLock { $0 }.isEmpty)
     }
 
+    @Test func hardwareIsReadOnceBetweenTheFirstTwoCounters() {
+        var readers = Fake().readers()
+        let order = Mutex<[String]>([])
+        let hardware = readers.hardware
+        readers.cores = { order.withLock { $0.append("cores") }; return [] }
+        readers.hardware = { order.withLock { $0.append("hardware") }; return hardware() }
+        let sampler = SystemSampler(readers: readers, warmup: .zero)
+        let clock: @Sendable () -> Date = { Date(timeIntervalSince1970: 42) }
+        _ = sampler.sample(clock: clock)
+        _ = sampler.sample(clock: clock)
+        #expect(order.withLock { $0 } == ["cores", "hardware", "cores", "cores"])
+    }
+
     @Test func ratesComeFromTheLastTwoReadings() {
         let fake = Fake()
         let sampler = SystemSampler(readers: fake.readers(), warmup: .zero)

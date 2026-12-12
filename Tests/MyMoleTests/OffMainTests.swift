@@ -7,6 +7,31 @@ import Testing
 
 @MainActor
 @Suite struct OffMainTests {
+    @Test func returningToACachedKeySupersedesAnUnfinishedFilter() async throws {
+        let list = OffMain<Int>(0)
+        await list.update(count: 5_000, key: "all") { 1 }
+        let started = Mutex(false)
+        let gate = DispatchSemaphore(value: 0)
+        defer { gate.signal() }
+        let old = Task {
+            await list.update(count: 5_000, key: "filtered") {
+                started.withLock { $0 = true }
+                gate.wait()
+                return 2
+            }
+        }
+        try #require(await wait { started.withLock { $0 } })
+        await list.update(count: 5_000, key: "all") { 3 }
+        #expect(list.value == 1 && list.matches("all") && !list.working)
+        gate.signal()
+        await old.value
+        #expect(list.value == 1 && list.matches("all"))
+        list.reset(to: 0)
+        #expect(!list.settled && !list.matches("all") && list.value == 0)
+        await list.update(count: 1, key: "all") { 4 }
+        #expect(list.value == 4 && list.matches("all"))
+    }
+
     @Test func aSmallListIsWorkedOutAtOnce() async {
         let list = OffMain<[Int]>([])
         await list.update(count: 10) { Array(0..<10) }

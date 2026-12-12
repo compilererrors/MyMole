@@ -311,7 +311,7 @@ struct RootView: View {
                                 HStack {
                                     Text(pane.title)
                                     Spacer(minLength: 4)
-                                    badge(pane)
+                                    PaneBadge(app: app, pane: pane)
                                 }
                             } icon: {
                                 Image(systemName: pane.symbol)
@@ -404,13 +404,19 @@ struct RootView: View {
 
     /// Per-pane scan state in the sidebar: a spinner while a scan runs, the
     /// result once it's in, so parallel scans are visible at a glance.
-    @ViewBuilder private func badge(_ pane: Pane) -> some View {
-        if pane.descriptor.busy(app) {
-            PulseDot(size: 7)
-        } else if let text = app.badge(for: pane) {
-            Text(text)
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(.secondary)
+    /// Keep a scan's progress and totals local to its sidebar row.
+    private struct PaneBadge: View {
+        let app: AppModel
+        let pane: Pane
+
+        var body: some View {
+            if pane.descriptor.busy(app) {
+                PulseDot(size: 7)
+            } else if let text = app.badge(for: pane) {
+                Text(text)
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 

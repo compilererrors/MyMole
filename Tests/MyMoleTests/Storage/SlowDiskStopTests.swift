@@ -49,9 +49,13 @@ import StorageKit
         #expect(model.awaitingChart)
         for _ in 0..<500 where model.root == nil { try await Task.sleep(for: .milliseconds(5)) }
         try #require(model.root != nil && model.awaitingChart)
+        let root = try #require(model.root)
+        #expect(model.chartedSize(root) == 0)
         startBranch.signal()
         for _ in 0..<500 where model.awaitingChart { try await Task.sleep(for: .milliseconds(5)) }
         #expect(model.scanning && !model.awaitingChart)
+        let bytes = model.chartedSize(root)
+        #expect(bytes > 0 && bytes == root.subfolders.first?.size)
         finish.signal()
         await model.scanJob?.value
         #expect(!model.awaitingChart)

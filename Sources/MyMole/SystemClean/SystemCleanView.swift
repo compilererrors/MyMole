@@ -116,9 +116,10 @@ struct SystemCleanView: View {
     }
 
     private var table: some View {
-        let byID = Dictionary(model.candidates.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
+        let filtered = model.filtered
+        let revision = model.rowsRevision
         return FileTable(
-            rows: model.candidates.map(row),
+            rows: filtered.value.rows,
             columns: [.name, .size, .modified, .location],
             autosave: "systemClean.list",
             selection: $model.selection,
@@ -131,9 +132,18 @@ struct SystemCleanView: View {
                 if checked { model.choose(paths) } else { model.chosen.subtract(paths) }
             },
             bulkChoicesEnabled: !model.removing,
-            menu: { ids in menu(ids.compactMap { byID[$0] }) })
-        .dsEmptyOverlay(showing: model.candidates.isEmpty) {
-            if model.candidates.isEmpty {
+            menu: { ids in menu(ids.compactMap { filtered.value.byPath[$0] }) })
+        .task(id: revision) {
+            guard revision == model.rowsRevision else { return }
+            let (items, keep) = (model.candidates, model.keep)
+            await filtered.update(count: items.count, inlineLimit: 64, key: revision) {
+                CandidateRows(items) { Self.row($0, keep: keep) }
+            }
+        }
+        .dsEmptyOverlay(showing: filtered.value.rows.isEmpty) {
+            if !model.candidates.isEmpty {
+                DSLoading("Preparing the list…")
+            } else {
                 if model.scanning {
                     DSLoading("Looking through system caches and logs…")
                 } else if model.scannedAt != nil, !model.unreadable.isEmpty {
@@ -146,12 +156,12 @@ struct SystemCleanView: View {
         }
     }
 
-    private func row(_ c: SystemCandidate) -> FileRow {
+    nonisolated private static func row(_ c: SystemCandidate, keep: CleanKeepList) -> FileRow {
         var r = FileRow(
             id: c.path, name: c.name, size: c.bytes, modified: c.modified > .distantPast ? c.modified : nil,
             location: (c.path as NSString).deletingLastPathComponent, symbol: "gearshape",
             tint: c.safety == .safe ? .systemGreen : .systemOrange)
-        if model.keep.protects(c.path) {
+        if keep.protects(c.path) {
             r.badge = String(localized: "Kept")
             r.badgeTint = .secondaryLabelColor
             r.canChoose = false

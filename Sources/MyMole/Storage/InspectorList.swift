@@ -237,19 +237,8 @@ struct InspectorList: View {
     }
 
     private var sortControl: some View {
-        Menu {
-            Button("Largest First") { model.browseSort = .init(column: .size, ascending: false) }
-            Button("Smallest First") { model.browseSort = .init(column: .size, ascending: true) }
-            Divider()
-            Button("Newest First") { model.browseSort = .init(column: .modified, ascending: false) }
-            Button("Oldest First") { model.browseSort = .init(column: .modified, ascending: true) }
-            Divider()
-            Button("Name, A to Z") { model.browseSort = .init(column: .name, ascending: true) }
-            Button("Kind") { model.browseSort = .init(column: .kind, ascending: true) }
-            Button("Most Files First") { model.browseSort = .init(column: .items, ascending: false) }.disabled(searchingWholeScan)
-        } label: { Label("Sort", systemImage: "arrow.up.arrow.down") }
-        .fixedSize()
-        .help("Sort the results below. A folder's date is the latest change anywhere inside it.")
+        TableColumnsButton(scope: columnScope, sort: { model.browseSort = $0 })
+            .fixedSize()
     }
 
     private var browseCriteria: some View {
@@ -645,7 +634,7 @@ private struct WholeScanSearch: View {
         PagedFileTable(
             table: spill, columns: [.name, .size, .modified, .kind, .location], hiddenByDefault: [.modified, .kind],
             autosave: "diskMap.search", filterKey: AnyHashable(ObjectIdentifier(spill)), keep: { _ in true },
-            selection: $model.selection,
+            sortRequest: model.browseSort, selection: $model.selection,
             marks: model.opened == nil ? model.markedPaths : nil,
             onToggleMark: { r in model.toggle(Marked(path: r.path, name: r.name, size: r.size, isFolder: r.isFolder)) },
             onOpen: { paths in
@@ -697,7 +686,12 @@ private struct SavedFiltersMenu: View {
     var body: some View {
         Menu {
             if saved.isEmpty { Text("No Saved Filters") }
-            ForEach(saved) { s in Button(s.name) { filter = s.filter } }
+            ForEach(saved) { savedFilter in
+                Toggle(savedFilter.name, isOn: Binding(
+                    get: { filter == savedFilter.filter },
+                    set: { if $0 { filter = savedFilter.filter } }
+                ))
+            }
             if !saved.isEmpty { Divider() }
             Button("Save Current Filter") {
                 let name = SavedFilter.name(for: filter)

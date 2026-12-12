@@ -82,7 +82,7 @@ struct DeepCleanView: View {
     private var header: some View {
         DSPaneHeader {
             if showsPreview {
-                DSMetric(fmt(model.preview.reduce(0) { $0 + $1.bytes }), "found so far in \(model.preview.count) items")
+                DSMetric(fmt(model.previewBytes), "found so far in \(model.preview.count) items")
             } else {
                 DSMetric(fmt(model.totalBytes), "found in \(model.candidates.count) items")
             }
@@ -198,19 +198,17 @@ struct DeepCleanView: View {
     private var showsPreview: Bool { model.candidates.isEmpty && model.scanning && !model.preview.isEmpty }
     private var listed: [CleanCandidate] { showsPreview ? model.preview : model.candidates }
 
-    /// What the filter lets through; choices it hides stay chosen.
-    private var shown: [CleanCandidate] {
-        let search = TextQuery(query)
-        // Whether a find is a folder isn't kept, so kind:folder and kind:file don't pass.
-        return search.isEmpty ? listed : listed.filter {
-            search.matches(texts: [$0.name, $0.path], facts: SearchQuery.facts(path: $0.path, size: $0.bytes, modified: $0.modified, isFolder: nil))
-        }
+    private struct FilterKey: Hashable {
+        let revision: UInt64
+        let query: String
+        let preview: Bool
     }
 
     private var table: some View {
-        let byID = Dictionary(model.candidates.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let key = FilterKey(revision: model.rowsRevision, query: query, preview: showsPreview)
+        let filtered = model.filtered
         return FileTable(
-            rows: shown.map(row),
+            rows: filtered.value.rows,
             columns: [.name, .size, .modified, .kind, .location],
             titles: [.kind: String(localized: "Category")],
             autosave: "deepClean.list",
@@ -224,12 +222,32 @@ struct DeepCleanView: View {
                 guard !model.trashing else { return }
                 if checked { model.choose(paths) } else { model.chosen.subtract(paths) }
             },
-            bulkChoicesEnabled: !model.trashing,
-            menu: { ids in menu(ids.compactMap { byID[$0] }) })
-        .dsEmptyOverlay(showing: shown.isEmpty) {
-            if !listed.isEmpty, shown.isEmpty {
-                ContentUnavailableView.search(text: query)
-            } else if listed.isEmpty {
+            bulkChoicesEnabled: !showsPreview && !model.trashing && filtered.matches(key),
+            menu: { ids in menu(ids.compactMap { filtered.value.byPath[$0] }) })
+        .task(id: key) {
+            guard key.revision == model.rowsRevision else { return }
+            let items = listed
+            let (keep, projects) = (model.keep, model.keptInProjects)
+            let (home, apps, tools) = (model.home, model.running, model.tools)
+            let (at, quiet) = (model.scannedAt ?? .now, model.quiet)
+            await filtered.update(count: items.count, inlineLimit: 32, key: key) {
+                let search = TextQuery(key.query)
+                return CandidateRows(items, preview: key.preview) { item in
+                    guard search.isEmpty || search.matches(
+                        texts: [item.name, item.path],
+                        facts: SearchQuery.facts(path: item.path, size: item.bytes, modified: item.modified, isFolder: nil)
+                    ) else { return nil }
+                    return Self.row(item, keep: keep, projects: projects,
+                                    running: DeepCleanModel.inUse(item, home: home, apps: apps, tools: tools),
+                                    justWritten: at.timeIntervalSince(item.modified) < quiet)
+                }
+            }
+        }
+        .dsEmptyOverlay(showing: filtered.value.rows.isEmpty) {
+            if !listed.isEmpty {
+                if filtered.matches(key) { ContentUnavailableView.search(text: query) }
+                else { DSLoading("Preparing the list…") }
+            } else {
                 if model.scanning {
                     DSLoading("Looking through caches and logs…")
                 } else if model.scannedAt != nil, !model.unreadablePlaces.isEmpty {
@@ -247,29 +265,30 @@ struct DeepCleanView: View {
         }
     }
 
-    private func row(_ c: CleanCandidate) -> FileRow {
+    nonisolated private static func row(_ c: CleanCandidate, keep: CleanKeepList, projects: CleanKeepList,
+                                        running: Bool, justWritten: Bool) -> FileRow {
         var r = FileRow(
             id: c.path, name: c.name, size: c.bytes, modified: c.modified > .distantPast ? c.modified : nil,
             kind: c.category.title, location: (c.path as NSString).deletingLastPathComponent, symbol: c.category.symbol,
             subtitle: c.consequence,
             tint: c.safety == .safe ? .systemGreen : .systemOrange)
-        if model.keep.protects(c.path) {
+        if keep.protects(c.path) {
             r.badge = String(localized: "Kept")
             r.badgeHelp = String(localized: "On your keep list; never cleaned")
             r.badgeTint = .secondaryLabelColor
             r.canChoose = false
             r.choiceHelp = r.badgeHelp
-        } else if model.keptInProjects.protects(c.path) {
+        } else if projects.protects(c.path) {
             r.badge = String(localized: "Kept")
             r.badgeHelp = String(localized: "Kept in Projects, or holds something that is; never cleaned from here")
             r.badgeTint = .secondaryLabelColor
             r.canChoose = false
             r.choiceHelp = r.badgeHelp
-        } else if model.isRunning(c) {
+        } else if running {
             r.badge = String(localized: "Running")
             r.badgeHelp = String(localized: "The app is open. Quit it first for a clean result.")
             r.badgeTint = .systemOrange
-        } else if model.isJustWritten(c) {
+        } else if justWritten {
             r.badge = String(localized: "In use")
             r.badgeHelp = String(
                 localized:
@@ -314,7 +333,7 @@ struct DeepCleanView: View {
             VStack(alignment: .leading, spacing: DS.Space.xxs) {
                 HStack(spacing: DS.Space.sm) {
                     DSText(String(localized: "\(model.chosen.count.formatted()) chosen · \(fmt(model.chosenBytes))")
-                        + DSFilterField.hiddenNote(chosen: model.chosen, shown: Set(shown.map(\.path))), .lead)
+                        + DSFilterField.hiddenNote(chosen: model.chosen, shown: model.filtered.value.byPath.keys), .lead)
                         .keepWhole()
                     Button(DS.clearChoice) { model.chosen = [] }
                         .accessibilityLabel("Clear the choice")

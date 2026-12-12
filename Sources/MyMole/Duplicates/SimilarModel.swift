@@ -1,3 +1,4 @@
+import MyMoleDesign
 import Foundation
 import StorageKit
 import Observation
@@ -12,6 +13,8 @@ final class SimilarModel {
 
     typealias Notice = TrashNotice
 
+    let filtered = OffMain<SimilarView.Listed>(.init())
+    private(set) var groupsRevision: UInt64 = 0
     private(set) var groups: [SimilarGroup] = [] { didSet { groupsChanged() } }
     private(set) var unreadable: [String] = []
     private(set) var truncated = false
@@ -178,6 +181,8 @@ final class SimilarModel {
     @ObservationIgnored private var chosenByGroup: [Int64] = []
 
     private func groupsChanged() {
+        groupsRevision &+= 1
+        filtered.reset(to: .init())
         groupOfPath = [:]
         groupOfPath.reserveCapacity(groups.reduce(0) { $0 + $1.images.count })
         for (i, g) in groups.enumerated() {

@@ -21,6 +21,8 @@ final class DuplicatesModel {
         case inFolder(String)
     }
 
+    let filtered = OffMain<DuplicatesView.Listed>(.init())
+    private(set) var groupsRevision: UInt64 = 0
     private(set) var groups: [DuplicateGroup] = [] { didSet { groupsChanged() } }
     private(set) var unreadable: [String] = []
     /// Files the last search couldn't read through.
@@ -36,6 +38,10 @@ final class DuplicatesModel {
     private(set) var preview: [DuplicateGroup] = [] {
         // The preview only grows, or starts again empty.
         didSet {
+            if groups.isEmpty {
+                groupsRevision &+= 1
+                if preview.isEmpty { filtered.reset(to: .init()) }
+            }
             previewSpare = preview.count >= oldValue.count
                 ? previewSpare + preview[oldValue.count...].reduce(0) { $0 + $1.spare }
                 : preview.reduce(0) { $0 + $1.spare }
@@ -307,6 +313,8 @@ final class DuplicatesModel {
     @ObservationIgnored private var detachableByGroup: [Int: String] = [:]
 
     private func groupsChanged() {
+        groupsRevision &+= 1
+        filtered.reset(to: .init())
         groupOfPath = [:]
         groupOfPath.reserveCapacity(groups.reduce(0) { $0 + $1.files.count })
         for (i, g) in groups.enumerated() {

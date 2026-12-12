@@ -53,7 +53,7 @@ struct SimilarView: View {
     @Binding var show: DuplicatesShow
     @State private var confirming = false
     @AppStorage("similar.filter") private var query = ""
-    @State private var filtered = OffMain<Listed>(Listed())
+    private var filtered: OffMain<Listed> { model.filtered }
 
     /// The groups matching the filter with their table rows and the paths
     /// of their pictures, worked out off the main thread once per change of
@@ -68,8 +68,10 @@ struct SimilarView: View {
 
     private var listed: Listed { model.groups.isEmpty ? Listed() : filtered.value }
 
-    private struct FilterKey: Equatable {
-        let groups: [SimilarGroup]
+    private var filterKey: FilterKey { FilterKey(revision: model.groupsRevision, query: query) }
+
+    private struct FilterKey: Hashable {
+        let revision: UInt64
         let query: String
     }
 
@@ -150,9 +152,12 @@ struct SimilarView: View {
                     "\(ByteSize.format(model.chosenBytes)). One picture of each group stays where it is. Look at them first: pictures that look alike aren't always copies. You can undo right after."
             )
         ) { model.trashChosen() }
-        .task(id: FilterKey(groups: model.groups, query: query)) {
+        .task(id: filterKey) {
+            let key = filterKey
             let (groups, query) = (model.groups, query)
-            await filtered.update(count: groups.reduce(0) { $0 + $1.images.count }) { Self.listed(Self.matching(groups, query: query)) }
+            await filtered.update(count: groups.count, inlineLimit: 0, key: key) {
+                Self.listed(Self.matching(groups, query: query))
+            }
         }
     }
 
@@ -171,7 +176,7 @@ struct SimilarView: View {
                     let selected = model.selection.intersection(shown)
                     model.chooseAllButBest(in: selected.isEmpty ? shown : selected)
                 }
-                .disabled(filtered.value.groups.isEmpty || filtered.working)
+                .disabled(filtered.value.groups.isEmpty || !filtered.matches(filterKey))
                 .help(
                     "In the selected visible groups, or all visible groups when none is selected: every picture but the one with the most pixels"
                 )
@@ -225,9 +230,10 @@ struct SimilarView: View {
             menu: { ids in FileActions.menu(pathsInGroups(ids), canOpen: false) },
             filePaths: pathsInGroups)
         .dsEmptyOverlay(showing: filtered.value.groups.isEmpty || model.groups.isEmpty) {
-            if !model.groups.isEmpty, filtered.value.groups.isEmpty, filtered.settled, !filtered.working {
-                ContentUnavailableView.search(text: query)
-            } else if model.groups.isEmpty {
+            if !model.groups.isEmpty {
+                if filtered.matches(filterKey) { ContentUnavailableView.search(text: query) }
+                else { DSLoading("Preparing the list…") }
+            } else {
                 if model.scanning {
                     DSLoading("Looking at pictures…")
                 } else if model.scannedAt != nil, !model.unreadable.isEmpty {

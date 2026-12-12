@@ -12,16 +12,13 @@ struct ProjectsView: View {
     @Bindable var model: ProjectsModel
 
     @State private var confirming = false
-    /// Name, type or folder words, and last activity; kept between launches.
-    @AppStorage("projects.filter.query") private var query = ""
-    @AppStorage("projects.filter.active") private var active: ProjectActivity = .any
 
     var body: some View {
         VStack(spacing: 0) {
             header
             Divider()
             InspectorSplit(widthKey: "projects.inspectorWidth") {
-                list
+                ProjectList(app: app, model: model)
             } inspector: {
                 detail
             }
@@ -165,10 +162,18 @@ struct ProjectsView: View {
                 : String(localized: "Select the projects \(h.title.lowercased())"))
         }
     }
+}
 
-    // MARK: List
+/// Inspector selection and cleanup progress shouldn't rebuild every table row.
+private struct ProjectList: View {
+    let app: AppModel
+    @Bindable var model: ProjectsModel
+    /// Name, type or folder words, and last activity; kept between launches.
+    @AppStorage("projects.filter.query") private var query = ""
+    @AppStorage("projects.filter.active") private var active: ProjectActivity = .any
 
     private var shownFootprints: [ProjectFootprint] {
+        if query.isEmpty, active == .any { return model.footprints }
         let now = Date()
         let search = TextQuery(query)
         return model.footprints.filter { f in
@@ -179,7 +184,7 @@ struct ProjectsView: View {
         }
     }
 
-    private var list: some View {
+    var body: some View {
         let shown = shownFootprints
         return VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: DS.Space.sm) {
@@ -304,28 +309,31 @@ struct ProjectsView: View {
         if ids.count == 1 {
             out.append(.action(String(localized: "Refresh Current Project")) { model.refreshProject(ids[0]) })
             out.append(.action(String(localized: "Add Folder for Cleanup…")) { model.addFolderForCleanup(to: ids[0]) })
-            out.append(.action(String(localized: "Show in Disk Map")) { showInDiskMap(ids[0]) })
+            out.append(.action(String(localized: "Show in Disk Map")) { app.showProjectInDiskMap(ids[0]) })
         }
         out.append(.divider)
         out += FileActions.menu(ids, canOpen: false)
         return out
     }
+}
 
-    private func showInDiskMap(_ path: String) {
-        let storage = app.storage
+private extension AppModel {
+    func showProjectInDiskMap(_ path: String) {
         if !storage.scanning, storage.root?.find(path: path) != nil {
             storage.show(folder: path)
         } else {
             storage.scan(path: path)
         }
-        app.pane = .diskMap
+        pane = .diskMap
     }
+}
 
+extension ProjectsView {
     // MARK: Detail
 
     @ViewBuilder private var detail: some View {
         if model.selection.count == 1, let id = model.selection.first, let f = model.footprint(id) {
-            ProjectDetail(model: model, footprint: f, showInDiskMap: { showInDiskMap(id) })
+            ProjectDetail(model: model, footprint: f, showInDiskMap: { app.showProjectInDiskMap(id) })
                 .id(id)
         } else {
             ProjectsOverview(model: model)

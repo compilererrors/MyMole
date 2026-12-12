@@ -116,8 +116,8 @@ struct StatTile<Content: View>: View {
             }
             content
         }
-        .frame(maxHeight: .infinity, alignment: .topLeading)
-        .card(padding: DS.Space.md)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(DS.Space.md)
     }
 }
 

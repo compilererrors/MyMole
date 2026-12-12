@@ -331,7 +331,12 @@ final class StorageModel {
     }
     private(set) var liveFiles = 0
     private(set) var liveBytes: Int64 = 0
-    private(set) var denied: [String] = []
+    private(set) var denied: [String] = [] {
+        didSet {
+            // The optional section can disappear on a new or refreshed scan.
+            if denied.isEmpty, tab == .skipped { tab = .browse }
+        }
+    }
     /// Saved scans of the mapped folder, newest first.
     private(set) var history: [SnapshotRef] = []
     /// The two scans being compared (older → newer).
@@ -344,7 +349,17 @@ final class StorageModel {
     /// Why the comparison is partial or failed, or nil.
     private(set) var compareProblem: String?
     private(set) var comparing = false
-    private(set) var largeFiles: [LargeFile] = [] { didSet { largeFilesRevision &+= 1 } }
+    let largeFileRows = OffMain<LargeFilesView.Listed>(.init())
+    private(set) var largeFiles: [LargeFile] = [] {
+        didSet {
+            largeFilesRevision &+= 1
+            // Streaming additions keep the visible table until the next
+            // projection. Replacements must never show an older scan's rows.
+            if !scanning || largeFiles.isEmpty || tab != .largeFiles {
+                if largeFileRows.settled || largeFileRows.working { largeFileRows.reset(to: .init()) }
+            }
+        }
+    }
     private(set) var largeFilesRevision: UInt64 = 0
     /// The large files on disk instead, once they're past the memory budget
     /// of Large results; `largeFiles` is empty then.
@@ -1241,6 +1256,7 @@ final class StorageModel {
     /// the home folder goes too while the pane isn't on screen; opening the
     /// pane maps again, and saved scans and Changes stay.
     func relieveMemory(critical: Bool, onScreen: Bool) {
+        if !onScreen || tab != .largeFiles { largeFileRows.reset(to: .init()) }
         if scanning, scanInBackground, !refreshing {
             releaseAfterStop = !onScreen
             cancelScan()
@@ -1400,7 +1416,7 @@ final class StorageModel {
         return Comparison(changes: diff, delta: new.totalSize - old.totalSize, problem: nil)
     }
 
-    private var compareEpoch = 0
+    private(set) var compareEpoch = 0
 
     private func applyComparison(_ result: Comparison, run: Int) {
         guard run == compareEpoch else { return }
@@ -1482,7 +1498,7 @@ final class StorageModel {
     /// else the sum of the parts that are (the root, mid-scan).
     func chartedSize(_ f: Folder) -> Int64 {
         guard showingLive, f.parent == nil else { return f.size }
-        return chartParts(of: f, include: isReady).reduce(0) { $0 + $1.size }
+        return barRanks(in: f).bytes
     }
 
     // MARK: Navigation

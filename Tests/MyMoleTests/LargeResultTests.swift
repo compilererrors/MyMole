@@ -224,6 +224,16 @@ import Testing
         for _ in 0..<500 where ordered.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
         let selectedRow = try #require(view.selectedRowIndexes.first)
         #expect(coordinator.row(selectedRow)?.path == rows[3].path)
+
+        ordered = []
+        coordinator.parent.sortRequest = FileSortRequest(column: .size, ascending: true)
+        #expect(coordinator.applySortRequest())
+        for _ in 0..<500 where ordered.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        let ascending = (0..<ordered.count).compactMap { coordinator.row($0)?.size }
+        #expect(ascending == sizes.sorted())
+        let restored = try #require(view.selectedRowIndexes.first)
+        #expect(coordinator.row(restored)?.path == rows[3].path)
+        #expect(!coordinator.applySortRequest())
     }
 
     /// A new table is handed over before its order is in. Until then the

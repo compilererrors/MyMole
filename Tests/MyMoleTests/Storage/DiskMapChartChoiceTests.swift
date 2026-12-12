@@ -7,6 +7,15 @@ import Testing
 /// switches: each write to the defaults draws every view that reads a
 /// setting again.
 @MainActor @Suite struct DiskMapChartChoiceTests {
+    @Test func circularChartsShowOnlyValidSharesAndDistinguishSmallSlices() {
+        #expect(DiskChartCenter.fraction(bytes: 0, total: 0) == nil)
+        #expect(DiskChartCenter.fraction(bytes: 3, total: 4) == 0.75)
+        #expect(DiskChartCenter.fraction(bytes: 4, total: 3) == nil)
+        #expect(DiskChartCenter.percentLabel(0.00001).hasPrefix("<"))
+        #expect(DiskChartCenter.percentLabel(0.99999).hasPrefix(">"))
+        #expect(DiskChartCenter.percentLabel(1) == 1.0.formatted(.percent))
+    }
+
     @Test func theChartIsSavedOnceWhenItChangesAndNotWhenItDoesnt() async throws {
         let box = FileManager.default.temporaryDirectory.appending(path: "chart-choice-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: box) }

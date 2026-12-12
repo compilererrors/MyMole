@@ -33,6 +33,29 @@ import Testing
         }
     }
 
+    @Test func firstJobsAreVisibleButNotActionableWhilePluginsLoad() async throws {
+        let box = Box()
+        try box.agent("home/Library/LaunchAgents/com.example.worker.plist", label: "com.example.worker", program: "/synthetic/worker")
+        let model = box.model()
+        let gate = DispatchSemaphore(value: 0)
+        defer { gate.signal() }
+        model.readPlugins = { _, _, _ in
+            _ = gate.wait(timeout: .now() + 5)
+            return StartupListing(items: [])
+        }
+        model.load()
+        for _ in 0..<200 where model.preview.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        let path = try #require(model.preview.first?.path)
+        #expect(model.loading && model.items.isEmpty && model.loadedAt == nil)
+        model.toggle(path)
+        model.choose([path])
+        #expect(model.chosen.isEmpty)
+        model.stop()
+        gate.signal()
+        await model.job?.value
+        #expect(model.items.isEmpty && model.preview.isEmpty && model.loadedAt == nil)
+    }
+
     @Test func loadedJobStatusUpdatesIndependentlyWithoutResettingChoicesOrReloadingFiles() async throws {
         let box = Box()
         try box.agent("home/Library/LaunchAgents/com.example.worker.plist", label: "com.example.worker", program: "/synthetic/worker")

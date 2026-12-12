@@ -1,4 +1,5 @@
 import Foundation
+import StorageKit
 import Synchronization
 import Testing
 
@@ -6,6 +7,32 @@ import Testing
 
 @MainActor
 @Suite struct SharedReadingTests {
+    @Test func historyKeepsLastReadAndCoalescesRefreshesAfterUndo() async throws {
+        let reads = Mutex(0)
+        let gate = DispatchSemaphore(value: 0)
+        let row = CleanupRecord(source: "Test", items: 1, bytes: 42, failed: 0)
+        let history = CleanupHistory {
+            let count = reads.withLock { $0 += 1; return $0 }
+            if count == 2 { _ = gate.wait(timeout: .now() + 5); return [] }
+            var result = row
+            if count > 2 { result.restored = 1; result.restoredBytes = 42 }
+            return [result]
+        }
+        #expect(history.records == nil)
+        await history.refresh()
+        let stale = Task { await history.refresh() }
+        for _ in 0..<200 where reads.withLock({ $0 }) < 2 { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(history.records == [row])
+        var started = 0
+        let refreshes = (0..<10).map { _ in Task { started += 1; await history.refresh() } }
+        while started < refreshes.count { await Task.yield() }
+        gate.signal()
+        await stale.value
+        for refresh in refreshes { await refresh.value }
+        #expect(reads.withLock { $0 } == 3)
+        #expect(history.records?.first?.undone == true)
+    }
+
     @Test func requestsAtOnceShareOneReading() async {
         let reads = Atomic<Int>(0)
         let shared = SharedReading<Int> {

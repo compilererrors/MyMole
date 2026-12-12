@@ -170,7 +170,11 @@ import Testing
 
         let m = StorageModel()
         m.snapshotBase = root.appending(path: "snapshots")
+        m.tab = .skipped
+        await m.largeFileRows.update(count: 0, key: "previous") { .init() }
         await m.open(exported: file)
+        #expect(m.tab == .browse)
+        #expect(!m.largeFileRows.settled)
         #expect(m.opened?.file == "saved.mymolescan" && m.root?.size == tree.size)
         // Nothing can be chosen, so nothing can be moved.
         m.mark([Marked(path: u.path, name: "film.mov", size: 2_000_000, isFolder: false)])

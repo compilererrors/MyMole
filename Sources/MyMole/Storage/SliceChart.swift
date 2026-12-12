@@ -147,17 +147,8 @@ struct SliceChart: View {
 
     private func center(_ g: Geo) -> some View {
         let hovered = slices.first { $0.segment != nil && $0.segment == model.hovered }
-        let size = hovered?.size ?? slices.reduce(0) { $0 + $1.size }
-        return VStack(spacing: DS.Space.xs) {
-            DSName(hovered?.name ?? model.current?.name ?? "", .heading, lines: 2)
-                .multilineTextAlignment(.center)
-            Metric(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
-            if hovered == nil, model.current?.parent != nil {
-                Label("Back", systemImage: "arrow.uturn.backward").font(.caption).foregroundStyle(.secondary)
-            }
-        }
-        .frame(width: g.hole * 1.5)
-        .allowsHitTesting(false)
+        return DiskChartCenter(radius: g.hole, current: model.current, total: slices.reduce(0) { $0 + $1.size },
+                               hovered: hovered?.segment)
     }
 
     struct Geo {

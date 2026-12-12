@@ -40,6 +40,44 @@ struct MainToolbarTests {
         ])
     }
 
+    @Test func changingMapToolsKeepsTheActiveSectionSelected() throws {
+        let toolbar = MainToolbar()
+        let window = window()
+        defer { window.close() }
+        toolbar.attach(to: window)
+        let box = Box()
+        let binding = Binding(get: { box.tab }, set: { box.tab = $0 })
+        func show(_ index: Int, skipped: Bool = false) throws -> NSToolbarItemGroup {
+            box.tab = index
+            var options = [(0, "Browse"), (1, "Large Files"), (2, "Changes")]
+            if skipped { options.append((3, "Skipped (1)")) }
+            var tools = [PaneTool.choice("disk-map.section", "Section", selection: binding, options: options)]
+            if index == 0 { tools.append(.button("map.chart", "Chart", symbol: "chart.pie", help: "Chart") {}) }
+            tools.append(.button("map.refresh", "Refresh", symbol: "arrow.clockwise", help: "Refresh") {})
+            toolbar.show(PaneChrome(title: "Disk Map", subtitle: "", tools: tools), environment: EnvironmentValues())
+            window.layoutIfNeeded()
+            let group = try #require(toolbar.toolbar.items.first { $0.itemIdentifier.rawValue == "tool.disk-map.section" } as? NSToolbarItemGroup)
+            #expect(group.selectedIndex == index)
+            #expect(group.isSelected(at: index))
+            #expect(group.subitems.count == options.count)
+            return group
+        }
+        let initial = try show(0)
+        let refresh = toolbar.toolbar.items.last
+        let files = try show(1)
+        #expect(files === initial)
+        #expect(toolbar.toolbar.items.last === refresh)
+        // Simulate AppKit dropping the highlight when it reflows the toolbar.
+        files.selectedIndex = 0
+        _ = try show(1)
+        _ = try show(2)
+        _ = try show(0)
+        _ = try show(3, skipped: true)
+        _ = try show(1)
+        toolbar.show(PaneChrome(title: "Other", subtitle: "", tools: []), environment: EnvironmentValues())
+        _ = try show(2)
+    }
+
     @Test func aPanesToolsBecomeNativeItemsThatReachThePane() throws {
         let toolbar = MainToolbar()
         let window = window()

@@ -105,7 +105,7 @@ struct InstallersView: View {
             } else if let ago {
                 DSCapsule("Scanned \(ago)", symbol: "clock")
             }
-            if model.files.contains(where: \.incomplete) {
+            if model.hasIncomplete {
                 DSCapsule("Some folders couldn't be read; sizes are at least this", symbol: "exclamationmark.triangle.fill", tint: .orange)
                     .help("Part of a package folder couldn't be read. The result isn't saved as complete.")
             }
@@ -130,20 +130,39 @@ struct InstallersView: View {
 
     // MARK: Table
 
-    /// What the filter lets through; choices it hides stay chosen.
-    /// The files matching the filter, worked out off the main thread.
-    @State private var filtered = OffMain<[InstallerFile]>([])
-    private var shown: [InstallerFile] { model.files.isEmpty ? [] : filtered.value }
+    struct Listed: Sendable {
+        var rows: [FileRow] = []
+        var paths = Set<String>()
+    }
 
-    private struct FilterKey: Equatable {
-        let files: [InstallerFile]
+    private struct FilterKey: Hashable {
+        let revision: UInt64
         let query: String
+    }
+    private var filterKey: FilterKey { FilterKey(revision: model.dashboardRevision, query: query) }
+
+    nonisolated static func listed(_ files: [InstallerFile], query: String, keep: SharedKeep) -> Listed {
+        let search = TextQuery(query)
+        var list = Listed()
+        for file in files {
+            guard search.isEmpty || search.matches(
+                texts: [file.name, file.path],
+                facts: SearchQuery.facts(path: file.path, size: file.bytes, modified: file.modified, isFolder: file.isFolder)
+            ) else { continue }
+            var row = FileRow(id: file.path, name: file.name, size: file.bytes, modified: file.modified,
+                              kind: file.kind.title, location: file.folder, symbol: file.kind.symbol)
+            keep.mark(&row)
+            list.rows.append(row)
+            list.paths.insert(file.path)
+        }
+        return list
     }
 
     private var table: some View {
-        let byID = Dictionary(model.files.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let key = filterKey
+        let filtered = model.filtered
         return FileTable(
-            rows: shown.map(row),
+            rows: filtered.value.rows,
             columns: [.name, .size, .modified, .kind, .location],
             autosave: "installers.list",
             selection: $model.selection,
@@ -155,21 +174,20 @@ struct InstallersView: View {
                 guard !model.trashing else { return }
                 if checked { model.choose(paths) } else { model.chosen.subtract(paths) }
             },
-            bulkChoicesEnabled: !model.trashing,
-            menu: { ids in menu(ids.compactMap { byID[$0] }) })
-        .task(id: FilterKey(files: model.files, query: query)) {
-            let (files, query) = (model.files, query)
-            let search = TextQuery(query)
-            await filtered.update(count: files.count) {
-                search.isEmpty ? files : files.filter {
-                    search.matches(texts: [$0.name, $0.path], facts: SearchQuery.facts(path: $0.path, size: $0.bytes, modified: $0.modified, isFolder: $0.isFolder))
-                }
+            bulkChoicesEnabled: !model.trashing && filtered.matches(key),
+            menu: { ids in menu(ids.compactMap { model.file(at: $0) }) })
+        .task(id: key) {
+            guard key == filterKey else { return }
+            let (files, keep) = (model.files, model.keep)
+            await filtered.update(count: files.count, inlineLimit: 64, key: key) {
+                Self.listed(files, query: key.query, keep: keep)
             }
         }
-        .dsEmptyOverlay(showing: shown.isEmpty || model.files.isEmpty) {
-            if !model.files.isEmpty, shown.isEmpty, filtered.settled, !filtered.working {
-                ContentUnavailableView.search(text: query)
-            } else if model.files.isEmpty {
+        .dsEmptyOverlay(showing: filtered.value.rows.isEmpty) {
+            if !model.files.isEmpty {
+                if filtered.matches(key) { ContentUnavailableView.search(text: query) }
+                else { DSLoading("Preparing the list…") }
+            } else {
                 if model.scanning {
                     DSLoading("Looking for installers…")
                 } else if model.scannedAt != nil, !model.unreadableFolders.isEmpty {
@@ -185,14 +203,6 @@ struct InstallersView: View {
                 }
             }
         }
-    }
-
-    private func row(_ f: InstallerFile) -> FileRow {
-        var r = FileRow(
-            id: f.path, name: f.name, size: f.bytes, modified: f.modified, kind: f.kind.title,
-            location: f.folder, symbol: f.kind.symbol)
-        model.keep.mark(&r)
-        return r
     }
 
     private func menu(_ picked: [InstallerFile]) -> [TableMenuEntry] {
@@ -226,7 +236,7 @@ struct InstallersView: View {
             VStack(alignment: .leading, spacing: DS.Space.xxs) {
                 HStack(spacing: DS.Space.sm) {
                     DSText(String(localized: "\(model.chosen.count.formatted()) chosen · \(fmt(model.chosenBytes))")
-                        + DSFilterField.hiddenNote(chosen: model.chosen, shown: Set(shown.map(\.path))), .lead)
+                        + DSFilterField.hiddenNote(chosen: model.chosen, shown: model.filtered.value.paths), .lead)
                         .keepWhole()
                     Button(DS.clearChoice) { model.chosen = [] }
                         .accessibilityLabel("Clear the choice")

@@ -46,6 +46,7 @@ package struct DSSection<Content: View, Accessory: View>: View {
     @ViewBuilder package var content: Content
     @ViewBuilder package var accessory: Accessory
     package var fills = false
+    private(set) package var lazyRows = false
 
     /// The card takes the height it's given, so sections side by side end level.
     package func filling() -> DSSection {
@@ -67,16 +68,22 @@ package struct DSSection<Content: View, Accessory: View>: View {
             Group {
                 if rows {
                     Group(subviews: content) { subviews in
-                        VStack(alignment: .leading, spacing: 0) {
-                            ForEach(subviews) { row in
+                        let last = subviews.last?.id
+                        let entries = ForEach(subviews) { row in
+                            VStack(alignment: .leading, spacing: 0) {
                                 row
                                     .padding(.horizontal, DS.Space.lg)
                                     .padding(.vertical, DS.Space.md)
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                if row.id != subviews.last?.id {
+                                if row.id != last {
                                     Divider().padding(.leading, DS.Space.lg)
                                 }
                             }
+                        }
+                        if lazyRows {
+                            LazyVStack(alignment: .leading, spacing: 0) { entries }
+                        } else {
+                            VStack(alignment: .leading, spacing: 0) { entries }
                         }
                     }
                 } else {
@@ -97,9 +104,9 @@ package struct DSSection<Content: View, Accessory: View>: View {
 }
 
 extension DSSection where Accessory == EmptyView {
-    package init(_ title: LocalizedStringResource? = nil, footer: LocalizedStringResource? = nil, rows: Bool = true,
+    package init(_ title: LocalizedStringResource? = nil, footer: LocalizedStringResource? = nil, rows: Bool = true, lazyRows: Bool = false,
          @ViewBuilder content: () -> Content) {
-        self.init(title: title.map(Phrase.init), footer: footer.map(Phrase.init), rows: rows, content: content, accessory: { EmptyView() })
+        self.init(title: title.map(Phrase.init), footer: footer.map(Phrase.init), rows: rows, content: content, accessory: { EmptyView() }, lazyRows: lazyRows)
     }
 
     /// A title made elsewhere, shown as it is.

@@ -88,6 +88,11 @@ import Testing
         host.layoutSubtreeIfNeeded()
         let before = frames(in: host)
         #expect(before.count == StatusCardID.allCases.count)
+        host.rootView = Panel(expanded: false, compact: compact, spacing: spacing, editing: editing, loading: true)
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(30))
+        host.layoutSubtreeIfNeeded()
+        #expect(frames(in: host) == before)
         host.rootView = Panel(expanded: true, compact: compact, spacing: spacing, editing: editing)
         host.layoutSubtreeIfNeeded()
         try await Task.sleep(for: .milliseconds(30))
@@ -167,11 +172,14 @@ private struct Panel: View {
     let compact: Bool
     let spacing: CGFloat
     let editing: Bool
+    var loading = false
     private let layout = StatusLayout()
     var body: some View {
         StatusGridView(cards: layout.visible, compactDensity: compact, editing: editing, spacing: spacing) { card in
                 StatusCard(card: card.id, editing: editing, drag: StatusCardDrag(card: card.id, session: UUID())) {
-                    if expanded {
+                    if loading {
+                        StatusCardPlaceholder()
+                    } else if expanded {
                         ForEach(0..<30) { index in
                             Text("Synthetic reading \(index): details that wrap and change with a new sample.")
                         }

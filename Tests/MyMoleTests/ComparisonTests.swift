@@ -19,6 +19,18 @@ import Testing
         #expect(r.changes.map(\.path) == ["Documents"])
     }
 
+    @Test func preparingRowsOffMainPreservesCountsAndScopesMenusToVisibleChanges() async {
+        let changes = StorageModel.comparison(scan(900, docs: 100), scan(1_000, docs: 200, day: 1)).changes
+        let visible = await Task.detached {
+            ChangesView.listed(changes, root: "/Sample", filter: .grew, showFiles: false)
+        }.value
+        #expect(visible.table.rows.map(\.id) == ["/Sample/Documents"])
+        #expect(visible.table.byPath["/Sample/Documents"] == changes.first)
+        let hidden = ChangesView.listed(changes, root: "/", filter: .shrank, showFiles: true)
+        #expect(hidden.counts == visible.counts && hidden.counts[.grew] == 1)
+        #expect(hidden.table.rows.isEmpty && hidden.table.byPath.isEmpty)
+    }
+
     @Test func anIncompleteScanLeavesTheTotalUnknown() {
         // Complete 900 MiB, then a partial 500 MiB: not a 400 MiB drop.
         let shrink = StorageModel.comparison(scan(900, docs: 400), scan(500, docs: 100, incomplete: true, day: 1))

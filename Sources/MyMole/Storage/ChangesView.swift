@@ -40,12 +40,29 @@ struct ChangesView: View {
         }
     }
 
-    private var rows: [Change] {
-        model.changes.filter { filter.matches($0.kind) && (showFiles || !$0.isFile) }
+    private struct ListKey: Hashable {
+        let comparison: Int
+        let comparing: Bool
+        let root: String
+        let filter: Filter
+        let showFiles: Bool
+    }
+
+    struct Listed: Sendable {
+        var table = CandidateRows<Change>()
+        var counts: [Change.Kind: Int] = [:]
+    }
+
+    @State private var filtered = OffMain<Listed>(Listed())
+    private var listKey: ListKey {
+        ListKey(comparison: model.compareEpoch, comparing: model.comparing, root: model.rootPath,
+                filter: filter, showFiles: showFiles)
     }
 
     var body: some View {
-        if model.history.count < 2 {
+        if model.history.count < 2, model.scanning {
+            DSLoading("Scanning…")
+        } else if model.history.count < 2 {
             ContentUnavailableView {
                 Label("One Scan So Far", systemImage: "clock.arrow.circlepath")
             } description: {
@@ -61,18 +78,26 @@ struct ChangesView: View {
                     .padding(.horizontal, Theme.pad)
                     .padding(.vertical, 12)
                 Divider()
-                if model.comparing {
-                    DSLoading("Comparing scans…")
-                } else if model.overallDelta == nil, model.changes.isEmpty, let why = model.compareProblem {
-                    ContentUnavailableView("No Changes Known", systemImage: "exclamationmark.triangle", description: Text(why))
-                } else if rows.isEmpty {
-                    ContentUnavailableView(
-                        String(localized: "No Big Changes"), systemImage: "checkmark.circle",
-                        description: Text("Nothing that's compared moved by \(ByteSize.format(Int64(threshold))) or more between these two scans. Smaller changes, and files under \(ByteSize.format(Snapshot.minimumFileSize)), aren't compared one by one."))
-                } else {
-                    list
-                }
+                list
             }
+        }
+    }
+
+    @ViewBuilder private var emptyState: some View {
+        if model.comparing || !filtered.matches(listKey) {
+            DSLoading("Comparing scans…")
+        } else if model.overallDelta == nil, model.changes.isEmpty, let why = model.compareProblem {
+            ContentUnavailableView("No Changes Known", systemImage: "exclamationmark.triangle", description: Text(why))
+        } else if !model.changes.isEmpty {
+            ContentUnavailableView {
+                Label("No Matching Items", systemImage: "line.3.horizontal.decrease")
+            } actions: {
+                Button("Clear Filters") { filter = .all; showFiles = true }
+            }
+        } else {
+            ContentUnavailableView(
+                String(localized: "No Big Changes"), systemImage: "checkmark.circle",
+                description: Text("Nothing that's compared moved by \(ByteSize.format(Int64(threshold))) or more between these two scans. Smaller changes, and files under \(ByteSize.format(Snapshot.minimumFileSize)), aren't compared one by one."))
         }
     }
 
@@ -111,7 +136,11 @@ struct ChangesView: View {
                     .onChange(of: threshold) { model.compare(from: model.compareFrom, to: model.compareTo) }
                 }
             }
-            summary
+            if model.comparing {
+                DSCapsule("Comparing scans…", live: true)
+            } else {
+                summary
+            }
             DSText(coverage, .metadata)
         }
     }
@@ -138,7 +167,7 @@ struct ChangesView: View {
     }
 
     private var summary: some View {
-        let counts = Dictionary(grouping: model.changes, by: \.kind).mapValues(\.count)
+        let counts = filtered.matches(listKey) ? filtered.value.counts : [:]
         let span: String? = {
             guard let a = model.compareFrom?.date, let b = model.compareTo?.date else { return nil }
             return Duration.seconds(abs(b.timeIntervalSince(a))).formatted(.units(allowed: [.days, .hours, .minutes], width: .wide, maximumUnitCount: 1))
@@ -160,13 +189,13 @@ struct ChangesView: View {
             }
             ForEach(Change.Kind.allCases, id: \.self) { k in
                 if let n = counts[k], n > 0 {
-                    Text("\(n) \(name(k))").font(.callout).foregroundStyle(.secondary)
+                    Text("\(n) \(Self.name(k))").font(.callout).foregroundStyle(.secondary)
                 }
             }
         }
     }
 
-    private func name(_ k: Change.Kind) -> String {
+    nonisolated private static func name(_ k: Change.Kind) -> String {
         switch k {
         case .grew: String(localized: "grew")
         case .appeared: String(localized: "new")
@@ -180,9 +209,11 @@ struct ChangesView: View {
     /// On the app's AppKit table, like every big file list: sorting,
     /// keyboard, Quick Look and menus behave the same as elsewhere.
     private var list: some View {
-        let byID = Dictionary(rows.map { (absPath($0), $0) }, uniquingKeysWith: { a, _ in a })
+        let key = listKey
+        let table = filtered.matches(key) && !key.comparing ? filtered.value.table : CandidateRows<Change>()
+        let byID = table.byPath
         return FileTable(
-            rows: rows.map(fileRow),
+            rows: table.rows,
             columns: [.name, .change, .size, .kind, .location],
             titles: [.size: String(localized: "Now"), .kind: String(localized: "Change")],
             autosave: "diskMap.changes",
@@ -191,11 +222,29 @@ struct ChangesView: View {
             marks: nil,
             onOpen: { ids in if let c = ids.first.flatMap({ byID[$0] }) { show(c) } },
             menu: { ids in menu(ids.compactMap { byID[$0] }) })
+        .dsEmptyOverlay(showing: table.rows.isEmpty) { emptyState }
+        .task(id: key) {
+            guard !key.comparing, key == listKey else { return }
+            let changes = model.changes
+            await filtered.update(count: changes.count, inlineLimit: 64, key: key) {
+                Self.listed(changes, root: key.root, filter: key.filter, showFiles: key.showFiles)
+            }
+        }
     }
 
-    private func fileRow(_ c: Change) -> FileRow {
+    nonisolated static func listed(_ changes: [Change], root: String, filter: Filter, showFiles: Bool) -> Listed {
+        var counts = [Change.Kind: Int]()
+        let table = CandidateRows(changes) { change in
+            counts[change.kind, default: 0] += 1
+            guard filter.matches(change.kind), showFiles || !change.isFile else { return nil }
+            return fileRow(change, root: root)
+        }
+        return Listed(table: table, counts: counts)
+    }
+
+    nonisolated private static func fileRow(_ c: Change, root: String) -> FileRow {
         let (symbol, color) = style(c.kind)
-        let absolute = absPath(c)
+        let absolute = absolutePath(c, root: root)
         var r = FileRow(
             id: absolute, name: (c.path as NSString).lastPathComponent, size: c.after, kind: name(c.kind).capitalized,
             location: (absolute as NSString).deletingLastPathComponent, symbol: symbol, tint: NSColor(color))
@@ -218,7 +267,7 @@ struct ChangesView: View {
         return out
     }
 
-    private func style(_ k: Change.Kind) -> (String, Color) {
+    nonisolated private static func style(_ k: Change.Kind) -> (String, Color) {
         switch k {
         case .grew: ("arrow.up.circle.fill", .orange)
         case .appeared: ("plus.circle.fill", .orange)
@@ -228,7 +277,10 @@ struct ChangesView: View {
     }
 
     private func absPath(_ c: Change) -> String {
-        let root = model.root?.path ?? model.rootPath
+        Self.absolutePath(c, root: model.rootPath)
+    }
+
+    nonisolated private static func absolutePath(_ c: Change, root: String) -> String {
         return root == "/" ? "/" + c.path : root + "/" + c.path
     }
 
@@ -240,7 +292,7 @@ struct ChangesView: View {
         model.tab = .browse
     }
 
-    private func bytes(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
+    nonisolated private static func bytes(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
 
     private func signed(_ n: Int64) -> String {
         (n >= 0 ? "+" : "−") + ByteCountFormatter.string(fromByteCount: abs(n), countStyle: .file)

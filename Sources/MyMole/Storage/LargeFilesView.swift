@@ -9,14 +9,22 @@ struct LargeFilesView: View {
     @Bindable var model: StorageModel
     /// Kept between panes and launches.
     @AppStorage("largeFiles.filter") private var query = ""
-    @State private var kind: FileKind?
-    @State private var date = DateFilter()
-    @State private var place: Place = .anywhere
+    struct Filters {
+        var kind: FileKind?
+        var date = DateFilter()
+        var place: Place = .anywhere
+    }
+
+    @Binding var filters: Filters
+    private var kind: FileKind? { filters.kind }
+    private var date: DateFilter { filters.date }
+    private var place: Place { filters.place }
     @State private var reviewingDownloads = false
     @State private var selection = Set<String>()
     /// The rows a list kept on disk shows now, in order.
     @State private var spilledOrder: [UInt32] = []
     @State private var orderedKey: SpillKey?
+    @State private var failedKey: SpillKey?
     @State private var choiceJob: Task<Void, Never>?
 
     /// Where the files are: anywhere in the map, or in one of the folders
@@ -75,7 +83,7 @@ struct LargeFilesView: View {
         let tint: NSColor
     }
 
-    @State private var filtered = OffMain<Listed>(Listed())
+    private var filtered: OffMain<Listed> { model.largeFileRows }
     private var listed: Listed { model.largeFiles.isEmpty ? Listed() : filtered.value }
     private var rows: [LargeFile] { listed.files }
 
@@ -104,7 +112,11 @@ struct LargeFilesView: View {
         return out
     }
 
-    private struct FilterKey: Equatable {
+    private var filterKey: FilterKey {
+        FilterKey(revision: model.largeFilesRevision, kind: kind, place: place, date: date, query: query)
+    }
+
+    private struct FilterKey: Hashable {
         let revision: UInt64
         let kind: FileKind?
         let place: Place
@@ -113,12 +125,13 @@ struct LargeFilesView: View {
     }
 
     private func refilter() async {
+        let key = filterKey
         let (files, kind, place, date, query) = (model.largeFiles, kind, place, date.prepared(), query)
         let search = TextQuery(query)
         let looks = Self.looks()
         let unfiltered = kind == nil && place == .anywhere && !self.date.isActive && search.isEmpty
         let home = Home.path
-        await filtered.update(count: files.count) {
+        await filtered.update(count: files.count, inlineLimit: 64, key: key) {
             if unfiltered { return Self.listed(files, looks: looks) }
             return Self.listed(files.filter { f in
                 (kind == nil || f.kind == kind)
@@ -131,6 +144,7 @@ struct LargeFilesView: View {
 
     var body: some View {
         let listed = listed
+        let ready = filtered.matches(filterKey)
         let shown = listed.files
         let picked = selection.compactMap { listed.file($0) }
         VStack(spacing: 0) {
@@ -143,15 +157,14 @@ struct LargeFilesView: View {
                     TableColumnsButton(scope: "diskMap.largeFiles").fixedSize()
                 }
                 DSFlow(spacing: DS.Space.xs) {
-                    if let kind { DSFilterChip(title: String(localized: "Kind: \(kind.title)")) { self.kind = nil } }
-                    if place != .anywhere { DSFilterChip(title: place.title) { place = .anywhere } }
-                    if date.isActive { DSFilterChip(title: String(localized: "Modified: \(date.summary)")) { date = DateFilter() } }
-                    if place == .downloads {
+                    if let kind { DSFilterChip(title: String(localized: "Kind: \(kind.title)")) { filters.kind = nil } }
+                    if place != .anywhere { DSFilterChip(title: place.title) { filters.place = .anywhere } }
+                    if date.isActive { DSFilterChip(title: String(localized: "Modified: \(date.summary)")) { filters.date = DateFilter() } }
+                    if place == .downloads, model.opened == nil {
                         Button("Review All Downloads…") { reviewingDownloads = true }
                             .help("Includes small downloads too. Opens a separate review; nothing is chosen for you.")
                     }
                 }
-                DSText("Every file of 1 MB or more from the current scan", .metadata)
             }
             .padding(.horizontal, DS.Space.page)
             .padding(.vertical, DS.Space.md)
@@ -169,37 +182,36 @@ struct LargeFilesView: View {
                     marks: model.opened == nil ? model.markedPaths : nil,
                     onToggleMark: { id in listed.file(id).map { model.toggle($0.marked) } },
                     onOpen: { ids in FileActions.reveal(ids) },
-                    onMark: { ids in model.mark(ids.compactMap { listed.file($0) }.map(\.marked)) },
+                    onMark: { ids in
+                        guard ready && canChoose else { return }
+                        model.mark(ids.compactMap { listed.file($0) }.map(\.marked))
+                    },
                     onSetMarks: { ids, checked in
                         if checked { model.mark(ids.compactMap { listed.file($0) }.map(\.marked)) }
                         else { model.unmark(ids) }
                     },
+                    bulkChoicesEnabled: ready && canChoose,
                     menu: { ids in menu(ids.compactMap { listed.file($0) }, rows: shown) })
                     .dsEmptyOverlay(showing: shown.isEmpty) { emptyState.allowsHitTesting(false) }
                 Divider()
-                DSActionGroup {
-                    HStack(spacing: DS.Space.sm) {
-                        if model.scanning || filtered.working { PulseDot() }
-                        DSText(counts(listed, picked: picked), .metadata)
-                    }
-                } trailing: {
-                    Button("Check All Listed") { model.mark(shown.map(\.marked)) }
-                        // Fewer chosen than listed: some listed file isn't chosen, without asking each.
-                        .disabled(shown.isEmpty || (model.marked.count >= shown.count && shown.allSatisfy { model.marked[$0.path] != nil }))
-                        .help("Choose only the files shown by the current filters. Nothing moves until you confirm.")
-                    Button(picked.isEmpty ? "Choose Selected" : "Choose \(picked.count) Selected") {
-                        if MyMoleApp.sendToTextField(#selector(NSResponder.deleteToBeginningOfLine(_:))) { return }
-                        model.mark(picked.map(\.marked))
-                    }
-                    .keyboardShortcut(.delete, modifiers: .command)
-                    .disabled(picked.isEmpty)
-                }
-                .compactControls()
-                .padding(.horizontal, DS.Space.page)
-                .padding(.vertical, DS.Space.sm)
+                listFooter(
+                    text: !ready && shown.isEmpty ? String(localized: "Preparing the list…") : counts(listed, picked: picked),
+                    busy: model.scanning || filtered.working,
+                    canCheckAll: ready && !shown.isEmpty && (model.marked.count < shown.count || shown.contains { model.marked[$0.path] == nil }),
+                    canCheckSelection: ready && !picked.isEmpty,
+                    checkAll: { model.mark(shown.map(\.marked)) },
+                    checkSelection: { model.mark(picked.map(\.marked)) }
+                )
             }
         }
-        .task(id: FilterKey(revision: model.largeFilesRevision, kind: kind, place: place, date: date, query: query)) { await refilter() }
+        .task(id: filterKey) { await refilter() }
+        .onDisappear {
+            // A relative date needs a fresh cutoff. Keep only a small, complete
+            // presentation for a quick return, never the paged ordering.
+            if date.isActive || model.largeFiles.count > OffMain<Listed>.inline || model.scanning {
+                filtered.reset(to: .init())
+            }
+        }
         .sheet(isPresented: $reviewingDownloads) { DownloadsReviewSheet(model: model) }
     }
 
@@ -237,36 +249,56 @@ struct LargeFilesView: View {
             onOpen: { FileActions.reveal($0) },
             menu: { ids in
                 var entries: [TableMenuEntry] = []
-                if model.opened == nil {
+                if canChoose, orderedKey == key {
                     entries += [.action(ids.count == 1 ? String(localized: "Choose for Removal") : String(localized: "Choose \(ids.count) for Removal")) {
                         chooseSpilled(Set(ids), from: spill)
                     }, .divider]
                 }
                 return entries + FileActions.menu(ids)
             },
-            onOrdered: { spilledOrder = $0; orderedKey = key },
-            onReadFailure: { orderedKey = nil; model.reportUnreadableList() })
+            onOrdered: { spilledOrder = $0; orderedKey = key; failedKey = nil },
+            onReadFailure: { orderedKey = nil; failedKey = key; model.reportUnreadableList() })
         .onDisappear { choiceJob?.cancel() }
         Divider()
+        listFooter(
+            text: failedKey == key ? String(localized: "The file list couldn't be read. Scan again to refresh it.")
+                : orderedKey == key ? String(localized: "\(spilledOrder.count.formatted()) files · kept on disk, past the memory set in Large results")
+                : String(localized: "Preparing the list…"),
+            busy: model.scanning || (orderedKey != key && failedKey != key),
+            canCheckAll: orderedKey == key && !spilledOrder.isEmpty,
+            canCheckSelection: orderedKey == key && !selection.isEmpty,
+            checkAll: { chooseSpilled(nil, from: spill) },
+            checkSelection: { chooseSpilled(selection, from: spill) }
+        )
+    }
+
+    private var canChoose: Bool { model.opened == nil && !model.trashing }
+
+    private func listFooter(text: String, busy: Bool, canCheckAll: Bool, canCheckSelection: Bool,
+                            checkAll: @escaping () -> Void, checkSelection: @escaping () -> Void) -> some View {
         DSActionGroup {
             HStack(spacing: DS.Space.sm) {
-                if model.scanning { PulseDot() }
-                DSText(String(localized: "\(spilledOrder.count.formatted()) files · kept on disk, past the memory set in Large results"), .metadata)
+                Color.clear.frame(width: 8, height: 8)
+                    .overlay { if busy { PulseDot() } }
+                DSText(text, .metadata)
             }
         } trailing: {
-            Button("Check All Listed") { chooseSpilled(nil, from: spill) }
-                .disabled(orderedKey != key || spilledOrder.isEmpty || model.opened != nil)
-                .help("Choose only the files shown by the current filters. Nothing moves until you confirm.")
-            Button(selection.isEmpty ? "Choose Selected" : "Choose \(selection.count) Selected") {
-                if MyMoleApp.sendToTextField(#selector(NSResponder.deleteToBeginningOfLine(_:))) { return }
-                chooseSpilled(selection, from: spill)
+            if model.opened == nil {
+                Button("Check All Listed", action: checkAll)
+                    .disabled(!canChoose || !canCheckAll)
+                    .help("Choose only the files shown by the current filters. Nothing moves until you confirm.")
+                Button("Choose Selected") {
+                    if MyMoleApp.sendToTextField(#selector(NSResponder.deleteToBeginningOfLine(_:))) { return }
+                    checkSelection()
+                }
+                .keyboardShortcut(.delete, modifiers: .command)
+                .disabled(!canChoose || !canCheckSelection)
             }
-            .keyboardShortcut(.delete, modifiers: .command)
-            .disabled(orderedKey != key || selection.isEmpty || model.opened != nil)
         }
         .compactControls()
         .padding(.horizontal, DS.Space.page)
         .padding(.vertical, DS.Space.sm)
+        .background(.bar)
     }
 
     /// Chooses the listed rows whose paths are in `paths` (every listed row
@@ -280,10 +312,12 @@ struct LargeFilesView: View {
     }
 
     @ViewBuilder private var emptyState: some View {
-            if !model.largeFiles.isEmpty, rows.isEmpty, filtered.settled, !filtered.working {
+            if !model.largeFiles.isEmpty, rows.isEmpty, filtered.matches(filterKey) {
                 ContentUnavailableView("No Matching Files", systemImage: "line.3.horizontal.decrease",
                     description: Text("Try another name, kind, date or location, or clear the filters above."))
-            } else if model.largeFiles.isEmpty {
+            } else if !model.largeFiles.isEmpty {
+                DSLoading("Preparing the list…")
+            } else {
                 if model.scanning {
                     CenterCard(symbol: nil, title: "Looking for large files…", subtitle: "They appear here as the scan finds them.") {}
                 } else {
@@ -300,27 +334,27 @@ struct LargeFilesView: View {
     }
 
     private var filterCount: Int { (query.isEmpty ? 0 : 1) + (kind == nil ? 0 : 1) + (place == .anywhere ? 0 : 1) + (date.isActive ? 1 : 0) }
-    private func clearFilters() { query = ""; kind = nil; place = .anywhere; date = DateFilter() }
+    private func clearFilters() { query = ""; filters = Filters() }
 
     private var criteria: some View {
         VStack(alignment: .leading, spacing: DS.Space.md) {
             DSControlField("File kind") {
-                Picker("File kind", selection: $kind) {
+                Picker("File kind", selection: $filters.kind) {
                     Text("All Kinds").tag(FileKind?.none)
                     ForEach(FileKind.allCases, id: \.self) { Text($0.title).tag(FileKind?.some($0)) }
                 }.labelsHidden().frame(maxWidth: .infinity, alignment: .leading)
             }
             DSControlField("Location within this scan") {
-                Picker("Location", selection: $place) {
+                Picker("Location", selection: $filters.place) {
                     ForEach(Place.allCases) { Text($0.title).tag($0) }
                 }.labelsHidden().frame(maxWidth: .infinity, alignment: .leading)
                 DSText("Choose a familiar folder to narrow the scanned results.", .metadata)
-                if place == .downloads {
+                if place == .downloads, model.opened == nil {
                     DSText("Review All Downloads above the list also includes smaller files.", .metadata)
                 }
             }
             DSControlField("Last modified") {
-                DateFilterControl(filter: $date, showsLabel: false)
+                DateFilterControl(filter: $filters.date, showsLabel: false)
                 DSText("An old modification date doesn't mean a file is safe to remove.", .metadata)
             }
         }
@@ -350,14 +384,14 @@ struct LargeFilesView: View {
         if chosen.count == 1, !model.scanning {
             out.append(.action(String(localized: "Show in Disk Map")) { model.show(folder: chosen[0].folder, select: chosen[0].path) })
         }
-        out.append(.divider)
+        if canChoose { out.append(.divider) }
         let unmarked = chosen.filter { !model.isMarked($0.path) }
-        if !unmarked.isEmpty {
+        if canChoose, !unmarked.isEmpty {
             out.append(.action(unmarked.count == 1 ? String(localized: "Choose for Removal") : String(localized: "Choose \(unmarked.count) for Removal")) {
                 model.mark(unmarked.map(\.marked))
             })
         }
-        if unmarked.count < chosen.count {
+        if canChoose, unmarked.count < chosen.count {
             out.append(.action(String(localized: "Unchoose")) { model.unmark(chosen.map(\.path)) })
         }
         if chosen.count == 1 {

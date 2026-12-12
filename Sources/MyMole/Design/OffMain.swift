@@ -11,6 +11,9 @@ package final class OffMain<Value: Sendable> {
     /// A first result has been published. Before it, an empty `value` says
     /// nothing about the input: "No Results" must wait for it.
     package private(set) var settled = false
+    // Keys stay on the main actor. Only the newest generation may publish.
+    private var publishedKey: AnyHashable?
+    @ObservationIgnored private var requestedKey: AnyHashable?
     package static var inline: Int { 2_000 }
 
     private final class Cancellation: Sendable {
@@ -33,14 +36,34 @@ package final class OffMain<Value: Sendable> {
 
     package init(_ initial: Value) { value = initial }
 
-    package func update(count: Int, inlineLimit: Int? = nil, step: Timings.Step = .filter, _ work: @escaping @Sendable () -> Value) async {
-        guard !Task.isCancelled else { return }
+    package func matches(_ key: AnyHashable) -> Bool { settled && publishedKey == key }
+
+    private func supersede() {
         generation &+= 1
-        let id = generation
         if let old = pending {
             pending = nil
             finish(old.id)
             RetiredValue(old).releaseLater()
+        }
+    }
+
+    /// Drop the one cached result and prevent an older worker from refilling it.
+    package func reset(to empty: Value) {
+        supersede()
+        requestedKey = nil
+        publish(empty, retire: false, complete: false)
+        working = false
+    }
+
+    package func update(count: Int, inlineLimit: Int? = nil, step: Timings.Step = .filter, key: AnyHashable? = nil,
+                        _ work: @escaping @Sendable () -> Value) async {
+        guard !Task.isCancelled else { return }
+        supersede()
+        let id = generation
+        requestedKey = key
+        if let key, matches(key) {
+            working = false
+            return
         }
         guard count > (inlineLimit ?? Self.inline) else {
             publish(Timings.measure(step, rows: count, work), retire: false)
@@ -97,10 +120,11 @@ package final class OffMain<Value: Sendable> {
 
     private func finish(_ id: UInt64) { waiters.removeValue(forKey: id)?.resume() }
 
-    private func publish(_ result: Value, retire: Bool) {
+    private func publish(_ result: Value, retire: Bool, complete: Bool = true) {
         let previous = retire || valueWasLarge ? RetiredValue(value) : nil
+        publishedKey = requestedKey
         value = result
-        if !settled { settled = true }
+        if settled != complete { settled = complete }
         valueWasLarge = retire
         previous?.releaseLater()
     }

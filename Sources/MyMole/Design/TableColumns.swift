@@ -47,6 +47,30 @@ extension NSTableView {
         return menu
     }
 
+    /// Read the actual header when the menu opens. A header click can
+    /// override an earlier menu request without changing that request.
+    package func fileSortMenu(_ select: @escaping (FileSortRequest) -> Void) -> NSMenu {
+        let menu = NSMenu(title: String(localized: "Sort"))
+        menu.autoenablesItems = false
+        let current = sortDescriptors.first
+        func option(_ title: LocalizedStringResource, _ column: FileColumn, ascending: Bool) {
+            guard tableColumns.contains(where: { $0.identifier.rawValue == column.rawValue }) else { return }
+            let item = ClosureMenuItem(String(localized: title)) {
+                select(FileSortRequest(column: column, ascending: ascending))
+            }
+            item.state = current?.key == column.rawValue && current?.ascending == ascending ? .on : .off
+            menu.addItem(item)
+        }
+        option("Largest First", .size, ascending: false)
+        option("Smallest First", .size, ascending: true)
+        option("Newest First", .modified, ascending: false)
+        option("Oldest First", .modified, ascending: true)
+        option("Name, A to Z", .name, ascending: true)
+        option("Kind", .kind, ascending: true)
+        option("Most Files First", .items, ascending: false)
+        return menu
+    }
+
     package func addColumnSubmenu(to menu: NSMenu) {
         if !menu.items.isEmpty { menu.addItem(.separator()) }
         let item = NSMenuItem(title: String(localized: "Columns"), action: nil, keyEquivalent: "")
@@ -66,21 +90,25 @@ extension NSTableView {
 package struct TableColumnsButton: NSViewRepresentable {
     package let scope: String
 
-    package init(scope: String) {
+    private let sort: ((FileSortRequest) -> Void)?
+
+    package init(scope: String, sort: ((FileSortRequest) -> Void)? = nil) {
         self.scope = scope
+        self.sort = sort
     }
 
-    package func makeCoordinator() -> Coordinator { Coordinator(scope) }
+    package func makeCoordinator() -> Coordinator { Coordinator(scope, sort: sort) }
     package func makeNSView(context: Context) -> NSPopUpButton {
         let button = NSPopUpButton(frame: .zero, pullsDown: true)
         button.bezelStyle = .rounded
         button.autoenablesItems = false
         button.altersStateOfSelectedItem = false
-        button.toolTip = String(localized: "Show or hide columns. You can also right-click a column heading.")
-        button.setAccessibilityLabel(String(localized: "Show or Hide Columns"))
-        button.setAccessibilityIdentifier("columns." + scope)
+        button.toolTip = sort == nil
+            ? String(localized: "Show or hide columns. You can also right-click a column heading.")
+            : String(localized: "Sort the results below. A folder's date is the latest change anywhere inside it.")
+        button.setAccessibilityLabel(sort == nil ? String(localized: "Show or Hide Columns") : String(localized: "Sort"))
         context.coordinator.button = button
-        let menu = NSMenu(title: String(localized: "Columns"))
+        let menu = NSMenu(title: context.coordinator.title)
         menu.autoenablesItems = false
         menu.delegate = context.coordinator
         button.menu = menu
@@ -90,7 +118,8 @@ package struct TableColumnsButton: NSViewRepresentable {
     }
     package func updateNSView(_ button: NSPopUpButton, context: Context) {
         context.coordinator.scope = scope
-        let identifier = "columns." + scope
+        context.coordinator.sort = sort
+        let identifier = (sort == nil ? "columns." : "sort.") + scope
         if button.accessibilityIdentifier() != identifier { button.setAccessibilityIdentifier(identifier) }
         let size = context.environment.controlSize.appKitSize
         let font = NSFont.systemFont(ofSize: NSFont.systemFontSize(for: size))
@@ -101,7 +130,8 @@ package struct TableColumnsButton: NSViewRepresentable {
 
     package static func table(in view: NSView, scope: String) -> NSTableView? {
         guard !view.isHidden else { return nil }
-        if let table = view as? NSTableView, table.autosaveName == scope { return table }
+        if let table = view as? NSTableView,
+           table.autosaveName == scope || table.autosaveName == scope + ".paged" { return table }
         for child in view.subviews { if let found = table(in: child, scope: scope) { return found } }
         return nil
     }
@@ -109,11 +139,16 @@ package struct TableColumnsButton: NSViewRepresentable {
     @MainActor package final class Coordinator: NSObject, NSMenuDelegate {
         package var scope: String
         package weak var button: NSPopUpButton?
-        package init(_ scope: String) { self.scope = scope }
+        var sort: ((FileSortRequest) -> Void)?
+        var title: String { sort == nil ? String(localized: "Columns") : String(localized: "Sort") }
+        package init(_ scope: String, sort: ((FileSortRequest) -> Void)? = nil) {
+            self.scope = scope
+            self.sort = sort
+        }
 
         package func setTitle(in menu: NSMenu) {
-            let item = NSMenuItem(title: String(localized: "Columns"), action: nil, keyEquivalent: "")
-            item.image = NSImage(systemSymbolName: "tablecells", accessibilityDescription: nil)
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            item.image = NSImage(systemSymbolName: sort == nil ? "tablecells" : "arrow.up.arrow.down", accessibilityDescription: nil)
             item.isHidden = true
             menu.addItem(item)
         }
@@ -123,7 +158,7 @@ package struct TableColumnsButton: NSViewRepresentable {
             setTitle(in: menu)
             guard let root = button?.window?.contentView,
                   let table = TableColumnsButton.table(in: root, scope: scope) else { return }
-            let options = table.columnVisibilityMenu()
+            let options = sort.map { table.fileSortMenu($0) } ?? table.columnVisibilityMenu()
             for item in options.items { options.removeItem(item); menu.addItem(item) }
         }
     }

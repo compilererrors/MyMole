@@ -107,6 +107,8 @@ extension View {
 /// A whole area that's loading: the pulse with a line saying what.
 package struct DSLoading: View {
     package var text: Phrase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var visible = false
 
     package init(_ text: LocalizedStringResource = "Loading…") { self.text = Phrase(text) }
     @_disfavoredOverload
@@ -114,11 +116,21 @@ package struct DSLoading: View {
 
     package var body: some View {
         VStack(spacing: DS.Space.md) {
-            PulseDot(size: 14)
+            PulseBar(value: nil, active: visible && !reduceMotion)
+                .frame(maxWidth: 124)
+                .accessibilityHidden(true)
             DSText(phrase: text, .lead)
                 .multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .opacity(visible ? 1 : 0)
+        .task {
+            // Delay only the placeholder. A warm view never mounts a sweep.
+            guard !visible else { return }
+            do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+            guard !Task.isCancelled else { return }
+            withAnimation(reduceMotion ? nil : Motion.content) { visible = true }
+        }
     }
 }
 

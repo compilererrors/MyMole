@@ -7,6 +7,8 @@ import SystemKit
 /// Mac is doing and what the scans found. Every card that shows something a
 /// pane has more of opens that pane; the tools themselves are in the sidebar.
 struct DashboardView: View {
+    @Environment(\.palette) private var palette
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     let app: AppModel
 
     /// A light reading every few seconds keeps the tiles live.
@@ -15,9 +17,6 @@ struct DashboardView: View {
     static let scanWidth: CGFloat = 200
     /// One Smart Scan module tile: room for its name and "99,99 GB".
     static let moduleMinimum: CGFloat = 170
-    /// The narrowest a metric tile gets: four fit a row in the smallest
-    /// window, each with room for "99,99 GB" at the tiles' tighter padding.
-    static let statMinimum: CGFloat = 160
     static let listMinimum: CGFloat = 320
     /// Rows a list card shows at least, and at most in a tall window.
     nonisolated static let listRows = 4
@@ -100,12 +99,9 @@ struct DashboardView: View {
                 }
             }
             VStack(alignment: .leading, spacing: DS.Space.sm) {
-                VStack(alignment: .leading, spacing: DS.Space.xxs) {
+                HStack(spacing: DS.Space.xxs) {
                     DSSectionHeader("Smart Scan")
-                    Text(app.smartScanScope)
-                        .font(.caption).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, DS.Space.xs)
+                    DSInfoButton(title: String(localized: "Smart Scan"), detail: app.smartScanScope)
                 }
                 DSTiles(minimum: Self.moduleMinimum, spacing: Theme.gap) {
                     ForEach(app.smartScanModules) { pane in
@@ -119,7 +115,8 @@ struct DashboardView: View {
             }
             VStack(alignment: .leading, spacing: DS.Space.sm) {
                 DSSectionHeader(Pane.status.title)
-                stats
+                DashboardReadings(health: app.overviewHealth, cpu: app.overview?.cpu,
+                                  memory: app.overview?.memory, lastCleanup: app.lastCleanup) { app.pane = $0 }
             }
         }
     }
@@ -149,8 +146,18 @@ struct DashboardView: View {
                 scanAction
             }
         }
-        .padding(.horizontal, DS.Space.sm)
-        .card()
+        .padding(.horizontal, DS.Space.xl)
+        .padding(.vertical, DS.Space.lg)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            if !reduceTransparency {
+                RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous)
+                    .fill(LinearGradient(colors: [palette.accentText.color.opacity(0.09), .clear, palette.accentText.color.opacity(0.025)],
+                                         startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .allowsHitTesting(false)
+            }
+        }
+        .dsCard()
     }
 
     private var disk: some View {
@@ -204,25 +211,78 @@ struct DashboardView: View {
         return bytes > 0 || scanned ? ByteSize.format(bytes) : "—"
     }
 
-    private var stats: some View {
-        DSTiles(minimum: Self.statMinimum, spacing: Theme.gap) {
+    // MARK: Lists
+
+    private var recent: some View {
+        // The runs that removed something, as the Last cleanup tile counts them.
+        let runs = app.cleanups.filter { $0.freedSomething && $0.freedBytes > 0 }.prefix(shownRows)
+        return DSSection("Recent cleanups") {
+            if app.cleanupHistory.records == nil {
+                DSLoading("Reading the history…")
+            } else if runs.isEmpty {
+                DashboardEmpty(symbol: "clock.arrow.circlepath", text: "Cleanups you run show up here.")
+            }
+            ForEach(Array(runs)) { run in
+                DashboardResultLink(
+                    symbol: run.symbol, name: run.title, detail: run.date.formatted(.relative(presentation: .named)),
+                    bytes: run.freedBytes, help: "Open \(Pane.history.title)", measured: { rowHeight = $0 }
+                ) {
+                    app.pane = .history
+                }
+            }
+        }
+        .filling()
+    }
+}
+
+/// One adaptive group of readings, using the existing overview sample.
+struct DashboardReadings: View {
+    @Environment(\.palette) private var palette
+    let health: Health?
+    let cpu: SystemSnapshot.CPU?
+    let memory: SystemSnapshot.Memory?
+    let lastCleanup: CleanupRecord?
+    let open: (Pane) -> Void
+
+    /// The narrowest a metric tile gets: four fit a row in the smallest
+    /// window, each with room for "99,99 GB" at the tiles' tighter padding.
+    static let statMinimum: CGFloat = 160
+
+    var body: some View {
+        DSTiles(minimum: Self.statMinimum, spacing: 0) {
             stat("Health", symbol: "heart.text.square", opens: .status) {
-                let health = app.overviewHealth
                 Metric(health?.scoreText ?? "—")
                 DSText(health?.summary ?? " ", .metadata)
             }
             stat("CPU", symbol: "cpu", opens: .status) {
-                let cpu = app.overview?.cpu
-                Metric(cpu.map { "\(Int($0.usage.rounded()))%" } ?? "—")
-                UsageBar(fraction: (cpu?.usage ?? 0) / 100)
+                HStack(spacing: DS.Space.sm) {
+                    Metric(cpu.map { "\(Int($0.usage.rounded()))%" } ?? "—")
+                    if let cpu, !cpu.perCore.isEmpty {
+                        CoreActivity(values: cpu.perCore)
+                    }
+                }
+                if let cpu, !cpu.perCore.isEmpty {
+                    Text("\(cpu.perCore.count) cores").font(.caption).foregroundStyle(.secondary)
+                } else if cpu != nil {
+                    Text("Core detail unavailable").font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text(verbatim: "—").font(.caption).foregroundStyle(.secondary)
+                }
             }
             stat("Memory", symbol: "memorychip", opens: .status) {
-                let memory = app.overview?.memory
-                Metric(memory.map { "\(Int($0.usedPercent))%" } ?? "—")
-                UsageBar(fraction: (memory?.usedPercent ?? 0) / 100)
+                HStack(spacing: DS.Space.sm) {
+                    Metric(memory.map { "\(Int($0.usedPercent))%" } ?? "—")
+                    if let memory {
+                        UsageBar(fraction: memory.usedPercent / 100,
+                                 tint: memory.pressure == .normal ? palette.accent.color :
+                                    memory.pressure == .critical ? palette.critical : palette.warning)
+                    }
+                }
+                Text(memory.map { String(localized: "\(ByteSize.format($0.used)) of \(ByteSize.format($0.total))") } ?? "—")
+                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             }
             stat("Last cleanup", symbol: "clock.arrow.circlepath", opens: .history) {
-                if let last = app.lastCleanup {
+                if let last = lastCleanup {
                     Metric(ByteSize.format(last.freedBytes))
                     // Moved, not yet free: the Trash holds it until it's emptied.
                     Text(last.kind == .trash || last.deleted > 0
@@ -235,35 +295,70 @@ struct DashboardView: View {
                 }
             }
         }
+        .background {
+            // Use the layout's own row breaks so a narrow two-by-two
+            // group has no dangling rules along the card's edges.
+            let inset = DS.Space.md
+            let minimum = Self.statMinimum
+            let color = palette.separator.color
+            Canvas { context, size in
+                let rows = DSTiles.rows(count: 4, width: size.width, minimum: minimum, spacing: 0)
+                let height = size.height / CGFloat(rows.count)
+                var lines = Path()
+                for (row, columns) in rows.enumerated() {
+                    let y = CGFloat(row) * height
+                    if row > 0 {
+                        lines.move(to: CGPoint(x: inset, y: y))
+                        lines.addLine(to: CGPoint(x: size.width - inset, y: y))
+                    }
+                    for column in 1..<columns {
+                        let x = size.width * CGFloat(column) / CGFloat(columns)
+                        lines.move(to: CGPoint(x: x, y: y + inset))
+                        lines.addLine(to: CGPoint(x: x, y: y + height - inset))
+                    }
+                }
+                context.stroke(lines, with: .color(color), lineWidth: 1)
+            }
+        }
+        .dsCard()
     }
 
     private func stat(_ caption: LocalizedStringResource, symbol: String, opens pane: Pane, @ViewBuilder content: () -> some View) -> some View {
         Button {
-            app.pane = pane
+            open(pane)
         } label: {
             StatTile(caption: Phrase(caption), symbol: symbol, content: content)
         }
         .buttonStyle(DSTileButtonStyle())
         .help("Open \(pane.title)")
     }
+}
 
-    // MARK: Lists
+/// One bar per core from the current overview sample. The bars are
+/// simultaneous readings, so no additional sampling or history is needed.
+private struct CoreActivity: View {
+    @Environment(\.palette) private var palette
+    let values: [Double]
 
-    private var recent: some View {
-        // The runs that removed something, as the Last cleanup tile counts them.
-        let runs = app.cleanups.filter { $0.freedSomething && $0.freedBytes > 0 }.prefix(shownRows)
-        return DSSection("Recent cleanups") {
-            if runs.isEmpty { DashboardEmpty(symbol: "clock.arrow.circlepath", text: "Cleanups you run show up here.") }
-            ForEach(Array(runs)) { run in
-                DashboardResultLink(
-                    symbol: run.symbol, name: run.title, detail: run.date.formatted(.relative(presentation: .named)),
-                    bytes: run.freedBytes, help: "Open \(Pane.history.title)", measured: { rowHeight = $0 }
-                ) {
-                    app.pane = .history
-                }
+    var body: some View {
+        let tint = palette.accentText.color
+        Canvas { context, size in
+            guard !values.isEmpty else { return }
+            let step = size.width / CGFloat(values.count)
+            let width = min(5, step * 0.72)
+            for (index, load) in values.enumerated() {
+                let height = size.height * min(100, max(0, load)) / 100
+                let x = step * (CGFloat(index) + 0.5) - width / 2
+                let track = CGRect(x: x, y: 0, width: width, height: size.height)
+                let bar = CGRect(x: x, y: size.height - height, width: width, height: height)
+                context.fill(Path(roundedRect: track, cornerRadius: width / 2), with: .color(tint.opacity(0.13)))
+                context.fill(Path(roundedRect: bar, cornerRadius: width / 2), with: .color(tint))
             }
         }
-        .filling()
+        .frame(height: 24)
+        .frame(maxWidth: 96)
+        .accessibilityLabel("CPU use by core")
+        .help("CPU use by core")
     }
 }
 
@@ -305,15 +400,17 @@ struct DashboardDisk: View {
 
     private var gauge: some View {
         let percent = min(100, max(0, volume?.usedPercent ?? 0))
-        let tint = Theme.load(percent)
-        let line: CGFloat = 12
+        let tint = percent < 60 ? palette.accentText.color : Theme.load(percent)
+        let diameter: CGFloat = 132
+        let line: CGFloat = 14
+        let step = (diameter - line) * .pi / 60
+        let ticks = StrokeStyle(lineWidth: line, dash: [step * 0.72, step * 0.28])
         return ZStack {
-            Circle().fill(tint.opacity(volume == nil ? 0 : 0.045))
-            Circle().strokeBorder(.quaternary, lineWidth: line)
+            Circle().inset(by: line / 2).stroke(.quaternary, style: ticks)
+                .rotationEffect(.degrees(-90))
             Circle().inset(by: line / 2)
                 .trim(from: 0, to: percent / 100)
-                .stroke(AngularGradient(colors: [tint.opacity(0.65), tint, tint], center: .center),
-                        style: StrokeStyle(lineWidth: line, lineCap: .round))
+                .stroke(AngularGradient(colors: [tint.opacity(0.55), tint, tint], center: .center), style: ticks)
                 .rotationEffect(.degrees(-90))
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.55), value: percent)
             VStack(spacing: DS.Space.xxs) {
@@ -325,7 +422,7 @@ struct DashboardDisk: View {
             }
             .frame(width: 94)
         }
-        .frame(width: 132, height: 132)
+        .frame(width: diameter, height: diameter)
     }
 }
 
@@ -371,6 +468,7 @@ private struct DashboardModuleTile: View {
                 }
                 .font(.caption)
             }
+            .dsCard()
             .overlay {
                 if state == .running {
                     RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous)
@@ -411,7 +509,7 @@ private struct DashboardFindsView: View {
     /// resizing the window never ranks again.
     let limit: Int
     let measured: (CGFloat) -> Void
-    @State private var ranked = OffMain<[Find]>([])
+    private var ranked: OffMain<[Find]> { app.rankedFinds }
 
     /// Where a find is, which pane found it and how old that scan is, apart
     /// from the Mac's own readings above, which are live.
@@ -422,12 +520,13 @@ private struct DashboardFindsView: View {
 
     var body: some View {
         let sources = Pane.dashboardFindPanes.compactMap { $0.descriptor.dashboardFinds?(app) }
+        let revisions = sources.map(\.revision)
         DSSection("Biggest finds") {
             if ranked.value.isEmpty {
                 DashboardEmpty(
                     symbol: "sparkle.magnifyingglass",
                     text: app.anyScanRunning ? "Scanning…"
-                        : ranked.working ? "Loading…"
+                        : !ranked.matches(revisions) ? "Loading…"
                         : Pane.dashboardFindPanes.allSatisfy { app.scannedAt(of: $0) == nil }
                             ? "Nothing scanned yet. Smart Scan looks for what could go."
                             : "Nothing to clean in what was scanned.")
@@ -442,8 +541,8 @@ private struct DashboardFindsView: View {
             }
         }
         .filling()
-        .task(id: sources.map(\.revision)) {
-            await ranked.update(count: sources.reduce(0) { $0 + $1.count }, inlineLimit: 0) {
+        .task(id: revisions) {
+            await ranked.update(count: sources.reduce(0) { $0 + $1.count }, inlineLimit: 0, key: revisions) {
                 Find.biggest(sources.flatMap { $0.finds() }, limit: DashboardView.listRowsMost)
             }
         }

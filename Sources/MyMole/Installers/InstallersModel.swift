@@ -12,7 +12,39 @@ import Observation
 final class InstallersModel {
     typealias Notice = TrashNotice
 
-    private(set) var files: [InstallerFile] = [] { didSet { dashboardRevision &+= 1 } }
+    /// Build once with the scan or saved result. Selection, menus and
+    /// sidebar updates all read the same snapshot.
+    private struct Index: Sendable {
+        let files: [InstallerFile]
+        var byPath: [String: InstallerFile] = [:]
+        var total: Int64 = 0
+        var incomplete = false
+
+        init(_ files: [InstallerFile]) {
+            self.files = files
+            byPath.reserveCapacity(files.count)
+            for file in files {
+                byPath[file.path] = file
+                total += file.bytes
+                if file.incomplete { incomplete = true }
+            }
+        }
+    }
+
+    let filtered = OffMain<InstallersView.Listed>(.init())
+    private var index = Index([]) {
+        didSet {
+            invalidateRows()
+            recount()
+            RetiredValue(oldValue).releaseLater()
+        }
+    }
+    var files: [InstallerFile] { index.files }
+    func file(at path: String) -> InstallerFile? { index.byPath[path] }
+    private func invalidateRows() {
+        dashboardRevision &+= 1
+        filtered.reset(to: .init())
+    }
     private(set) var dashboardRevision: UInt64 = 0
     private(set) var scanning = false
     private(set) var startedAt: Date?
@@ -27,13 +59,13 @@ final class InstallersModel {
     /// Ends the move before its next item. What already moved can be undone.
     func stopMove() { removal.stopMove() }
     var notice: Notice? { removal.notice }
-    var chosen = Set<String>()
+    var chosen = Set<String>() { didSet { recount() } }
     var selection = Set<String>()
     /// What the user keeps elsewhere: Deep Clean's keep list and the paths
     /// kept in Projects. Tests use lists of their own.
     var protections: UserProtections = .live { didSet { keep = SharedKeep(protections: protections) } }
     private(set) var keep = SharedKeep(protections: .live) {
-        didSet { if keep.kept != oldValue.kept { dashboardRevision &+= 1 } }
+        didSet { if keep.kept != oldValue.kept || keep.ownPaths != oldValue.ownPaths { invalidateRows() } }
     }
 
     private(set) var locations: [InstallerLocation]
@@ -69,7 +101,7 @@ final class InstallersModel {
         ChosenFolders.shared.release(path, for: .installers)
         UserDefaults.standard.set(Array(addedFolders.subtracting([path])).sorted(), forKey: Self.extraKey)
         locations.removeAll { $0.path == path }
-        files.removeAll { $0.path.hasPrefix(path + "/") }
+        index = Index(files.filter { !$0.path.hasPrefix(path + "/") })
         chosen = chosen.filter { !$0.hasPrefix(path + "/") }
         scan()
     }
@@ -103,7 +135,9 @@ final class InstallersModel {
         self.base = base
         self.logURL = logURL
         restoreJob = Task { [weak self] in
-            let saved = await Task.detached(priority: .userInitiated) { InstallerStore.load(for: locations, base: base) }.value
+            let saved = await Task.detached(priority: .userInitiated) {
+                InstallerStore.load(for: locations, base: base).map { (Index($0.files), $0.date) }
+            }.value
             await self?.restore(saved)
         }
         keepWatch = NotificationCenter.default.addObserver(forName: KeepChanges.name, object: nil, queue: .main) { [weak self] _ in
@@ -116,10 +150,10 @@ final class InstallersModel {
 
     /// Shows the saved result once read, unless a scan has started first:
     /// that scan's result, or its stop, decides what's shown.
-    private func restore(_ saved: InstallerStore.Saved?) async {
+    private func restore(_ saved: (Index, Date)?) async {
         guard let saved, !scannedThisLaunch, scannedAt == nil else { return }
-        files = saved.files
-        scannedAt = saved.date
+        index = saved.0
+        scannedAt = saved.1
         isStale = true
         await reloadKept()
     }
@@ -156,24 +190,24 @@ final class InstallersModel {
         let locations = locations
         scanJob = Task.detached(priority: PerformanceLevel.inEffect().priority(background: background)) { [weak self] in
             let found = await ScanBudget.shared.walk(background: background, progress: p) { InstallerFinder.list(in: locations, progress: p) }
-            await self?.finished(found, run: p)
+            await self?.finished(found.map { (Index($0.files), $0) }, run: p)
         }
     }
 
     func stop() { progress?.cancel() }
 
     /// Only a complete scan replaces the list and is saved.
-    private func finished(_ found: InstallerListing?, run: ScanProgress) async {
+    private func finished(_ result: (Index, InstallerListing)?, run: ScanProgress) async {
         guard run === progress else { return }
         scanning = false
         progress = nil
-        guard !run.isCancelled, let found else { return }
-        files = found.files
+        guard !run.isCancelled, let (snapshot, found) = result else { return }
+        index = snapshot
         scannedAt = .now
         isStale = false
         unreadableFolders = found.unreadable
-        chosen.formIntersection(Set(found.files.map(\.path)))
-        selection.formIntersection(Set(found.files.map(\.path)))
+        chosen = chosen.filter { index.byPath[$0] != nil }
+        selection = selection.filter { index.byPath[$0] != nil }
         await reloadKept()
         let locations = locations
         let base = base
@@ -186,9 +220,13 @@ final class InstallersModel {
 
     // MARK: Reading
 
-    var totalBytes: Int64 { files.reduce(0) { $0 + $1.bytes } }
+    var totalBytes: Int64 { index.total }
+    var hasIncomplete: Bool { index.incomplete }
     var chosenFiles: [InstallerFile] { files.filter { chosen.contains($0.path) } }
-    var chosenBytes: Int64 { chosenFiles.reduce(0) { $0 + $1.bytes } }
+    private(set) var chosenBytes: Int64 = 0
+    private func recount() {
+        chosenBytes = chosen.reduce(0) { $0 + (index.byPath[$1]?.bytes ?? 0) }
+    }
 
     // MARK: Choosing
 
@@ -286,7 +324,7 @@ final class InstallersModel {
         defer { startScanAfterTrash() }
         let moved = Set(outcome.moved.map(\.original.path))
         let gone = picked.filter { moved.contains($0.path) }
-        files.removeAll { moved.contains($0.path) }
+        index = Index(files.filter { !moved.contains($0.path) })
         chosen.subtract(picked.map(\.path))
         let record = CleanupRecord(
             source: CleanupSource.installers.rawValue, items: gone.count, bytes: gone.reduce(0) { $0 + $1.bytes }, failed: outcome.failed.count)
@@ -310,7 +348,7 @@ final class InstallersModel {
             let result = await removal.restoreFiles(run, path: \.path, bytes: \.bytes, logURL: logURL)
             trashing = false
             defer { startScanAfterTrash() }
-            files = (files + result.restored).sorted { $0.bytes != $1.bytes ? $0.bytes > $1.bytes : $0.path < $1.path }
+            index = Index((files + result.restored).sorted { $0.bytes != $1.bytes ? $0.bytes > $1.bytes : $0.path < $1.path })
             show(Notice(
                 text: result.failedCount == 0
                     ? String(localized: "Restored \(result.restored.count) installers")

@@ -109,7 +109,9 @@ final class AppModel {
     /// How often the Mac is read while no pane asks more often.
     static let monitorInterval: Duration = .seconds(60)
     /// Every cleanup MyMole ran.
-    var cleanups: [CleanupRecord] = []
+    let rankedFinds = OffMain<[Find]>([])
+    let cleanupHistory = CleanupHistory()
+    var cleanups: [CleanupRecord] { cleanupHistory.records ?? [] }
     /// Read once the folders are open: in the App Sandbox the probe folders
     /// are only reachable through the home folder's bookmark, so a probe
     /// before it is opened always reads as no access.
@@ -291,9 +293,15 @@ final class AppModel {
         startupVolume = last.value
     }
 
-    /// Publish capacity before waiting for the CPU and memory tiles.
+    /// Publish each reading as it arrives, even if a disk is slow.
     func refreshOverview() async {
-        await refreshStartupVolume()
+        guard !Task.isCancelled, !leaving else { return }
+        async let disk: Void = refreshStartupVolume()
+        await refreshOverviewMetrics()
+        await disk
+    }
+
+    private func refreshOverviewMetrics() async {
         guard !Task.isCancelled, !leaving else { return }
         await overviewReading.value(maxAge: Self.statusFreshFor)
         guard !Task.isCancelled, !leaving, let last = overviewReading.last, overview != last.value else { return }
@@ -590,7 +598,7 @@ final class AppModel {
     }
 
     func refreshHistory() async {
-        cleanups = await Task.detached(priority: .utility) { CleanupLog.load() }.value
+        await cleanupHistory.refresh()
     }
 
     /// Undo for a run whose items can still be put back, from the pane that

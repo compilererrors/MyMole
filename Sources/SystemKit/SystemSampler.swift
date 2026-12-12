@@ -157,9 +157,16 @@ public final class SystemSampler: Sendable {
     /// Blocks for the warm-up on the first call; run it off the main thread.
     public func sample(clock: @Sendable () -> Date = { Date() }) -> SystemSnapshot {
         state.withLock { s in
+            // The first hardware read can take much of the interval needed
+            // between counter samples. Do it inside that interval.
+            let initialHardware: SystemSnapshot.Hardware?
             if s.previous == nil {
                 s.previous = counters(at: clock())
-                pauseForBaseline()
+                let start = ContinuousClock.now
+                initialHardware = readers.hardware()
+                pauseForBaseline(elapsed: start.duration(to: .now))
+            } else {
+                initialHardware = nil
             }
             let now = counters(at: clock())
             // The time of this reading, not a second look at the clock.
@@ -169,7 +176,7 @@ public final class SystemSampler: Sendable {
             if let cached = s.hardware, hardwareAge >= 0, hardwareAge < Self.hardwareFor {
                 hardware = cached
             } else {
-                hardware = readers.hardware()
+                hardware = initialHardware ?? readers.hardware()
                 s.hardware = hardware
                 s.hardwareAt = at
             }
@@ -208,8 +215,9 @@ public final class SystemSampler: Sendable {
         }
     }
 
-    private func pauseForBaseline() {
-        if warmup > .zero { Thread.sleep(forTimeInterval: warmup / .seconds(1)) }
+    private func pauseForBaseline(elapsed: Duration = .zero) {
+        let remaining = warmup - elapsed
+        if remaining > .zero { Thread.sleep(forTimeInterval: remaining / .seconds(1)) }
     }
 
     private func cpuReading(from previous: [CoreTicks], to current: [CoreTicks], includeTopology: Bool) -> SystemSnapshot.CPU? {

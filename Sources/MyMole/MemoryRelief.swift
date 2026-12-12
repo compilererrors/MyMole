@@ -49,7 +49,16 @@ extension AppModel {
     /// isn't on screen. Nothing the user is looking at, has chosen, is
     /// moving or can still undo is touched.
     func relieveMemory(_ level: MemoryPressureWatch.Level) {
-        MemoryRelief.relieve(level, enabled: MemoryRelief.isOn(), storage: storage, projects: projects,
+        guard MemoryRelief.isOn() else { return }
+        if pane != .uninstall { apps.projected.reset(to: AppPresentation()) }
+        if pane != .clean { deepClean.filtered.reset(to: .init()) }
+        if pane != .systemClean { systemClean.filtered.reset(to: .init()) }
+        if pane != .installer { installers.filtered.reset(to: .init()) }
+        if pane != .duplicates {
+            duplicates.filtered.reset(to: .init())
+            similar.filtered.reset(to: .init())
+        }
+        MemoryRelief.relieve(level, enabled: true, storage: storage, projects: projects,
                              diskMapOnScreen: pane == .diskMap)
     }
 }

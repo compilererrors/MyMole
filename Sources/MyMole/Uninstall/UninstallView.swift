@@ -29,15 +29,14 @@ struct UninstallView: View {
     @State private var batch: BatchRequest?
     @State private var dropTargeted = false
     /// Apps running now, by path, for the "Open" mark.
-    @State private var runningPaths = Set<String>()
+    private var runningPaths: Set<String> { model.runningPaths }
     @AppStorage("uninstall.sort") private var sort: Sort = .size
     @AppStorage(Self.showMacOSKey) private var showMacOS = false
     /// A table instead of icons, to compare many apps and choose them with the keyboard.
     @AppStorage("uninstall.asList") private var asList = false
     @State private var tableSelection = Set<String>()
-    @State private var projected = OffMain<AppPresentation>(AppPresentation())
+    private var projected: OffMain<AppPresentation> { model.projected }
     @State private var pins = PinnedItems.shared
-    @State private var presentedFilter: FilterKey?
     /// Tall enough for the panel to repeat the toolbar's two searches.
     @State private var roomy = true
 
@@ -58,7 +57,7 @@ struct UninstallView: View {
         var title: String { self == .size ? String(localized: "Size") : String(localized: "Name") }
     }
 
-    private struct FilterKey: Equatable {
+    private struct FilterKey: Hashable {
         let revision: UInt64
         let running: Set<String>
         let asList: Bool
@@ -195,29 +194,27 @@ struct UninstallView: View {
         VStack(spacing: 0) {
             header(filtered)
             Divider()
+            // Keep the viewport, column headers and scroll view alive across
+            // initial loading, an empty search and the first matching rows.
             Group {
-                if model.apps.isEmpty && model.loading {
-                    DSLoading("Finding your apps…")
-                } else if filtered.isEmpty && presentedFilter != filterKey {
-                    DSLoading("Preparing the list…")
-                } else if filtered.isEmpty {
-                    if query.isEmpty, !model.unreadableFolders.isEmpty {
-                        DSIncompleteEmpty(what: String(localized: "Apps"), unreadable: model.unreadableFolders) { model.load() }
-                    } else if query.isEmpty {
-                        ContentUnavailableView(
-                            "No Apps Found", systemImage: "app.dashed", description: Text("Drop an app here to uninstall it."))
-                    } else {
-                        ContentUnavailableView.search(text: query)
-                    }
-                } else if asList && projected.value.rows.isEmpty {
-                    DSLoading("Preparing the list…")
-                } else if asList {
-                    appTable()
-                } else {
-                    appGrid(filtered)
-                }
+                if asList { appTable() }
+                else { appGrid(filtered) }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .dsEmptyOverlay(showing: filtered.isEmpty || (asList && projected.value.rows.isEmpty)) {
+                if model.apps.isEmpty && model.loading {
+                    DSLoading("Finding your apps…")
+                } else if !projected.matches(filterKey) {
+                    DSLoading("Preparing the list…")
+                } else if query.isEmpty, !model.unreadableFolders.isEmpty {
+                    DSIncompleteEmpty(what: String(localized: "Apps"), unreadable: model.unreadableFolders) { model.load() }
+                } else if query.isEmpty {
+                    ContentUnavailableView(
+                        "No Apps Found", systemImage: "app.dashed", description: Text("Drop an app here to uninstall it."))
+                } else {
+                    ContentUnavailableView.search(text: query)
+                }
+            }
         }
         .onGeometryChange(for: Bool.self) { [tall = Self.roomyHeight] in $0.size.height >= tall } action: { roomy = $0 }
         .overlay {
@@ -265,11 +262,10 @@ struct UninstallView: View {
             let key = filterKey
             let apps = model.apps
             let ownPath = apps.first(where: model.isSelf)?.path
-            await projected.update(count: apps.count, inlineLimit: 128) {
+            await projected.update(count: apps.count, inlineLimit: 64, key: key) {
                 AppPresentation(apps, query: key.query, sort: key.sort, showMacOS: key.showMacOS,
                                 asList: key.asList, running: key.running, ownPath: ownPath, pinned: key.pinned)
             }
-            if !Task.isCancelled { presentedFilter = key }
         }
         .sheet(item: $selected) { item in
             if model.isSelf(item), let selfRemoval {
@@ -420,7 +416,7 @@ struct UninstallView: View {
 
     private func readRunning() {
         let current = Set(NSWorkspace.shared.runningApplications.filter { !$0.isTerminated }.compactMap { $0.bundleURL?.standardizedFileURL.path })
-        if current != runningPaths { runningPaths = current }
+        if current != runningPaths { model.runningPaths = current }
     }
 
     private func cardHelp(_ app: AppBundle) -> String {

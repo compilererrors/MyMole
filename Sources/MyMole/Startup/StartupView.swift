@@ -72,7 +72,7 @@ struct StartupView: View {
             }
             DSControlField("Choose for removal", kind: .selfLabelled) {
                 Button("Choose Leftovers") { model.chooseLeftovers(in: listed) }
-                    .disabled(!listed.contains { $0.programMissing && model.isRemovable($0) })
+                    .disabled(!model.preview.isEmpty || !listed.contains { $0.programMissing && model.isRemovable($0) })
                     .help("Choose your own agents whose program is gone")
                     .fixedSize()
             }
@@ -121,7 +121,7 @@ struct StartupView: View {
         )
     }
 
-    private var jobs: [StartupItem] { model.items.filter { $0.plugin == nil } }
+    private var jobs: [StartupItem] { model.preview.isEmpty ? model.items.filter { $0.plugin == nil } : model.preview }
     private var plugins: [StartupItem] { model.items.filter { $0.plugin != nil } }
 
     private var shown: [StartupItem] {
@@ -139,22 +139,26 @@ struct StartupView: View {
             autosave: "startup.list",
             defaultSort: .kind,
             selection: $model.selection,
-            marks: model.chosen,
+            marks: model.preview.isEmpty ? model.chosen : nil,
             onToggleMark: { model.toggle($0) },
             onOpen: { FileActions.reveal($0) },
-            onMark: { model.choose($0) },
+            onMark: model.preview.isEmpty ? { model.choose($0) } : nil,
             onSetMarks: { paths, checked in
                 guard !model.trashing else { return }
                 if checked { model.choose(paths) } else { model.chosen.subtract(paths) }
             },
-            bulkChoicesEnabled: !model.trashing,
+            bulkChoicesEnabled: model.preview.isEmpty && !model.trashing,
             menu: { ids in menu(ids.compactMap { byID[$0] }) })
         .dsEmptyOverlay(showing: shown.isEmpty) {
             if !model.items.isEmpty, shown.isEmpty, !query.isEmpty {
                 ContentUnavailableView.search(text: query)
             } else if shown.isEmpty {
-                if model.loading || model.loadedAt == nil {
+                if model.loading || (model.loadedAt == nil && !model.stopped) {
                     DSLoading("Reading the launch folders…")
+                } else if model.loadedAt == nil {
+                    CenterCard(symbol: Pane.startup.symbol, title: "Search Stopped", subtitle: "Read the launch folders again") {
+                        Button("Reload") { model.load() }.primaryAction()
+                    }
                 } else if !model.unreadable.isEmpty {
                     DSIncompleteEmpty(what: String(localized: "Startup items"), unreadable: model.unreadable) { model.load() }
                 } else {

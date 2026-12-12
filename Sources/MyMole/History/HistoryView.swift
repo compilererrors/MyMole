@@ -2,9 +2,40 @@ import MyMoleDesign
 import StorageKit
 import SwiftUI
 
+/// Dashboard and History share the last complete read. A burst of
+/// requests during a read needs one follow-up, e.g. after Undo wrote the log.
+@MainActor @Observable final class CleanupHistory {
+    private(set) var records: [CleanupRecord]?
+    @ObservationIgnored private var worker: Task<Void, Never>?
+    @ObservationIgnored private var pending = false
+    private let read: @Sendable () -> [CleanupRecord]
+
+    init(read: @escaping @Sendable () -> [CleanupRecord] = { CleanupLog.load() }) {
+        self.read = read
+    }
+
+    func refresh() async {
+        guard !Task.isCancelled else { return }
+        if let worker {
+            pending = true
+            await worker.value
+            return
+        }
+        let job = Task { [read] in
+            repeat {
+                pending = false
+                let result = await Task.detached(priority: .userInitiated, operation: read).value
+                if !pending, records != result { records = result }
+            } while pending
+            worker = nil
+        }
+        worker = job
+        await job.value
+    }
+}
+
 struct HistoryView: View {
     let app: AppModel
-    @State private var loaded = false
 
     /// What the runs moved to the Trash or deleted, less what was put back.
     /// Not space won back: what sits in the Trash takes space until it's emptied.
@@ -15,7 +46,7 @@ struct HistoryView: View {
 
     var body: some View {
         Group {
-            if !loaded {
+            if app.cleanupHistory.records == nil {
                 DSLoading("Reading the history…")
             } else if app.cleanups.isEmpty {
                 CenterCard(symbol: "leaf", title: "No History Yet", subtitle: "Cleanups you run show up here.") {}
@@ -60,7 +91,7 @@ struct HistoryView: View {
                     }
                     Divider()
                     DSPage {
-                        DSSection("Runs", footer: "Undo puts back the last \(UndoLimit.runs) moves of each pane until you quit; after that, Finder's Put Back still works for what is in the Trash. Items moved to the Trash take space until it's emptied. History keeps only counts and sizes, never file names.") {
+                        DSSection("Runs", footer: "Undo puts back the last \(UndoLimit.runs) moves of each pane until you quit; after that, Finder's Put Back still works for what is in the Trash. Items moved to the Trash take space until it's emptied. History keeps only counts and sizes, never file names.", lazyRows: true) {
                             ForEach(app.cleanups) { row($0) }
                         }
                     }
@@ -74,9 +105,8 @@ struct HistoryView: View {
         }
         .task {
             await app.refreshHistory()
-            loaded = true
             if !Task.isCancelled, app.fullDiskAccess {
-                await app.trash.refresh()
+                app.trash.refreshSoon()
                 await app.trash.refreshOtherVolumes()
             }
         }

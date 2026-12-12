@@ -214,12 +214,14 @@ struct DuplicatesView: View {
         var rows: [FileRow] = []
     }
 
-    @State private var filtered = OffMain<Listed>(Listed())
+    private var filtered: OffMain<Listed> { model.filtered }
     private var listed: Listed { model.displayGroups.isEmpty ? Listed() : filtered.value }
     private var shown: [DuplicateGroup] { listed.groups }
 
-    private struct FilterKey: Equatable {
-        let groups: [DuplicateGroup]
+    private var filterKey: FilterKey { FilterKey(revision: model.groupsRevision, query: query) }
+
+    private struct FilterKey: Hashable {
+        let revision: UInt64
         let query: String
     }
 
@@ -244,10 +246,11 @@ struct DuplicatesView: View {
             onOpen: { ids in FileActions.reveal(pathsInGroups(ids)) },
             menu: { ids in FileActions.menu(pathsInGroups(ids), canOpen: false) },
             filePaths: pathsInGroups)
-        .task(id: FilterKey(groups: model.displayGroups, query: query)) {
+        .task(id: filterKey) {
+            let key = filterKey
             let (groups, query) = (model.displayGroups, query)
             let search = TextQuery(query)
-            await filtered.update(count: groups.count) {
+            await filtered.update(count: groups.count, inlineLimit: 0, key: key) {
                 Self.listed(search.isEmpty ? groups : groups.filter { g in
                     g.files.contains {
                         search.matches(texts: [$0.name, $0.path], facts: SearchQuery.facts(path: $0.path, size: g.length, modified: $0.modified, isFolder: false))
@@ -256,9 +259,10 @@ struct DuplicatesView: View {
             }
         }
         .dsEmptyOverlay(showing: shown.isEmpty || model.displayGroups.isEmpty) {
-            if !model.displayGroups.isEmpty, shown.isEmpty, filtered.settled, !filtered.working {
-                ContentUnavailableView.search(text: query)
-            } else if model.displayGroups.isEmpty {
+            if !model.displayGroups.isEmpty {
+                if filtered.matches(filterKey) { ContentUnavailableView.search(text: query) }
+                else { DSLoading("Preparing the list…") }
+            } else {
                 if model.scanning {
                     DSLoading("Searching for duplicates…")
                 } else if model.scannedAt != nil, !model.unreadable.isEmpty {

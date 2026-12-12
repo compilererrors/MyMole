@@ -11,8 +11,23 @@ import Observation
 final class DeepCleanModel {
     typealias Notice = TrashNotice
 
-    private(set) var candidates: [CleanCandidate] = [] { didSet { dashboardRevision &+= 1; inUseKnown = [:] } }
-    private(set) var dashboardRevision: UInt64 = 0
+    let filtered = OffMain<CandidateRows<CleanCandidate>>(.init())
+    private(set) var rowsRevision: UInt64 = 0
+
+    private func invalidateRows() {
+        rowsRevision &+= 1
+        filtered.reset(to: .init())
+    }
+
+    private(set) var candidates: [CleanCandidate] = [] {
+        didSet {
+            dashboardRevision &+= 1
+            inUseKnown = [:]
+            totalBytes = candidates.reduce(0) { $0 + $1.bytes }
+            recount()
+        }
+    }
+    private(set) var dashboardRevision: UInt64 = 0 { didSet { invalidateRows() } }
     private(set) var scanning = false
     private(set) var trashing: Bool {
         get { removal.isRunning }
@@ -23,7 +38,14 @@ final class DeepCleanModel {
     private(set) var scanFraction: Double?
     /// While the first scan runs and nothing is listed yet: what it has
     /// found so far, shown but not offered for choosing until it's complete.
-    private(set) var preview: [CleanCandidate] = []
+    private(set) var preview: [CleanCandidate] = [] {
+        didSet {
+            previewBytes = preview.reduce(0) { $0 + $1.bytes }
+            if !preview.isEmpty { rowsRevision &+= 1 }
+            else if !oldValue.isEmpty { invalidateRows() }
+        }
+    }
+    private(set) var previewBytes: Int64 = 0
     private(set) var scannedAt: Date?
     /// The list is the saved result of an earlier launch, or something
     /// changed since it was measured.
@@ -36,7 +58,9 @@ final class DeepCleanModel {
     func stopMove() { removal.stopMove() }
     var notice: Notice? { removal.notice }
     /// Current activity while visible; newly active caches lose their old choices.
-    private(set) var running: Set<String> = [] { didSet { inUseKnown = [:] } }
+    private(set) var running: Set<String> = [] {
+        didSet { if running != oldValue { inUseKnown = [:]; rowsRevision &+= 1 } }
+    }
     /// Whether each listed item is in use, worked out once for the apps and
     /// tools running now. The list asks for every row each time it is drawn,
     /// and an answer takes the rules of every tool.
@@ -70,7 +94,7 @@ final class DeepCleanModel {
     /// Set when the user's change to the list couldn't be saved: nothing is
     /// moved until it is, or the change is given up.
     var keepSaveError: Problem? { keepFile.saveError }
-    var chosen = Set<String>()
+    var chosen = Set<String>() { didSet { recount() } }
     var selection = Set<String>()
 
     let home: String
@@ -106,7 +130,9 @@ final class DeepCleanModel {
     /// Names of command-line tools running, nil when they can't be read.
     private let runningTools: @Sendable () -> Set<String>?
     @ObservationIgnored private var activityRevision: UInt64 = 0
-    private var tools: Set<String>? = [] { didSet { inUseKnown = [:] } }
+    private(set) var tools: Set<String>? = [] {
+        didSet { if tools != oldValue { inUseKnown = [:]; rowsRevision &+= 1 } }
+    }
     private var progress: ScanProgress?
     /// A move that can still be put back: what moved, the entries it
     /// took off the list, and what each freed, by where it was.
@@ -135,7 +161,7 @@ final class DeepCleanModel {
     /// running in the background, which the check for running apps can't
     /// see: it's left unticked, as a running app's is.
     nonisolated static let quietFor: TimeInterval = 10 * 60
-    private let quiet: TimeInterval
+    let quiet: TimeInterval
 
     init(
         home: String = Home.path, temporary: [String] = [], base: URL = CleanStore.defaultBase, keepURL: URL = CleanKeepList.defaultURL,
@@ -403,9 +429,13 @@ final class DeepCleanModel {
 
     // MARK: Reading
 
-    var totalBytes: Int64 { candidates.reduce(0) { $0 + $1.bytes } }
+    private(set) var totalBytes: Int64 = 0
     var chosenCandidates: [CleanCandidate] { candidates.filter { chosen.contains($0.path) } }
-    var chosenBytes: Int64 { chosenCandidates.reduce(0) { $0 + $1.bytes } }
+    private(set) var chosenBytes: Int64 = 0
+    private func recount() {
+        let paths = chosen
+        chosenBytes = paths.isEmpty ? 0 : candidates.reduce(0) { $0 + (paths.contains($1.path) ? $1.bytes : 0) }
+    }
 
     func bytes(_ category: CleanCategory) -> Int64 {
         candidates.filter { $0.category == category }.reduce(0) { $0 + $1.bytes }

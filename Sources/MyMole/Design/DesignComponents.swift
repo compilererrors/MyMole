@@ -427,8 +427,8 @@ extension View {
 package struct DSFilterField: View {
     @Environment(\.closeDialog) private var closeDialog
     /// "· 3 chosen hidden by the filter", so a choice the filter hides is never a surprise.
-    package static func hiddenNote(chosen: Set<String>, shown: Set<String>) -> String {
-        let hidden = chosen.subtracting(shown).count
+    package static func hiddenNote(chosen: Set<String>, shown: some Collection<String>) -> String {
+        let hidden = chosen.count { !shown.contains($0) }
         return hidden == 0 ? "" : String(localized: " · \(hidden) hidden by the filter")
     }
 

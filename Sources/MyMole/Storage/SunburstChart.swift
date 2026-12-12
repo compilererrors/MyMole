@@ -29,7 +29,7 @@ struct SunburstChart: View {
                     batch.draw(in: ctx, edge: palette.workspace.color)
                 }
                 .dsCrossfade(value: drawing)
-                center(g)
+                DiskChartCenter(radius: g.hole, current: model.current, total: currentSize, hovered: model.hovered)
             }
             .contentShape(Rectangle())
             .onContinuousHover { phase in
@@ -67,27 +67,6 @@ struct SunburstChart: View {
             ChartLayouts.didInstall()
         }
         .padding(16)
-    }
-
-    /// What's in the middle: the hovered segment, or the folder itself.
-    private func center(_ g: Geometry) -> some View {
-        let seg = model.hovered
-        let name = seg?.name ?? model.current?.name ?? ""
-        let size = seg?.size ?? currentSize
-        return VStack(spacing: 4) {
-            DSName(name, .heading, lines: 3)
-                .multilineTextAlignment(.center)
-            Metric(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
-            if seg == nil, let cur = model.current, cur.parent != nil {
-                Label("Back", systemImage: "arrow.uturn.backward")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            } else if case .folder(let f)? = seg {
-                Text("\(f.fileCount) files").font(.caption).foregroundStyle(.secondary)
-            }
-        }
-        .frame(width: g.hole * 1.6)
-        .allowsHitTesting(false)
     }
 
     /// Size of the current folder as charted (sums streamed parts mid-scan).
@@ -148,5 +127,70 @@ struct SunburstChart: View {
             if a < 0 { a += 2 * .pi }
             return Sunburst.hit(arcs, ring: ringIndex, angle: a)
         }
+    }
+}
+
+/// Both circular maps show the share of the open folder, even when the
+/// pointer is several levels deep. Keep the label inside the circle.
+struct DiskChartCenter: View {
+    @Environment(\.palette) private var palette
+    let radius: CGFloat
+    let current: Folder?
+    let total: Int64
+    let hovered: Segment?
+
+    static func fraction(bytes: Int64, total: Int64) -> Double? {
+        guard total > 0, bytes >= 0, bytes <= total else { return nil }
+        return Double(bytes) / Double(total)
+    }
+
+    static func percentLabel(_ share: Double) -> String {
+        let style = FloatingPointFormatStyle<Double>.Percent.percent.precision(.fractionLength(0...1))
+        if share > 0 && share < 0.001 { return "<" + 0.001.formatted(style) }
+        if share > 0.999 && share < 1 { return ">" + 0.999.formatted(style) }
+        return share.formatted(style)
+    }
+
+    var body: some View {
+        let size = hovered?.size ?? total
+        let share = hovered.flatMap { Self.fraction(bytes: $0.size, total: total) }
+        let compact = radius < 72
+        ZStack {
+            if let share {
+                Circle().inset(by: 4).stroke(palette.accentText.color.opacity(0.1), lineWidth: 3)
+                Circle().inset(by: 4).trim(from: 0, to: share)
+                    .stroke(palette.accentText.color, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+            }
+            VStack(spacing: compact ? DS.Space.xxs : DS.Space.xs) {
+                DSName(hovered?.name ?? current?.name ?? "", compact ? .metadata : .heading, lines: compact ? 1 : 2)
+                Text(ByteSize.format(size))
+                    .font(.system(size: min(28, max(13, radius * 0.29)), weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .minimumScaleFactor(0.65)
+                    .lineLimit(1)
+                if let share {
+                    let percent = Self.percentLabel(share)
+                    ViewThatFits(in: .horizontal) {
+                        if case .folder(let folder) = hovered {
+                            Text("\(percent) · \(folder.fileCount) files")
+                        }
+                        Text(verbatim: percent)
+                    }
+                    .foregroundStyle(palette.accentText.color)
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                    .lineLimit(1)
+                } else if hovered == nil, current?.parent != nil {
+                    Label("Back", systemImage: "arrow.uturn.backward")
+                        .font(.caption)
+                        .lineLimit(1)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .multilineTextAlignment(.center)
+            .frame(width: radius * 1.42)
+        }
+        .frame(width: radius * 2, height: radius * 2)
+        .allowsHitTesting(false)
     }
 }

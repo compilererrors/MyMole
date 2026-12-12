@@ -7,6 +7,19 @@ import Testing
 @testable import MyMole
 
 @Suite struct DashboardTests {
+    @MainActor @Test func readingsWrapInPairsAndKeepTheirHeightWhenTheSampleArrives() {
+        let cpu = SystemSnapshot.CPU(usage: 100, perCore: Array(repeating: 100, count: 32), load: nil)
+        let memory = SystemSnapshot.Memory(used: 32_000_000_000, total: 32_000_000_000, swapUsed: 0, swapTotal: 0, pressure: .warning)
+        func height(_ width: CGFloat, loaded: Bool) -> CGFloat {
+            let view = DashboardReadings(health: nil, cpu: loaded ? cpu : nil, memory: loaded ? memory : nil,
+                                         lastCleanup: nil, open: { _ in })
+            return NSHostingView(rootView: view.frame(width: width)).fittingSize.height
+        }
+        let wide = height(960, loaded: true)
+        #expect(wide > 0 && wide == height(960, loaded: false))
+        #expect(abs(height(480, loaded: true) - wide * 2) <= 1)
+    }
+
     @MainActor @Test func theDiskReadingDoesNotMoveTheControlsBelowIt() {
         let empty = NSHostingView(rootView: DashboardDisk(volume: nil))
         let disk = SystemSnapshot.Volume(name: String(repeating: "Volume ", count: 15), mount: "/",

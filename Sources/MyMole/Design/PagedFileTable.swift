@@ -17,6 +17,7 @@ package struct PagedFileTable: NSViewRepresentable {
     /// What the rows are filtered with; a change orders the table again.
     package var filterKey: AnyHashable
     package var keep: @Sendable (SpillTable.Row) -> Bool
+    package var sortRequest: FileSortRequest?
     @Binding package var selection: Set<String>
     /// Marked paths; nil hides the checkboxes.
     package var marks: Set<String>?
@@ -34,6 +35,7 @@ package struct PagedFileTable: NSViewRepresentable {
         autosave: String,
         filterKey: AnyHashable,
         keep: @escaping @Sendable (SpillTable.Row) -> Bool,
+        sortRequest: FileSortRequest? = nil,
         selection: Binding<Set<String>>,
         marks: Set<String>? = nil,
         onToggleMark: @escaping (SpillTable.Row) -> Void = { _ in },
@@ -48,6 +50,7 @@ package struct PagedFileTable: NSViewRepresentable {
         self.autosave = autosave
         self.filterKey = filterKey
         self.keep = keep
+        self.sortRequest = sortRequest
         _selection = selection
         self.marks = marks
         self.onToggleMark = onToggleMark
@@ -82,6 +85,8 @@ package struct PagedFileTable: NSViewRepresentable {
         }
         view.persistColumns(as: autosave + ".paged")
         if view.sortDescriptors.isEmpty { view.sortDescriptors = [NSSortDescriptor(key: FileColumn.size.rawValue, ascending: false)] }
+        context.coordinator.view = view
+        context.coordinator.applySortRequest()
         view.dataSource = context.coordinator
         view.delegate = context.coordinator
         view.target = context.coordinator
@@ -89,7 +94,6 @@ package struct PagedFileTable: NSViewRepresentable {
         let menu = NSMenu()
         menu.delegate = context.coordinator
         view.menu = menu
-        context.coordinator.view = view
         let scroll = NSScrollView()
         scroll.documentView = view
         scroll.hasVerticalScroller = true
@@ -105,7 +109,8 @@ package struct PagedFileTable: NSViewRepresentable {
         let changed = c.parent.table !== table || c.parent.filterKey != filterKey
         let marksChanged = c.parent.marks != marks
         c.parent = self
-        if changed { c.reorder() }
+        // Setting a new descriptor starts ordering via the delegate.
+        if !c.applySortRequest() && changed { c.reorder() }
         // The tick boxes are in the Name column, wherever the user has dragged it.
         if marksChanged, let view = c.view {
             let name = view.column(withIdentifier: NSUserInterfaceItemIdentifier(FileColumn.name.rawValue))
@@ -131,6 +136,24 @@ package struct PagedFileTable: NSViewRepresentable {
         package static let inlineSelection = 64
 
         package init(_ parent: PagedFileTable) { self.parent = parent }
+
+        private var lastSortRequest: UUID?
+
+        @discardableResult package func applySortRequest() -> Bool {
+            guard let request = parent.sortRequest, request.id != lastSortRequest, let view,
+                  let column = view.tableColumns.first(where: { $0.identifier.rawValue == request.column.rawValue }) else { return false }
+            lastSortRequest = request.id
+            if column.isHidden {
+                column.isHidden = false
+                view.fitFlexibleColumn(FileColumn.name.rawValue)
+                view.updateScrollableWidth()
+                view.columnsChanged()
+            }
+            let current = view.sortDescriptors.first
+            guard current?.key != request.column.rawValue || current?.ascending != request.ascending else { return false }
+            view.sortDescriptors = [NSSortDescriptor(key: request.column.rawValue, ascending: request.ascending)]
+            return true
+        }
 
         package var visibleRows: IndexSet {
             guard let view else { return [] }

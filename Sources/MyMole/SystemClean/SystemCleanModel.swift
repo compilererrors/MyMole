@@ -1,3 +1,4 @@
+import MyMoleDesign
 import Foundation
 import PrivilegedKit
 import StorageKit
@@ -10,7 +11,20 @@ import SwiftUI
 @MainActor
 @Observable
 final class SystemCleanModel {
-    private(set) var candidates: [SystemCandidate] = []
+    let filtered = OffMain<CandidateRows<SystemCandidate>>(.init())
+    private(set) var rowsRevision: UInt64 = 0
+
+    private func invalidateRows() {
+        rowsRevision &+= 1
+        filtered.reset(to: .init())
+    }
+
+    private(set) var candidates: [SystemCandidate] = [] {
+        didSet {
+            totalBytes = candidates.reduce(0) { $0 + $1.bytes }
+            invalidateRows()
+        }
+    }
     /// Places the last scan couldn't read.
     private(set) var unreadable: [String] = []
     /// What an earlier removal that stopped part-way left aside.
@@ -33,7 +47,9 @@ final class SystemCleanModel {
     func dismissProblems() { problems = [] }
     var chosen = Set<String>()
     var selection = Set<String>()
-    private(set) var keepFile: KeepListFile
+    private(set) var keepFile: KeepListFile {
+        didSet { if keepFile.list != oldValue.list { invalidateRows() } }
+    }
     var keep: CleanKeepList { keepFile.list }
     /// Set when the keep list couldn't be read: nothing is removed until it can.
     var keepError: Problem? { keepFile.readError }
@@ -80,7 +96,7 @@ final class SystemCleanModel {
         keepFile = KeepListFile(url: keepURL)
     }
 
-    var totalBytes: Int64 { candidates.reduce(0) { $0 + $1.bytes } }
+    private(set) var totalBytes: Int64 = 0
     var chosenCandidates: [SystemCandidate] { candidates.filter { chosen.contains($0.path) } }
     var chosenBytes: Int64 { chosenCandidates.reduce(0) { $0 + $1.bytes } }
 

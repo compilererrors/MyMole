@@ -77,10 +77,10 @@ extension AppModel {
                 storage.chooseFolder()
             }
         case .enclosingFolder:
-            let up = storage.current?.parent
+            let up = storage.tab == .browse ? storage.current?.parent : nil
             return AppCommand(
                 id: id, title: up.map { String(localized: "Back to \($0.name)") } ?? String(localized: "Enclosing Folder"), symbol: "chevron.backward", key: .upArrow,
-                blocker: pane != .diskMap ? String(localized: "Only in the Disk Map.") : up == nil ? String(localized: "This is the top of the map.") : nil
+                blocker: pane != .diskMap || storage.tab != .browse ? String(localized: "Only in the Disk Map.") : up == nil ? String(localized: "This is the top of the map.") : nil
             ) { [self] in storage.back() }
         case .settings:
             return AppCommand(id: id, title: String(localized: "Settings…"), symbol: "gearshape", key: ",", blocker: nil) { [self] in showWindow(on: .settings) }

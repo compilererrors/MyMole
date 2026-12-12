@@ -36,10 +36,19 @@ final class AppsModel {
         static let unavailable = SystemSide(base: "", isReady: { false }, remove: { _, _, _, _ in RemovalReport() })
     }
 
+    let projected = OffMain<AppPresentation>(AppPresentation())
+    var runningPaths = Set<String>()
+
     private(set) var apps: [AppBundle] = [] {
         didSet {
             appListRevision &+= 1
-            if Self.inventoryMetadata(oldValue) != Self.inventoryMetadata(apps) { inventoryRevision &+= 1 }
+            totalBytes = apps.reduce(0) { $0 + $1.bytes }
+            let metadata = Self.inventoryMetadata(apps)
+            if metadata != lastMetadata {
+                lastMetadata = metadata
+                inventoryRevision &+= 1
+                projected.reset(to: AppPresentation())
+            }
         }
     }
     /// Changes with every step of a listing, sizes included: what the grid draws from.
@@ -326,7 +335,8 @@ final class AppsModel {
         }
     }
 
-    private struct InventoryMetadata: Equatable, Sendable {
+    @ObservationIgnored private var lastMetadata: [InventoryMetadata: Int] = [:]
+    private struct InventoryMetadata: Hashable, Sendable {
         let path: String
         let name: String
         let id: String?
@@ -334,9 +344,16 @@ final class AppsModel {
         let store: Bool
     }
 
-    nonisolated private static func inventoryMetadata(_ apps: [AppBundle]) -> [InventoryMetadata] {
-        apps.map { InventoryMetadata(path: $0.path, name: $0.name, id: $0.bundleID, version: $0.version, store: $0.fromAppStore) }
-            .sorted { $0.path < $1.path }
+    /// Size updates reorder the list. Compare its contents without sorting it
+    /// on the main actor or dropping repeated entries.
+    nonisolated private static func inventoryMetadata(_ apps: [AppBundle]) -> [InventoryMetadata: Int] {
+        var result: [InventoryMetadata: Int] = [:]
+        result.reserveCapacity(apps.count)
+        for app in apps {
+            let item = InventoryMetadata(path: app.path, name: app.name, id: app.bundleID, version: app.version, store: app.fromAppStore)
+            result[item, default: 0] += 1
+        }
+        return result
     }
 
     func loadIfNeeded() {
@@ -418,7 +435,7 @@ final class AppsModel {
     /// Folders the last listing couldn't read: apps there aren't shown.
     private(set) var unreadableFolders: [String] = []
 
-    var totalBytes: Int64 { apps.reduce(0) { $0 + $1.bytes } }
+    private(set) var totalBytes: Int64 = 0
 
     // MARK: Uninstalling
 

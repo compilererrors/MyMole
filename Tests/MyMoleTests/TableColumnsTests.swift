@@ -71,6 +71,22 @@ import Testing
         #expect(source.reads == reads)
     }
 
+    @Test func sortingMenuReflectsTheHeaderAndOnlyOffersExistingColumns() throws {
+        let table = FileTableView()
+        for id in ["name", "size", "modified"] { table.addTableColumn(NSTableColumn(identifier: .init(id))) }
+        let source = Source()
+        table.dataSource = source
+        var request: FileSortRequest?
+        func menu() -> NSMenu { table.fileSortMenu { request = $0 } }
+        table.sortDescriptors = [NSSortDescriptor(key: "size", ascending: false)]
+        #expect(menu().items.filter { $0.state == .on }.map(\.title) == [String(localized: "Largest First")])
+        #expect(menu().item(withTitle: String(localized: "Most Files First")) == nil)
+        try invoke(String(localized: "Oldest First"), in: menu())
+        #expect(request?.column == .modified && request?.ascending == true)
+        table.sortDescriptors = [NSSortDescriptor(key: "name", ascending: true)]
+        #expect(menu().items.filter { $0.state == .on }.map(\.title) == [String(localized: "Name, A to Z")])
+    }
+
     @Test func buttonFindsOnlyItsOwnVisibleTableAndEmptyTablesKeepColumnAccess() throws {
         let root = NSView()
         let first = FileTableView(), second = FileTableView()
@@ -79,6 +95,8 @@ import Testing
         root.addSubview(first)
         root.addSubview(second)
         #expect(TableColumnsButton.table(in: root, scope: "synthetic.second") === second)
+        first.autosaveName = "synthetic.first.paged"
+        #expect(TableColumnsButton.table(in: root, scope: "synthetic.first") === first)
         first.isHidden = true
         #expect(TableColumnsButton.table(in: root, scope: "synthetic.first") == nil)
         #expect(TableColumnsButton.table(in: root, scope: "synthetic.missing") == nil)

@@ -16,10 +16,16 @@ final class StartupModel {
     typealias Notice = TrashNotice
 
     private(set) var items: [StartupItem] = []
+    /// A first, read-only list while plug-ins are being enumerated.
+    private(set) var preview: [StartupItem] = []
+    @ObservationIgnored var readPlugins: @Sendable (String, String, ScanProgress) -> StartupListing = {
+        Plugins.list(home: $0, root: $1, progress: $2)
+    }
     private(set) var unreadable: [String] = []
     /// Job lists that couldn't be read as one.
     private(set) var broken: [String] = []
     private(set) var loading = false
+    private(set) var stopped = false
     private(set) var loadedAt: Date?
     private let removal = TrashFlow<Run>()
     var moveStopping: Bool { removal.moveStopping }
@@ -78,27 +84,30 @@ final class StartupModel {
         guard !loading, !trashing else { return }
         liveRevision &+= 1
         loading = true
+        stopped = false
         let (home, root) = (home, root)
         let p = ScanProgress()
         progress = p
         job = Task {
-            let found = await Task.detached(priority: .userInitiated) {
-                let jobs = StartupItems.list(home: home, root: root)
-                let plugins = Plugins.list(home: home, root: root, progress: p)
-                return StartupListing(items: jobs.items + plugins.items, unreadable: jobs.unreadable + plugins.unreadable, broken: jobs.broken)
+            let jobs = await Task.detached(priority: .userInitiated) { StartupItems.list(home: home, root: root) }.value
+            if !p.isCancelled, loadedAt == nil { preview = jobs.items }
+            let plugins = await Task.detached(priority: .userInitiated) { [readPlugins] in
+                p.isCancelled ? StartupListing(items: []) : readPlugins(home, root, p)
             }.value
             progress = nil
+            preview = []
             // A stopped look keeps what was listed before.
             guard !p.isCancelled else {
+                stopped = true
                 loading = false
                 return
             }
-            items = found.items
-            unreadable = found.unreadable
-            broken = found.broken
+            items = jobs.items + plugins.items
+            unreadable = jobs.unreadable + plugins.unreadable
+            broken = jobs.broken
             loadedAt = .now
             loading = false
-            let paths = Set(found.items.map(\.path))
+            let paths = Set(items.map(\.path))
             chosen.formIntersection(paths)
             selection.formIntersection(paths)
             await reloadKept()

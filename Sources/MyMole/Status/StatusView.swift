@@ -58,22 +58,26 @@ struct StatusView: View {
                             Button("Customize Live Status…") { customizing = true }
                             Button("Show All Cards") { change { $0.showAll() } }
                         }
-                    } else if let snapshot = app.status {
+                    } else {
                         StatusGridView(cards: layout.visible, compactDensity: Density.current == .compact, editing: editingLayout, spacing: DS.Space.md) { card in
                                 StatusCard(card: card.id, editing: editingLayout, size: card.size,
                                            canResize: gridColumns > 1,
                                            drag: StatusCardDrag(card: card.id, session: dragSession),
                                            onResize: { size in change { $0.setSize(size, for: card.id) } },
                                            onMove: { offset in change { $0.move(card.id, by: offset, visibleOnly: true) } }) {
-                                    StatusTelemetry(card: card.id, snapshot: snapshot, history: app.statusHistory,
-                                                    trashBytes: app.trash.bytes, canEmptyTrash: app.trash.canEmpty,
-                                                    order: $order, action: perform) { target in
-                                        guard target.matches(StatusAppTarget.capture(target.pid)) else {
-                                            actionProblem = String(localized: "That app changed or already quit. Refresh the reading before trying again.")
-                                            return
+                                    if let snapshot = app.status {
+                                        StatusTelemetry(card: card.id, snapshot: snapshot, history: app.statusHistory,
+                                                        trashBytes: app.trash.bytes, canEmptyTrash: app.trash.canEmpty,
+                                                        order: $order, action: perform) { target in
+                                            guard target.matches(StatusAppTarget.capture(target.pid)) else {
+                                                actionProblem = String(localized: "That app changed or already quit. Refresh the reading before trying again.")
+                                                return
+                                            }
+                                            quitTarget = target
+                                            confirmingQuit = true
                                         }
-                                        quitTarget = target
-                                        confirmingQuit = true
+                                    } else {
+                                        StatusCardPlaceholder()
                                     }
                                 } actions: {
                                     cardActions(card)
@@ -100,8 +104,6 @@ struct StatusView: View {
                         }
                         .onGeometryChange(for: Int.self) { [spacing = DS.Space.md] proxy in StatusGrid.columnCount(width: proxy.size.width, spacing: spacing) } action: { gridColumns = $0 }
                         if editingLayout { endDropTarget }
-                    } else {
-                        DSLoading("Reading your Mac's status…").padding(DS.Space.xl * 2)
                     }
                 }
             }
@@ -322,7 +324,11 @@ struct StatusOverviewStrip: View {
                 }.font(.caption.monospacedDigit())
                     .help(healthSummary ?? "")
             }
-            DSCapsule("Live, every 2 s", tint: palette.accentText.color, live: true)
+            if date == nil {
+                DSCapsule("Reading your Mac's status…", tint: palette.accentText.color, live: true)
+            } else {
+                DSCapsule("Live, every 2 s", tint: palette.accentText.color, live: true)
+            }
             if let date {
                 Text("Read at \(date.formatted(date: .omitted, time: .standard))")
                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
@@ -341,4 +347,21 @@ extension PaneDescriptor {
         refresh: { app, _ in (String(localized: "Refresh"), nil, { @MainActor in Task { await app.refreshStatus(maxAge: 0) } }) },
         view: { AnyView(StatusView(app: $0)) }
     )
+}
+
+/// The real card owns its frame and title from the first layout. Keep the
+/// empty body quiet while the single activity indicator runs in the header.
+struct StatusCardPlaceholder: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: DS.Space.md) {
+            RoundedRectangle(cornerRadius: DS.Radius.control)
+                .frame(width: 92, height: 24)
+            Capsule().frame(height: 6)
+            Capsule().frame(maxWidth: 148).frame(height: 6)
+        }
+        .foregroundStyle(.quaternary)
+        .padding(.top, DS.Space.sm)
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
+    }
 }

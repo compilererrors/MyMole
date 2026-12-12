@@ -14,6 +14,7 @@ struct StorageView: View {
     /// Opens another pane, where a place in System Data can be cleaned.
     var open: (Pane) -> Void = { _ in }
     @State private var places = PlacesModel()
+    @State private var fileFilters = LargeFilesView.Filters()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -28,7 +29,7 @@ struct StorageView: View {
             Group {
                 switch model.tab {
                 case .browse: browse
-                case .largeFiles: LargeFilesView(model: model)
+                case .largeFiles: LargeFilesView(model: model, filters: $fileFilters)
                 case .changes: ChangesView(model: model)
                 case .skipped: SkippedView(model: model)
                 }
@@ -55,6 +56,7 @@ struct StorageView: View {
                 model.scan(path: model.mapsOnOpen)
             }
         }
+        .onChange(of: model.rootPath) { fileFilters = .init() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didMountNotification)) { _ in places.refresh() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didUnmountNotification)) { _ in places.refresh() }
     }
@@ -82,25 +84,27 @@ struct StorageView: View {
             (.changes, String(localized: "Changes")),
         ] + (model.denied.isEmpty ? [] : [(.skipped, String(localized: "Skipped (\(model.denied.count))"))]))
         if model.tab == .browse {
-            PaneTool.menu("disk-map.chart", "\(model.chart.title)", symbol: model.chart.symbol, help: "How to draw the disk map") {
-                Picker("View", selection: $model.chart) {
-                    ForEach(StorageModel.Chart.allCases) { c in
-                        Label {
-                            Text(c.title)
-                            Text(c.detail)
-                        } icon: {
-                            Image(systemName: c.symbol)
-                        }
-                        .tag(c)
-                    }
-                }
-                .pickerStyle(.inline)
-            }
             PaneTool.toggle("disk-map.hide-chart", "Hide Chart", symbol: "sidebar.leading",
                             help: chartHidden ? "Show the chart beside the list" : "Hide the chart and give the list the whole pane",
                             isOn: $chartHidden)
-            PaneTool.toggle("disk-map.kind-colors", "Color by Kind", symbol: "paintpalette",
-                            help: "Color by file kind instead of by folder", isOn: $model.colorByKind)
+            if !chartHidden {
+                PaneTool.menu("disk-map.chart", "\(model.chart.title)", symbol: model.chart.symbol, help: "How to draw the disk map") {
+                    Picker("View", selection: $model.chart) {
+                        ForEach(StorageModel.Chart.allCases) { c in
+                            Label {
+                                Text(c.title)
+                                Text(c.detail)
+                            } icon: {
+                                Image(systemName: c.symbol)
+                            }
+                            .tag(c)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                }
+                PaneTool.toggle("disk-map.kind-colors", "Color by Kind", symbol: "paintpalette",
+                                help: "Color by file kind instead of by folder", isOn: $model.colorByKind)
+            }
         }
         if model.scanning {
             PaneTool.button("disk-map.stop", "Stop Scan", symbol: "stop.fill", help: "Stop scanning") { model.cancelScan() }
@@ -292,44 +296,27 @@ struct PathBar: View {
 
     var body: some View {
         HStack(spacing: DS.Space.sm) {
-            Button(action: model.back) {
-                Label("Back", systemImage: "chevron.backward")
-                    .labelStyle(.titleAndIcon).fixedSize()
-            }
-            .disabled(model.current?.parent == nil)
-            .help(model.current?.parent.map { String(localized: "Back to \($0.name) (⌘↑)") } ?? String(localized: "You're at the top"))
-            ScrollViewReader { proxy in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 4) {
-                        let lineage = model.lineage
-                        ForEach(Array(lineage.enumerated()), id: \.offset) { i, f in
-                            if i > 0 {
-                                Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
-                            }
-                            let last = i == lineage.count - 1
-                            Group {
-                                if last { segment(f, first: i == 0, current: true) }
-                                else { Button { model.open(f) } label: { segment(f, first: i == 0, current: false) } }
-                            }
-                            .buttonStyle(.plain)
-                            .contextMenu { FileMenuItems(paths: [f.path], canOpen: false) }
-                            .help(f.path)
-                            .id(i)
-                        }
-                    }
-                }
-                .accessibilityIdentifier("diskMap.breadcrumbs")
-                .onChange(of: model.lineage.count) { _, n in
-                    if n > 1 { proxy.scrollTo(n - 1, anchor: .trailing) }
+            if model.tab == .browse {
+                breadcrumbs
+            } else {
+                // These sections describe the entire scan, even when Browse
+                // is several folders deep. Don't offer unrelated navigation.
+                Image(systemName: "internaldrive").foregroundStyle(.secondary)
+                DSPath(model.rootPath, .body, lines: 1)
+                    .help(model.rootPath)
+                    .contextMenu { FileMenuItems(paths: [model.rootPath], canOpen: false) }
+                Spacer(minLength: DS.Space.sm)
+                if model.tab == .largeFiles {
+                    DSText("Every file of 1 MB or more from the current scan", .metadata)
                 }
             }
-            if model.scanning && !model.awaitingChart {
+            if model.scanning && (model.tab != .browse || !model.awaitingChart) {
                 HStack(spacing: DS.Space.sm) {
                     PulseDot().accessibilityHidden(true)
                     Text("Scanning…").font(.callout).foregroundStyle(.secondary)
                 }
                 .fixedSize()
-            } else if let space = model.diskSpace, let root = model.root, !model.scanning {
+            } else if model.tab == .browse, let space = model.diskSpace, let root = model.root, !model.scanning {
                 OutsideTheMap(space: space, mapped: root.size, showDetails: model.loadDiskSnapshots) { model.showSystemData = true }
                     .fixedSize()
             }
@@ -338,6 +325,40 @@ struct PathBar: View {
         .frame(minHeight: 40)
         .background(.bar)
         .overlay(alignment: .bottom) { Divider() }
+    }
+
+    @ViewBuilder private var breadcrumbs: some View {
+        Button(action: model.back) {
+            Label("Back", systemImage: "chevron.backward")
+                .labelStyle(.titleAndIcon).fixedSize()
+        }
+        .disabled(model.current?.parent == nil)
+        .help(model.current?.parent.map { String(localized: "Back to \($0.name) (⌘↑)") } ?? String(localized: "You're at the top"))
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    let lineage = model.lineage
+                    ForEach(Array(lineage.enumerated()), id: \.offset) { i, f in
+                        if i > 0 {
+                            Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
+                        }
+                        let last = i == lineage.count - 1
+                        Group {
+                            if last { segment(f, first: i == 0, current: true) }
+                            else { Button { model.open(f) } label: { segment(f, first: i == 0, current: false) } }
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu { FileMenuItems(paths: [f.path], canOpen: false) }
+                        .help(f.path)
+                        .id(i)
+                    }
+                }
+            }
+            .accessibilityIdentifier("diskMap.breadcrumbs")
+            .onChange(of: model.lineage.count) { _, n in
+                if n > 1 { proxy.scrollTo(n - 1, anchor: .trailing) }
+            }
+        }
     }
 
     private func segment(_ folder: Folder, first: Bool, current: Bool) -> some View {

@@ -305,16 +305,21 @@ final class MainToolbar: NSObject, NSToolbarDelegate, NSMenuDelegate {
         if toolbar.centeredItemIdentifiers != centred { toolbar.centeredItemIdentifiers = centred }
         let current = toolbar.items.map(\.itemIdentifier).filter { $0.rawValue.hasPrefix("tool.") }
         if current != wanted {
-            for index in toolbar.items.indices.reversed() where toolbar.items[index].itemIdentifier.rawValue.hasPrefix("tool.") {
-                shown[toolbar.items[index].itemIdentifier] = nil
-                toolbar.removeItem(at: index)
-            }
-            for id in items.keys where id.rawValue.hasPrefix("tool.") && !wanted.contains(id) {
-                items[id] = nil
-                shown[id] = nil
-            }
-            for id in wanted where !toolbar.items.contains(where: { $0.itemIdentifier == id }) {
-                toolbar.insertItem(withItemIdentifier: id, at: toolbar.items.count)
+            // Contextual tools come and go around a live segmented control.
+            // Keep the control, its focus and the other unchanged items in place.
+            let start = toolbar.items.count - current.count
+            for change in wanted.difference(from: current) {
+                switch change {
+                case let .remove(offset, id, _):
+                    if let menu = (items[id] as? NSMenuToolbarItem)?.menu {
+                        menuOwners[ObjectIdentifier(menu)] = nil
+                    }
+                    toolbar.removeItem(at: start + offset)
+                    items[id] = nil
+                    shown[id] = nil
+                case let .insert(offset, id, _):
+                    toolbar.insertItem(withItemIdentifier: id, at: start + offset)
+                }
             }
         }
         for tool in chrome.tools { update(Self.identifier(tool), with: tool) }
@@ -336,7 +341,14 @@ final class MainToolbar: NSObject, NSToolbarDelegate, NSMenuDelegate {
         case .menu, .button: break
         }
         let now = Shown(title: tool.title, symbol: tool.symbol, help: tool.help, enabled: tool.enabled, state: state, titles: titles)
-        guard shown[id] != now else { return }
+        // AppKit can reset selection while inserting an item or adapting
+        // the toolbar. Compare the actual control as well as our last render.
+        if shown[id] == now {
+            if let group = item as? NSToolbarItemGroup, tool.isChoice, group.selectedIndex != state {
+                group.selectedIndex = state
+            }
+            return
+        }
         let before = shown[id]
         shown[id] = now
         item.label = tool.title
@@ -352,18 +364,20 @@ final class MainToolbar: NSObject, NSToolbarDelegate, NSMenuDelegate {
                 group.subitems.first?.label = tool.title
                 group.setSelected(isOn, at: 0)
             case .choice(let t, let selected, _):
-                if before?.titles != t {
-                    // Another set of choices on the same place: a fresh control.
+                if let before, before.titles != t {
+                    // Only replace an existing group. A new group already has
+                    // these titles and needs its initial selection immediately.
                     items[id] = nil
                     shown[id] = nil
                     if let index = toolbar.items.firstIndex(where: { $0.itemIdentifier == id }) {
                         toolbar.removeItem(at: index)
                         toolbar.insertItem(withItemIdentifier: id, at: index)
-                        update(id, with: tool)
+                        titleFit = nil
                     }
                     return
                 }
                 group.selectedIndex = selected
+                if t.indices.contains(selected) { group.toolTip = "\(tool.help) · \(t[selected])" }
             default: break
             }
         }
@@ -471,6 +485,7 @@ final class MainToolbar: NSObject, NSToolbarDelegate, NSMenuDelegate {
             let group = NSToolbarItemGroup(itemIdentifier: id, titles: titles, selectionMode: .selectOne, labels: titles,
                                            target: self, action: #selector(runTool(_:)))
             group.controlRepresentation = .expanded
+            group.visibilityPriority = .high
             item = group
         case .menu(let primary, _):
             let menuItem = NSMenuToolbarItem(itemIdentifier: id)

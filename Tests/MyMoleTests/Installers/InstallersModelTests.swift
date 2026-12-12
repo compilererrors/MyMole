@@ -36,6 +36,35 @@ import Testing
 
     }
 
+    @Test func selectionReusesRowsAndKeepAndScanInvalidateThem() async throws {
+        let box = try Box()
+        let path = try box.file("Sample.pkg")
+        try box.file("Second.dmg")
+        let model = box.model()
+        model.scan()
+        await model.scanJob?.value
+        let revision = model.dashboardRevision
+        let (files, keep) = (model.files, model.keep)
+        await model.filtered.update(count: files.count, inlineLimit: 0, key: revision) {
+            InstallersView.listed(files, query: "Sample", keep: keep)
+        }
+        #expect(model.filtered.value.paths == [path])
+        #expect(model.filtered.value.rows.first?.canChoose == true)
+        model.toggle(path)
+        #expect(model.filtered.matches(revision))
+        #expect(model.chosenBytes == model.file(at: path)?.bytes)
+        #expect(model.totalBytes == files.reduce(0) { $0 + $1.bytes })
+        model.keepAlways([path])
+        #expect(!model.filtered.settled && model.chosenBytes == 0)
+        let kept = InstallersView.listed(files, query: "Sample", keep: model.keep)
+        #expect(kept.rows.first?.canChoose == false)
+        await model.filtered.update(count: 1, key: model.dashboardRevision) { kept }
+        try box.file("New.pkg")
+        model.scan()
+        await model.scanJob?.value
+        #expect(!model.filtered.settled && model.files.count == 3)
+    }
+
     @Test func aScanAskedForDuringAMoveWaitsForIt() async throws {
         let box = try Box()
         let go = try box.file("Go.pkg")
