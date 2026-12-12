@@ -1,10 +1,22 @@
 import MyMoleDesign
-import Foundation
+import AppKit
+import SwiftUI
+import SystemKit
 import Testing
 
 @testable import MyMole
 
 @Suite struct DashboardTests {
+    @MainActor @Test func theDiskReadingDoesNotMoveTheControlsBelowIt() {
+        let empty = NSHostingView(rootView: DashboardDisk(volume: nil))
+        let disk = SystemSnapshot.Volume(name: String(repeating: "Volume ", count: 15), mount: "/",
+                                         total: 1_000_000_000_000, available: 123_000_000_000, isInternal: true)
+        let full = NSHostingView(rootView: DashboardDisk(volume: disk))
+        #expect(empty.fittingSize.height > 0)
+        #expect(empty.fittingSize.height == full.fittingSize.height)
+        #expect(full.fittingSize.width < 500)
+    }
+
     @Test func tilesFillEveryRowAsEvenlyAsCanBe() {
         func rows(_ count: Int, _ width: CGFloat) -> [Int] { DSTiles.rows(count: count, width: width, minimum: 230, spacing: 15) }
         // Four fit in 1200: seven are four and three, six are three and three.

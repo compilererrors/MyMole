@@ -121,8 +121,68 @@ import Testing
         model.mark([Marked(path: gone.path, name: gone.name, size: gone.size, isFolder: false)])
         model.trashMarked()
         await model.trashJob?.value
-        #expect(model.spillRemoved == [gone.path])
+        #expect(model.movedSinceIndex == [gone.path])
         #expect(!model.spillKeep(gone) && model.largeFilesSpill === spill)
+        let duringMove = model.spillKeep
+        await model.undoTrash()?.value
+        #expect(model.spillKeep(gone) && model.largeFilesSpill === spill)
+        #expect(!duringMove(gone))
+    }
+
+    @Test func aPartialUndoReturnsOnlyRestoredFilesAndFolderContentsToTheList() async throws {
+        let box = try Box(files: 4)
+        let model = box.model()
+        model.largeResultBudget = { nil }
+        model.scan(path: box.home)
+        await model.scanJob?.value
+        let original = model.largeFiles
+        let folder = try #require(model.root?.find(path: box.home + "/f0"))
+        let file = try #require(original.first { $0.folder == box.home + "/f1" })
+        let first = model.largeFilesRevision
+        model.mark([Marked(path: folder.path, name: folder.name, size: folder.size, isFolder: true), file.marked])
+        model.trashMarked()
+        await model.trashJob?.value
+        #expect(model.largeFiles.count == 2 && model.largeFilesRevision != first)
+        #expect(model.isRemoved(folder.path + "/big.bin"))
+        #expect(!model.isRemoved(folder.path + "-extra/big.bin"))
+        let replacement = URL(fileURLWithPath: file.path)
+        try Data([42]).write(to: replacement, options: .withoutOverwriting)
+        await model.undoTrash()?.value
+        #expect(model.canUndo && model.movedSinceIndex == [file.path])
+        #expect(model.largeFiles == original.filter { $0.path != file.path })
+        #expect(!model.isRemoved(folder.path + "/big.bin"))
+        #expect(try Data(contentsOf: replacement) == Data([42]))
+        try FileManager.default.moveItem(at: replacement, to: box.root.appending(path: "replacement.bin"))
+        await model.undoTrash()?.value
+        #expect(!model.canUndo && model.movedSinceIndex.isEmpty)
+        #expect(model.largeFiles == original)
+        #expect(model.root?.fileCount == 4)
+    }
+
+    @Test func aSpilledChoiceBelongsToOnePresentationAndCannotReplaceNewerChoices() async throws {
+        let box = try Box()
+        let model = box.model()
+        let rows = (0..<3_000).map { i in
+            SpillTable.Row(path: "/synthetic/data/item-\(i)", size: 2_000_000, modified: .distantPast, kind: .other)
+        }
+        let table = try SpillTable(writing: rows, in: box.root.appending(path: "spill"))
+        let order: [UInt32] = [512, 3, 1040]
+        let previous = model.chooseSpilled(table, order: order, paths: nil, replacing: nil) { true }
+        let other = Marked(path: "/synthetic/other", name: "other", size: 42, isFolder: false)
+        model.mark([other])
+        await previous.value
+        #expect(model.markedPaths == [other.path])
+        await model.chooseSpilled(table, order: order, paths: nil, replacing: nil) { false }.value
+        #expect(model.markedPaths == [other.path])
+        await model.chooseSpilled(table, order: order, paths: [rows[3].path, rows[5].path], replacing: nil) { true }.value
+        #expect(model.markedPaths == [other.path, rows[3].path])
+        #expect(model.markedBytes == 2_000_042)
+        await model.chooseSpilled(table, order: [0, 4000], paths: nil, replacing: nil) { true }.value
+        #expect(model.markedPaths == [other.path, rows[3].path])
+        #expect(model.notice != nil)
+        let first = model.chooseSpilled(table, order: nil, paths: nil, replacing: nil) { true }
+        await model.chooseSpilled(table, order: order, paths: nil, replacing: first) { true }.value
+        #expect(model.markedPaths == [other.path, rows[3].path, rows[512].path, rows[1040].path])
     }
 
     @Test func thePagedTableOrdersFromDiskAndKeepsTheSelection() async throws {
@@ -177,13 +237,16 @@ import Testing
             }, in: box.root.appending(path: "spill-\(name)"))
         }
         let old = try table("old", count: 50)
-        let new = try table("new", count: PagedFileTable.Coordinator.inlineSelection + 500)
+        let new = try table("new", count: 2_500)
+        var menuPaths: [String] = []
+        var failed = false
         var selection: Set<String> = []
         var ordered: [UInt32] = []
         func paged(_ spill: SpillTable, key: Int) -> PagedFileTable {
             PagedFileTable(
                 table: spill, columns: [.name, .size], autosave: "test.paged.\(UUID().uuidString)", filterKey: AnyHashable(key), keep: { _ in true },
-                selection: Binding(get: { selection }, set: { selection = $0 }), onOrdered: { ordered = $0 })
+                selection: Binding(get: { selection }, set: { selection = $0 }),
+                menu: { menuPaths = $0; return [] }, onOrdered: { ordered = $0 }, onReadFailure: { failed = true })
         }
         let coordinator = paged(old, key: 1).makeCoordinator()
         let view = NSTableView()
@@ -210,9 +273,16 @@ import Testing
         for _ in 0..<500 where selection.count != new.count { try await Task.sleep(for: .milliseconds(5)) }
         #expect(selection.count == new.count)
         #expect(selection.contains("/synthetic/new/file-0.bin"))
+        let pages = new.hotPages
+        coordinator.menuNeedsUpdate(NSMenu())
+        #expect(Set(menuPaths) == selection && new.hotPages == pages)
         // A few rows are read at once.
         view.selectRowIndexes([0, 2], byExtendingSelection: false)
         #expect(selection.count == 2)
+        new.remove()
+        coordinator.reorder()
+        for _ in 0..<500 where !failed { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(failed && selection.isEmpty && coordinator.order.isEmpty)
     }
 
     @Test func aChosenMapIsNeverLetGo() async throws {

@@ -37,6 +37,38 @@ import StorageKit
         #expect(Set(filtered.map(Int.init)) == Set(expected))
     }
 
+    @Test func orderingFindsVisibleSelectionsWithoutRereadingPages() throws {
+        let box = try Sandbox()
+        let input = rows(12_000)
+        let table = try SpillTable(writing: input, in: box.url)
+        let chosen = Set(input.enumerated().filter { $0.offset.isMultiple(of: 3) }.map { $0.element.path })
+        let result = try #require(table.ordering(by: .size, ascending: false, selected: chosen, keep: { $0.size > 30_000 }))
+        let expected = input.filter { $0.size > 30_000 }.sorted { $0.size > $1.size }
+        #expect(result.order.map { input[Int($0)] } == expected)
+        #expect(result.paths == input.filter { $0.size > 30_000 && chosen.contains($0.path) }.map(\.path))
+        #expect(result.selection == IndexSet(expected.indices.filter { chosen.contains(expected[$0].path) }))
+        #expect(table.hotPages == 0)
+        var calls = 0
+        let pages = (input.count + SpillTable.pageRows - 1) / SpillTable.pageRows
+        let stopped = table.ordered(by: .size, ascending: false, stop: { calls += 1; return calls > pages + 1 })
+        #expect(stopped == nil)
+        table.remove()
+        #expect(table.ordered(by: .size, ascending: false) == nil)
+    }
+
+    @Test(arguments: ["strings", "records"]) func validLookingSubstitutionsCannotRedirectAChoice(file: String) throws {
+        let box = try Sandbox()
+        let table = try SpillTable(writing: rows(600), in: box.url)
+        let handle = try FileHandle(forWritingTo: table.folder.appending(path: file))
+        defer { try? handle.close() }
+        try handle.seek(toOffset: file == "strings" ? 1 : 29)
+        try handle.write(contentsOf: Data([file == "strings" ? 97 : 1]))
+        #expect(table.row(at: 0) == nil)
+        #expect(table.ordered(by: .name, ascending: true) == nil)
+        #expect(!table.visitRows([511, 0], stop: { false }) { _ in Issue.record("Damaged page was read") })
+        #expect(table.row(at: 511) != nil)
+    }
+
     @Test func onlyAFewPagesStayInMemory() throws {
         let box = try Sandbox()
         let table = try SpillTable(writing: rows(20_000), in: box.url, hotBytes: 2 * SpillTable.pageRows * 160)

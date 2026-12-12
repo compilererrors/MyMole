@@ -108,6 +108,7 @@ import Testing
         m.rescan()
         // Straight away, and for as long as it runs, the earlier map stays.
         #expect(m.scanning && m.refreshing && !m.showingLive)
+        #expect(!m.awaitingChart)
         #expect(m.root === before && m.current?.path == box.mapped + "/Projects/App")
         try await settle(m)
         #expect(!m.refreshing && m.root !== before)

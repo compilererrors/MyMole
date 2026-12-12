@@ -68,6 +68,20 @@ package struct PulseDot: View {
     }
 }
 
+/// An indeterminate sweep through a disk map's rings. The surrounding
+/// view supplies the label and any actual counts.
+package struct PulseRings: View {
+    @Environment(\.palette) private var palette
+
+    package init() {}
+
+    package var body: some View {
+        LayerAnimation(kind: .rings, tint: palette.accentText.ns)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
 /// The glow of `pulsing`, in the theme's accent unless told otherwise.
 private struct PulseGlow: View {
     let tint: Color?
@@ -112,7 +126,7 @@ package struct DSLoading: View {
 
 private struct LayerAnimation: NSViewRepresentable {
     enum Kind: Equatable {
-        case dot, sweep
+        case dot, sweep, rings
         case glow(CGFloat)
     }
 
@@ -149,6 +163,17 @@ private final class PulseLayerView: NSView {
         case .sweep:
             layer?.masksToBounds = true
             layer?.addSublayer(shine)
+        case .rings:
+            let mask = CAShapeLayer()
+            mask.fillColor = nil
+            mask.strokeColor = NSColor.black.cgColor
+            mask.lineCap = .round
+            core.mask = mask
+            shine.type = .conic
+            shine.startPoint = CGPoint(x: 0.5, y: 0.5)
+            shine.endPoint = CGPoint(x: 0.5, y: 0)
+            core.addSublayer(shine)
+            layer?.addSublayer(core)
         case .glow:
             layer?.addSublayer(core)
         }
@@ -181,6 +206,28 @@ private final class PulseLayerView: NSView {
         case .sweep:
             let w = max(40, b.width * 0.3)
             shine.frame = CGRect(x: -w, y: 0, width: w, height: b.height)
+        case .rings:
+            // Only the light moves. Rebuild the stationary mask on resize.
+            let side = min(b.width, b.height)
+            core.frame = CGRect(x: b.midX - side / 2, y: b.midY - side / 2, width: side, height: side)
+            shine.frame = core.bounds
+            if let mask = core.mask as? CAShapeLayer {
+                mask.frame = core.bounds
+                mask.lineWidth = side * 0.032
+                let center = CGPoint(x: side / 2, y: side / 2)
+                let path = CGMutablePath()
+                for ring in 0..<3 {
+                    let radius = side * (0.37 + 0.055 * CGFloat(ring))
+                    let step = 2 * CGFloat.pi / CGFloat(3 + ring)
+                    for segment in 0..<(3 + ring) {
+                        let start = CGFloat(segment) * step + CGFloat(ring) * 0.6
+                        let arc = CGMutablePath()
+                        arc.addArc(center: center, radius: radius, startAngle: start, endAngle: start + step - 0.14, clockwise: false)
+                        path.addPath(arc)
+                    }
+                }
+                mask.path = path
+            }
         case .glow(let r):
             core.frame = b
             core.cornerRadius = r
@@ -230,6 +277,17 @@ private final class PulseLayerView: NSView {
             move.duration = Pulse.period * 1.4
             move.repeatCount = .infinity
             shine.add(move, forKey: "sweep")
+        case .rings:
+            shine.colors = [0.12, 0.12, 0.35, 0.9, 0.12].map { tint.withAlphaComponent($0).cgColor }
+            shine.locations = [0, 0.56, 0.83, 0.97, 1]
+            guard !still, bounds.width > 0 else { return }
+            let sweep = CABasicAnimation(keyPath: "transform.rotation.z")
+            sweep.fromValue = 0
+            sweep.toValue = 2 * Double.pi
+            sweep.duration = Pulse.period * 1.6
+            sweep.repeatCount = .infinity
+            sweep.timingFunction = CAMediaTimingFunction(name: .linear)
+            shine.add(sweep, forKey: "sweep")
         case .glow:
             core.backgroundColor = tint.withAlphaComponent(0.12).cgColor
             guard !still else { core.opacity = 0.5; return }

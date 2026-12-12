@@ -16,6 +16,8 @@ struct LargeFilesView: View {
     @State private var selection = Set<String>()
     /// The rows a list kept on disk shows now, in order.
     @State private var spilledOrder: [UInt32] = []
+    @State private var orderedKey: SpillKey?
+    @State private var choiceJob: Task<Void, Never>?
 
     /// Where the files are: anywhere in the map, or in one of the folders
     /// downloads and old work pile up in. With "Older than" it finds old downloads.
@@ -97,13 +99,13 @@ struct LargeFilesView: View {
             out.bytes += f.size
         }
         if files.contains(where: { $0.reclaim != nil }) {
-            out.frees = files.reduce(Reclaim()) { $0 + ($1.reclaim ?? Reclaim(bytes: $1.size)) }.bytes
+            out.frees = files.reduce(into: Reclaim()) { $0.add($1.reclaim ?? Reclaim(bytes: $1.size)) }.bytes
         }
         return out
     }
 
     private struct FilterKey: Equatable {
-        let files: [LargeFile]
+        let revision: UInt64
         let kind: FileKind?
         let place: Place
         let date: DateFilter
@@ -114,12 +116,15 @@ struct LargeFilesView: View {
         let (files, kind, place, date, query) = (model.largeFiles, kind, place, date.prepared(), query)
         let search = TextQuery(query)
         let looks = Self.looks()
+        let unfiltered = kind == nil && place == .anywhere && !self.date.isActive && search.isEmpty
+        let home = Home.path
         await filtered.update(count: files.count) {
-            Self.listed(files.filter { f in
+            if unfiltered { return Self.listed(files, looks: looks) }
+            return Self.listed(files.filter { f in
                 (kind == nil || f.kind == kind)
-                    && place.contains(f)
+                    && (place == .anywhere || place.contains(f, home: home))
                     && date.matches(f.modified)
-                    && search.matches(texts: [f.name, f.folder], facts: Self.facts(name: f.name, folder: f.folder, size: f.size, modified: f.modified, kind: f.kind))
+                    && (search.isEmpty || search.matches(texts: [f.name, f.folder], facts: Self.facts(name: f.name, folder: f.folder, size: f.size, modified: f.modified, kind: f.kind)))
             }, looks: looks)
         }
     }
@@ -161,7 +166,7 @@ struct LargeFilesView: View {
                     hiddenByDefault: [.kind],
                     autosave: "diskMap.largeFiles",
                     selection: $selection,
-                    marks: model.opened == nil ? Set(model.marked.keys) : nil,
+                    marks: model.opened == nil ? model.markedPaths : nil,
                     onToggleMark: { id in listed.file(id).map { model.toggle($0.marked) } },
                     onOpen: { ids in FileActions.reveal(ids) },
                     onMark: { ids in model.mark(ids.compactMap { listed.file($0) }.map(\.marked)) },
@@ -194,7 +199,7 @@ struct LargeFilesView: View {
                 .padding(.vertical, DS.Space.sm)
             }
         }
-        .task(id: FilterKey(files: model.largeFiles, kind: kind, place: place, date: date, query: query)) { await refilter() }
+        .task(id: FilterKey(revision: model.largeFilesRevision, kind: kind, place: place, date: date, query: query)) { await refilter() }
         .sheet(isPresented: $reviewingDownloads) { DownloadsReviewSheet(model: model) }
     }
 
@@ -204,25 +209,30 @@ struct LargeFilesView: View {
         let place: Place
         let date: DateFilter
         let query: String
-        let removed: [String]
+        let revision: Int
+    }
+
+    private func spillKey(_ spill: SpillTable) -> SpillKey {
+        SpillKey(table: ObjectIdentifier(spill), kind: kind, place: place, date: date, query: query, revision: model.revision)
     }
 
     /// The list kept on disk because it's past the memory budget of Large
     /// results: the same filters and choices, read a page at a time.
     @ViewBuilder private func spilledList(_ spill: SpillTable) -> some View {
+        let key = spillKey(spill)
         let (kind, place, prepared, search, inMap) = (kind, place, date.prepared(), TextQuery(query), model.spillKeep)
         let home = Home.path
         let keep: @Sendable (SpillTable.Row) -> Bool = { r in
-            inMap(r) && (kind == nil || r.kind == kind) && place.contains(folder: r.folder, home: home)
+            inMap(r) && (kind == nil || r.kind == kind) && (place == .anywhere || place.contains(folder: r.folder, home: home))
                 && prepared.matches(r.modified)
-                && search.matches(texts: [r.name, r.folder], facts: Self.facts(name: r.name, folder: r.folder, size: r.size, modified: r.modified, kind: r.kind))
+                && (search.isEmpty || search.matches(texts: [r.name, r.folder], facts: Self.facts(name: r.name, folder: r.folder, size: r.size, modified: r.modified, kind: r.kind)))
         }
         PagedFileTable(
             table: spill, columns: [.name, .size, .modified, .kind, .location], hiddenByDefault: [.kind],
             autosave: "diskMap.largeFiles",
-            filterKey: AnyHashable(SpillKey(table: ObjectIdentifier(spill), kind: kind, place: place, date: date, query: query, removed: model.spillRemoved)),
+            filterKey: AnyHashable(key),
             keep: keep, selection: $selection,
-            marks: model.opened == nil ? Set(model.marked.keys) : nil,
+            marks: model.opened == nil ? model.markedPaths : nil,
             onToggleMark: { r in model.toggle(Marked(path: r.path, name: r.name, size: r.size, isFolder: false)) },
             onOpen: { FileActions.reveal($0) },
             menu: { ids in
@@ -234,7 +244,9 @@ struct LargeFilesView: View {
                 }
                 return entries + FileActions.menu(ids)
             },
-            onOrdered: { spilledOrder = $0 })
+            onOrdered: { spilledOrder = $0; orderedKey = key },
+            onReadFailure: { orderedKey = nil; model.reportUnreadableList() })
+        .onDisappear { choiceJob?.cancel() }
         Divider()
         DSActionGroup {
             HStack(spacing: DS.Space.sm) {
@@ -243,14 +255,14 @@ struct LargeFilesView: View {
             }
         } trailing: {
             Button("Check All Listed") { chooseSpilled(nil, from: spill) }
-                .disabled(spilledOrder.isEmpty || model.opened != nil)
+                .disabled(orderedKey != key || spilledOrder.isEmpty || model.opened != nil)
                 .help("Choose only the files shown by the current filters. Nothing moves until you confirm.")
             Button(selection.isEmpty ? "Choose Selected" : "Choose \(selection.count) Selected") {
                 if MyMoleApp.sendToTextField(#selector(NSResponder.deleteToBeginningOfLine(_:))) { return }
                 chooseSpilled(selection, from: spill)
             }
             .keyboardShortcut(.delete, modifiers: .command)
-            .disabled(selection.isEmpty || model.opened != nil)
+            .disabled(orderedKey != key || selection.isEmpty || model.opened != nil)
         }
         .compactControls()
         .padding(.horizontal, DS.Space.page)
@@ -260,16 +272,10 @@ struct LargeFilesView: View {
     /// Chooses the listed rows whose paths are in `paths` (every listed row
     /// for nil), read from the table off the main thread.
     private func chooseSpilled(_ paths: Set<String>?, from spill: SpillTable) {
-        let order = spilledOrder
-        Task {
-            let chosen = await Task.detached(priority: .userInitiated) { () -> [Marked] in
-                order.compactMap { n in
-                    guard let r = spill.row(at: Int(n)), paths?.contains(r.path) ?? true else { return nil }
-                    return Marked(path: r.path, name: r.name, size: r.size, isFolder: false)
-                }
-            }.value
-            guard model.largeFilesSpill === spill else { return }
-            model.mark(chosen)
+        let key = spillKey(spill)
+        guard orderedKey == key else { return }
+        choiceJob = model.chooseSpilled(spill, order: spilledOrder, paths: paths, replacing: choiceJob) {
+            model.largeFilesSpill === spill && spillKey(spill) == key && orderedKey == key
         }
     }
 
@@ -327,7 +333,7 @@ struct LargeFilesView: View {
         func size(_ files: [LargeFile]) -> String {
             let bytes = files.reduce(0) { $0 + $1.size }
             guard files.contains(where: { $0.reclaim != nil }) else { return ByteSize.format(bytes) }
-            return Freeing.phrase(bytes, frees: files.reduce(Reclaim()) { $0 + ($1.reclaim ?? Reclaim(bytes: $1.size)) }.bytes)
+            return Freeing.phrase(bytes, frees: files.reduce(into: Reclaim()) { $0.add($1.reclaim ?? Reclaim(bytes: $1.size)) }.bytes)
         }
         let count = listed.files.count
         guard picked.isEmpty else {
@@ -415,7 +421,7 @@ struct DownloadsReviewSheet: View {
                             location: (i.path as NSString).deletingLastPathComponent, symbol: i.kind.symbol)
                     },
                     columns: [.name, .size, .modified, .kind, .location], hiddenByDefault: [.location],
-                    autosave: "downloads.review", defaultSort: .modified, selection: $selection, marks: canChoose ? Set(model.marked.keys) : nil,
+                    autosave: "downloads.review", defaultSort: .modified, selection: $selection, marks: canChoose ? model.markedPaths : nil,
                     onToggleMark: { id in
                         if canChoose, let i = byID[id] {
                             model.toggle(Marked(path: i.path, name: i.name, size: i.bytes, isFolder: i.isFolder))

@@ -260,6 +260,19 @@ public enum Trasher {
         return "/" + parts.joined(separator: "/")
     }
 
+    private static let volumeFolders: Set<Substring> = [
+        "Backups.backupdb", ".MobileBackups", ".timemachine", "com.apple.TimeMachine.localsnapshots",
+        ".Spotlight-V100", ".fseventsd", ".DocumentRevisions-V100", ".Trashes",
+    ]
+    private static let fixedLocations: Set<String> = [
+        "/", "/System", "/Library", "/Applications", "/Users", "/private", "/usr", "/bin", "/sbin",
+        "/opt", "/Volumes", "/Users/Shared",
+    ]
+    private static let homeLocations: Set<Substring> = [
+        "/Library", "/Desktop", "/Documents", "/Downloads", "/Pictures", "/Movies", "/Music",
+        "/Library/Mobile Documents", "/Library/CloudStorage",
+    ]
+
     /// Paths that are never touched, however they were selected: the
     /// volume, system locations, the home folder and its top-level folders,
     /// anywhere inside keychains, SSH and GPG keys, the privacy database
@@ -267,7 +280,13 @@ public enum Trasher {
     /// folders every disk keeps for the system (Spotlight, file events,
     /// versions, its Trash) and other users' home folders.
     public static func isProtected(_ path: String, home: String = Home.path) -> Bool {
-        let p = lexical(path)
+        protectedLocation(lexical(path), home: home)
+    }
+
+    private static func protectedLocation(_ p: String, home: String) -> Bool {
+        if fixedLocations.contains(p) || p == home { return true }
+        let inHome = p.hasPrefix(home + "/")
+        if inHome && homeLocations.contains(p.dropFirst(home.count)) { return true }
         let sealed = [
             home + "/Library/Keychains", home + "/.ssh", home + "/.gnupg",
             home + "/Library/Application Support/com.apple.TCC", "/Library/Keychains",
@@ -275,24 +294,12 @@ public enum Trasher {
         // Sealed itself, inside, or holding one: moving a parent folder
         // would take the sealed one with it.
         if sealed.contains(where: { p == $0 || p.hasPrefix($0 + "/") || $0.hasPrefix(p + "/") }) { return true }
-        if ["/Backups.backupdb", ".backupbundle", "/.MobileBackups", "/.timemachine", "/com.apple.TimeMachine.localsnapshots",
-            "/.Spotlight-V100", "/.fseventsd", "/.DocumentRevisions-V100", "/.Trashes"]
-            .contains(where: { p.contains($0 + "/") || p.hasSuffix($0) }) {
-            return true
-        }
+        let parts = p.split(separator: "/")
+        if parts.contains(where: { volumeFolders.contains($0) || $0.hasSuffix(".backupbundle") }) { return true }
         // Someone else's home folder: only theirs to clean.
-        let parts = p.split(separator: "/", maxSplits: 2)
-        if parts.count >= 2, parts[0] == "Users", parts[1] != "Shared", !(p == home || p.hasPrefix(home + "/")),
-           "/Users/" + parts[1] != home {
+        if parts.count >= 2, parts[0] == "Users", parts[1] != "Shared", !inHome, "/Users/" + parts[1] != home {
             return true
         }
-        let fixed: Set<String> = [
-            "/", "/System", "/Library", "/Applications", "/Users", "/private", "/usr", "/bin", "/sbin",
-            "/opt", "/Volumes", "/Users/Shared", home, home + "/Library", home + "/Desktop", home + "/Documents",
-            home + "/Downloads", home + "/Pictures", home + "/Movies", home + "/Music",
-            home + "/Library/Mobile Documents", home + "/Library/CloudStorage",
-        ]
-        if fixed.contains(p) { return true }
         // Nothing under the read-only system volume.
         return p.hasPrefix("/System/") || p.hasPrefix("/usr/") || p.hasPrefix("/bin/") || p.hasPrefix("/sbin/")
     }
@@ -301,7 +308,10 @@ public enum Trasher {
     /// as it is, since a link is moved, not what it points to. Nil when a
     /// folder on the way doesn't resolve.
     public static func resolvingParent(_ path: String) -> String? {
-        let p = lexical(path)
+        resolvedEntry(lexical(path))
+    }
+
+    private static func resolvedEntry(_ p: String) -> String? {
         guard let parent = realPath((p as NSString).deletingLastPathComponent) else { return nil }
         // On a disk that ignores case, "library" names Library: the name as
         // the disk keeps it is the one checked.
@@ -309,7 +319,7 @@ public enum Trasher {
         // A disk's root answers with the disk's name, which can differ from
         // the folder it's mounted on; only a difference of case is taken.
         let stored = storedName(parent == "/" ? "/" + written : parent + "/" + written)
-        let name = stored.flatMap { $0.caseInsensitiveCompare(written) == .orderedSame ? $0 : nil } ?? written
+        let name = stored.flatMap { $0 == written || $0.caseInsensitiveCompare(written) == .orderedSame ? $0 : nil } ?? written
         return parent == "/" ? "/" + name : parent + "/" + name
     }
 
@@ -357,9 +367,23 @@ public enum Trasher {
     /// Protected as written, or once the folders above it are resolved:
     /// a link can only take a path out of reach, never into it.
     package static func isProtectedResolved(_ path: String, home: String = Home.path) -> Bool {
-        if isProtected(path, home: home) { return true }
-        guard let real = resolvingParent(path) else { return true }
-        return isProtected(real, home: realPath(home) ?? home) || volumeRefuses(real)
+        let p = lexical(path)
+        return protectedLocation(p, home: home) || permittedResolution(p, home: home) == nil
+    }
+
+    /// The caller has checked the written path. Resolve again for each item
+    /// and each phase, sharing this one answer with the Keep check.
+    private static func permittedResolution(_ path: String, home: String) -> String? {
+        guard let real = resolvedEntry(path) else { return nil }
+        let actualHome = realPath(home) ?? home
+        if (real != path || actualHome != home) && protectedLocation(real, home: actualHome) { return nil }
+        return volumeRefuses(real) ? nil : real
+    }
+
+    static func locationRefusal(_ path: String, keeps: (String) -> Bool) -> Refusal? {
+        guard !protectedLocation(path, home: Home.path),
+              let real = permittedResolution(path, home: Home.path) else { return .protectedLocation }
+        return keeps(path) || (real != path && keeps(real)) ? .kept : nil
     }
 
     /// The disk holding `real` (folders above it resolved) can't take the
@@ -398,33 +422,52 @@ public enum Trasher {
     /// The paths the gate lets through, and why each of the others stays.
     /// Protections that can't be read stop everything.
     public static func clear(_ paths: [String], through gate: TrashGate) -> (allowed: [String], refused: [(path: String, reason: Refusal)]) {
-        let keeps: @Sendable (String) -> Bool
-        do {
-            keeps = resolving(try gate.protections())
-        } catch {
-            return ([], paths.map { ($0, .protectionsUnreadable) })
-        }
         var allowed: [String] = []
         var refused: [(path: String, reason: Refusal)] = []
-        for path in paths {
-            if !isPlainPath(path) {
-                refused.append((path, .notPlainPath))
-            } else if isProtected(path) {
-                refused.append((path, .protectedLocation))
-            } else if identity(of: path) == nil {
-                // Gone, or its disk was disconnected.
-                refused.append((path, .gone))
-            } else if isProtectedResolved(path) {
-                refused.append((path, .protectedLocation))
-            } else if keeps(path) {
-                refused.append((path, .kept))
-            } else if !gate.still(path) {
-                refused.append((path, .changed))
-            } else {
-                allowed.append(path)
+        checkPaths(paths, through: gate, stop: { false }) { i, check in
+            switch check {
+            case .allowed: allowed.append(paths[i])
+            case .refused(let why): refused.append((paths[i], why))
             }
         }
         return (allowed, refused)
+    }
+
+    enum PathCheck {
+        case allowed(Identity, parent: Identity)
+        case refused(Refusal)
+    }
+
+    /// Keep each decision tied to its input position, including repeated
+    /// paths. Capture both identities before the flow's potentially slow check.
+    static func checkPaths(_ paths: [String], through gate: TrashGate, stop: () -> Bool, checked: (Int, PathCheck) -> Void) {
+        guard !stop() else { return }
+        let keeps: @Sendable (String) -> Bool
+        do {
+            keeps = try gate.protections()
+        } catch {
+            for i in paths.indices { checked(i, .refused(.protectionsUnreadable)) }
+            return
+        }
+        let home = Home.path
+        for (i, path) in paths.enumerated() {
+            if stop() { return }
+            guard isPlainPath(path) else { checked(i, .refused(.notPlainPath)); continue }
+            guard !protectedLocation(path, home: home) else { checked(i, .refused(.protectedLocation)); continue }
+            guard let item = identity(of: path) else { checked(i, .refused(.gone)); continue }
+            guard let parent = identity(of: (path as NSString).deletingLastPathComponent), parent.type == S_IFDIR else {
+                checked(i, .refused(.changed))
+                continue
+            }
+            guard let real = permittedResolution(path, home: home) else { checked(i, .refused(.protectedLocation)); continue }
+            if keeps(path) || (real != path && keeps(real)) {
+                checked(i, .refused(.kept))
+            } else if !gate.still(path) {
+                checked(i, .refused(.changed))
+            } else {
+                checked(i, .allowed(item, parent: parent))
+            }
+        }
     }
 
     /// Moves what the gate lets through to the Trash. Every flow moves
@@ -444,9 +487,6 @@ public enum Trasher {
     static func resolving(_ keeps: @escaping @Sendable (String) -> Bool) -> @Sendable (String) -> Bool {
         { path in keeps(path) || resolvingParent(path).map { $0 != path && keeps($0) } == true }
     }
-
-    /// How often a long batch reads the protections again.
-    static let refreshProtections: TimeInterval = 0.5
 
     /// Why a path stays out of a move. Callers match on the case and show
     /// its `text`.

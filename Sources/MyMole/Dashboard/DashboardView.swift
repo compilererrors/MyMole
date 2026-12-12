@@ -7,14 +7,10 @@ import SystemKit
 /// Mac is doing and what the scans found. Every card that shows something a
 /// pane has more of opens that pane; the tools themselves are in the sidebar.
 struct DashboardView: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.palette) private var palette
     let app: AppModel
 
     /// A light reading every few seconds keeps the tiles live.
     static let interval: Duration = .seconds(5)
-    static let ring: CGFloat = 150
-    static let ringLine: CGFloat = 14
     /// Smart Scan's button and what's under it.
     static let scanWidth: CGFloat = 200
     /// One Smart Scan module tile: room for its name and "99,99 GB".
@@ -24,8 +20,8 @@ struct DashboardView: View {
     static let statMinimum: CGFloat = 160
     static let listMinimum: CGFloat = 320
     /// Rows a list card shows at least, and at most in a tall window.
-    static let listRows = 4
-    static let listRowsMost = 12
+    nonisolated static let listRows = 4
+    nonisolated static let listRowsMost = 12
 
     /// The window's height, the top's height and one list row's height, as
     /// last laid out: the lists take as many rows as there is room for.
@@ -39,11 +35,11 @@ struct DashboardView: View {
     }
 
     /// Below this the Trash isn't worth a word on the Dashboard.
-    static let trashNoteMinimum: Int64 = 50 * 1_048_576
+    nonisolated static let trashNoteMinimum: Int64 = 50 * 1_048_576
 
     /// What moved to the Trash still takes its room on the disk: disk use
     /// stays the same until the Trash is emptied, and the Dashboard says so.
-    static func trashNote(frees: Int64?) -> String? {
+    nonisolated static func trashNote(frees: Int64?) -> String? {
         guard let frees, frees >= trashNoteMinimum else { return nil }
         return String(localized: "\(ByteSize.format(frees)) is in the Trash. Disk use goes down once it's emptied.")
     }
@@ -51,7 +47,7 @@ struct DashboardView: View {
     /// As many list rows as fit below the top, so a tall window is filled
     /// rather than left empty; a short one keeps `listRows` and scrolls.
     /// `chrome` is what the lists take besides their rows.
-    static func listRows(viewport: CGFloat, top: CGFloat, row: CGFloat, chrome: CGFloat) -> Int {
+    nonisolated static func listRows(viewport: CGFloat, top: CGFloat, row: CGFloat, chrome: CGFloat) -> Int {
         guard viewport > 0, top > 0, row > 0 else { return listRows }
         let room = viewport - top - chrome
         return min(listRowsMost, max(listRows, Int((room / row).rounded(.down))))
@@ -96,13 +92,13 @@ struct DashboardView: View {
     private var top: some View {
         VStack(alignment: .leading, spacing: DS.Space.section) {
             if !app.canScan { accessNotice }
+            hero
             if let note = Self.trashNote(frees: app.trash.frees) {
                 DSNotice(.info, note) {
                     Button("Empty Trash…") { Task { await app.trash.askToEmpty() } }
                         .disabled(!app.trash.canEmpty)
                 }
             }
-            hero
             VStack(alignment: .leading, spacing: DS.Space.sm) {
                 VStack(alignment: .leading, spacing: DS.Space.xxs) {
                     DSSectionHeader("Smart Scan")
@@ -153,54 +149,13 @@ struct DashboardView: View {
                 scanAction
             }
         }
-        .padding(DS.Space.sm)
+        .padding(.horizontal, DS.Space.sm)
         .card()
     }
 
     private var disk: some View {
-        let volume = app.startupVolume
-        let fraction = (volume?.usedPercent ?? 0) / 100
-        return Button {
-            app.pane = .diskMap
-        } label: {
-            HStack(spacing: DS.Space.xl) {
-                ZStack {
-                    Circle().stroke(.quaternary, lineWidth: Self.ringLine)
-                    Circle()
-                        .trim(from: 0, to: fraction)
-                        .stroke(Theme.load(fraction * 100), style: StrokeStyle(lineWidth: Self.ringLine, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
-                        .animation(reduceMotion ? nil : .easeOut(duration: 0.8), value: fraction)
-                    VStack(spacing: 2) {
-                        Metric(volume.map { "\(Int($0.usedPercent))%" } ?? "—")
-                            .accessibilityLabel(volume.map { String(localized: "\(Int($0.usedPercent)) percent of the disk used") } ?? String(localized: "Disk use not read yet"))
-                        Text("disk used").font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                .frame(width: Self.ring, height: Self.ring)
-                VStack(alignment: .leading, spacing: DS.Space.xs) {
-                    HStack(spacing: DS.Space.xs) {
-                        Text(verbatim: volume?.name ?? "")
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
-                            .accessibilityHidden(true)
-                    }
-                    Text(volume.map { String(localized: "\(ByteSize.format($0.available)) free") } ?? "—")
-                        .font(DS.MetricRole.hero.font)
-                        .monospacedDigit()
-                        .dsNumericTransition()
-                        .lineLimit(1)
-                    if let volume {
-                        Text("\(ByteSize.format(volume.used)) of \(ByteSize.format(volume.total))")
-                            .font(.callout.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .fixedSize()
-            }
-            .contentShape(.rect)
+        Button { app.pane = .diskMap } label: {
+            DashboardDisk(volume: app.startupVolume)
         }
         .buttonStyle(.plain)
         .help("Open \(Pane.diskMap.title)")
@@ -251,22 +206,22 @@ struct DashboardView: View {
 
     private var stats: some View {
         DSTiles(minimum: Self.statMinimum, spacing: Theme.gap) {
-            stat("Health", opens: .status) {
+            stat("Health", symbol: "heart.text.square", opens: .status) {
                 let health = app.overviewHealth
                 Metric(health?.scoreText ?? "—")
                 DSText(health?.summary ?? " ", .metadata)
             }
-            stat("CPU", opens: .status) {
+            stat("CPU", symbol: "cpu", opens: .status) {
                 let cpu = app.overview?.cpu
                 Metric(cpu.map { "\(Int($0.usage.rounded()))%" } ?? "—")
                 UsageBar(fraction: (cpu?.usage ?? 0) / 100)
             }
-            stat("Memory", opens: .status) {
+            stat("Memory", symbol: "memorychip", opens: .status) {
                 let memory = app.overview?.memory
                 Metric(memory.map { "\(Int($0.usedPercent))%" } ?? "—")
                 UsageBar(fraction: (memory?.usedPercent ?? 0) / 100)
             }
-            stat("Last cleanup", opens: .history) {
+            stat("Last cleanup", symbol: "clock.arrow.circlepath", opens: .history) {
                 if let last = app.lastCleanup {
                     Metric(ByteSize.format(last.freedBytes))
                     // Moved, not yet free: the Trash holds it until it's emptied.
@@ -282,11 +237,11 @@ struct DashboardView: View {
         }
     }
 
-    private func stat(_ caption: LocalizedStringResource, opens pane: Pane, @ViewBuilder content: () -> some View) -> some View {
+    private func stat(_ caption: LocalizedStringResource, symbol: String, opens pane: Pane, @ViewBuilder content: () -> some View) -> some View {
         Button {
             app.pane = pane
         } label: {
-            StatTile(caption: caption, linked: true, padding: DS.Space.md, content: content)
+            StatTile(caption: Phrase(caption), symbol: symbol, content: content)
         }
         .buttonStyle(DSTileButtonStyle())
         .help("Open \(pane.title)")
@@ -309,6 +264,68 @@ struct DashboardView: View {
             }
         }
         .filling()
+    }
+}
+
+/// Keep all four lines in place while the volume metadata arrives.
+struct DashboardDisk: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.palette) private var palette
+    let volume: SystemSnapshot.Volume?
+
+    var body: some View {
+        HStack(spacing: DS.Space.xl) {
+            gauge
+            VStack(alignment: .leading, spacing: DS.Space.xs) {
+                Label(volume?.name ?? "—", systemImage: "internaldrive.fill")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: 320, alignment: .leading)
+                Text(volume.map { String(localized: "\(ByteSize.format($0.available)) free") } ?? "—")
+                    .font(DS.MetricRole.hero.font)
+                    .monospacedDigit()
+                    .dsNumericTransition()
+                    .minimumScaleFactor(0.7)
+                Text(volume.map { String(localized: "\(ByteSize.format($0.used)) of \(ByteSize.format($0.total))") } ?? "—")
+                    .font(.callout.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                HStack(spacing: DS.Space.xs) {
+                    Label(Pane.diskMap.title, systemImage: Pane.diskMap.symbol)
+                    Image(systemName: "chevron.forward").font(.caption2.weight(.bold)).accessibilityHidden(true)
+                }
+                .font(.callout.weight(.semibold))
+                .foregroundStyle(palette.accentText.color)
+                .padding(.top, DS.Space.xs)
+            }
+            .lineLimit(1)
+        }
+        .contentShape(.rect)
+    }
+
+    private var gauge: some View {
+        let percent = min(100, max(0, volume?.usedPercent ?? 0))
+        let tint = Theme.load(percent)
+        let line: CGFloat = 12
+        return ZStack {
+            Circle().fill(tint.opacity(volume == nil ? 0 : 0.045))
+            Circle().strokeBorder(.quaternary, lineWidth: line)
+            Circle().inset(by: line / 2)
+                .trim(from: 0, to: percent / 100)
+                .stroke(AngularGradient(colors: [tint.opacity(0.65), tint, tint], center: .center),
+                        style: StrokeStyle(lineWidth: line, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.55), value: percent)
+            VStack(spacing: DS.Space.xxs) {
+                Metric(volume == nil ? "—" : "\(Int(percent))%")
+                    .accessibilityLabel(volume == nil ? String(localized: "Disk use not read yet")
+                        : String(localized: "\(Int(percent)) percent of the disk used"))
+                Text("disk used").font(.caption).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            .frame(width: 94)
+        }
+        .frame(width: 132, height: 132)
     }
 }
 
@@ -338,33 +355,28 @@ private struct DashboardModuleTile: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: DS.Space.sm) {
-                HStack(spacing: DS.Space.xs) {
-                    Image(systemName: pane.symbol)
-                        .font(.body.weight(.medium))
-                        .foregroundStyle(palette.accentText.color)
-                        .frame(width: 20, alignment: .leading)
-                    Text(verbatim: pane.title)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
-                }
+            StatTile(caption: Phrase(verbatim: pane.title), symbol: pane.symbol) {
                 Metric(value)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                 HStack(spacing: DS.Space.xs) {
-                    if state == .running {
-                        PulseDot(tint: tint, size: 6)
-                    } else if state == .partial || state == .failed || state == .earlier {
-                        Image(systemName: "exclamationmark.triangle.fill").font(.caption2).foregroundStyle(tint)
+                    switch state {
+                    case .notYet: EmptyView()
+                    case .waiting, .earlier: Image(systemName: "clock").foregroundStyle(tint)
+                    case .running: PulseDot(tint: tint, size: 6)
+                    case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(palette.success)
+                    case .partial, .failed: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(tint)
                     }
-                    Text(stateText).font(.caption).foregroundStyle(tint).lineLimit(1)
+                    Text(stateText).foregroundStyle(tint).lineLimit(1)
+                }
+                .font(.caption)
+            }
+            .overlay {
+                if state == .running {
+                    RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous)
+                        .strokeBorder(tint.opacity(0.5), lineWidth: 1)
                 }
             }
-            .frame(maxHeight: .infinity, alignment: .topLeading)
-            .card(padding: DS.Space.md)
         }
         .buttonStyle(DSTileButtonStyle())
         // One line for VoiceOver, as the tile reads: name, state and what it found.

@@ -86,30 +86,38 @@ struct CenterCard<Actions: View>: View {
     }
 }
 
-/// A captioned metric in a card.
+/// A linked Dashboard metric. Prefer the full title to a decorative
+/// icon when the window is narrow or the localized name is long.
 struct StatTile<Content: View>: View {
-    let caption: LocalizedStringResource
-    /// The tile opens a pane: its caption ends in the arrow the tool tiles have.
-    var linked = false
-    /// The card's padding, when tighter than a card's own.
-    var padding: CGFloat?
+    @Environment(\.palette) private var palette
+    let caption: Phrase
+    let symbol: String
     @ViewBuilder var content: Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.sm) {
             HStack(spacing: DS.Space.xs) {
-                Text(caption)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.secondary)
-                if linked {
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: DS.Space.sm) {
+                        DSIcon(symbol: symbol, tint: palette.accentText.color)
+                            .frame(height: DS.Size.iconColumn)
+                            .background(palette.accentText.color.opacity(0.09), in: .rect(cornerRadius: DS.Radius.chip))
+                            .accessibilityHidden(true)
+                        caption.text
+                    }
+                    caption.text
                 }
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .frame(minHeight: DS.Size.iconColumn)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
             }
             content
         }
         .frame(maxHeight: .infinity, alignment: .topLeading)
-        .card(padding: padding)
+        .card(padding: DS.Space.md)
     }
 }
 

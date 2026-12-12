@@ -16,6 +16,10 @@ struct SharedKeep: Sendable {
     /// The rest is kept in Projects and is changed there.
     private(set) var ownPaths = Set<String>()
     private(set) var problem: Problem?
+    // A readable older list is not proof that the latest edit was saved.
+    private var pendingKeep = Set<String>()
+    private var pendingStop = Set<String>()
+    private(set) var saveProblem: Problem?
 
     init(protections: UserProtections) { self.protections = protections }
 
@@ -25,7 +29,8 @@ struct SharedKeep: Sendable {
 
     /// Why nothing may move now, or nil.
     var blocker: String? {
-        problem.map { String(localized: "The keep lists couldn't be read, so nothing is moved: \($0.description)") }
+        if let saveProblem { return String(localized: "Couldn't save the keep list: \(saveProblem.description)") }
+        return problem.map { String(localized: "The keep lists couldn't be read, so nothing is moved: \($0.description)") }
     }
 
     mutating func reload() {
@@ -33,6 +38,10 @@ struct SharedKeep: Sendable {
             let (own, combined) = try protections.lists()
             ownPaths = own.paths
             kept = combined
+            pendingKeep.subtract(own.paths)
+            pendingStop.formIntersection(own.paths)
+            kept.paths.formUnion(pendingKeep)
+            if pendingKeep.isEmpty && pendingStop.isEmpty { saveProblem = nil }
             problem = nil
         } catch {
             problem = Problem(.keepList, error)
@@ -52,23 +61,35 @@ struct SharedKeep: Sendable {
     /// Keeps `add` and stops keeping `remove` on Deep Clean's list, saved
     /// onto the file as it is now. Returns why it couldn't, or nil.
     mutating func change(keep add: [String], stop remove: [String]) -> String? {
+        pendingKeep.formUnion(add)
+        pendingKeep.subtract(remove)
+        // A later unrelated edit must never replay a failed request to
+        // drop protection. Only retry additions automatically.
+        pendingStop = Set(remove).subtracting(add)
         do {
             _ = try CleanKeepList.update(at: protections.keepList) { list in
-                list.paths.formUnion(add)
-                list.paths.subtract(remove)
+                list.paths.formUnion(pendingKeep)
+                list.paths.subtract(pendingStop)
             }
+            pendingKeep = []
+            pendingStop = []
+            saveProblem = nil
             reload()
-            return nil
+            return blocker
         } catch {
+            saveProblem = Problem(.keepList, error)
             reload()
-            return String(localized: "Couldn't save the keep list: \(Problem(.keepList, error).description)")
+            return blocker ?? String(localized: "Couldn't save the keep list: \(Problem(.keepList, error).description)")
         }
     }
 
     /// What a move's gate reads as it runs.
     var gate: @Sendable () throws -> @Sendable (String) -> Bool {
-        let p = protections
-        return { try p.read() }
+        let p = protections, failure = saveProblem
+        return {
+            if let failure { throw failure }
+            return try p.read()
+        }
     }
 }
 

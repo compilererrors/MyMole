@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Synchronization
 
@@ -53,6 +54,17 @@ public final class SpillTable: @unchecked Sendable {
     /// One offset per page plus the end. Corrupted cache records never set
     /// the size of an allocation or the offset of a read.
     private let pageOffsets: [UInt64]
+    /// Held only by the writer's process. Even a same-length substitution
+    /// in a path or a valid-looking replacement record invalidates the page.
+    private let pageDigests: [SHA256.Digest]
+
+    private static func digest(_ records: Data, _ paths: Data) -> SHA256.Digest {
+        var hash = SHA256()
+        hash.update(data: records)
+        hash.update(data: paths)
+        return hash.finalize()
+    }
+
     private let pageLimit: Int
     /// A page as it is on disk, its records and their paths' bytes, checked
     /// when read. A row is made from it when asked for: scrolling to a row
@@ -92,6 +104,15 @@ public final class SpillTable: @unchecked Sendable {
             var offset: UInt64 = 0
             var written = 0
             var offsets: [UInt64] = []
+            var digests: [SHA256.Digest] = []
+            func flushPage() throws {
+                guard !recordChunk.isEmpty else { return }
+                digests.append(Self.digest(recordChunk, stringChunk))
+                try recordOut.write(contentsOf: recordChunk)
+                try stringOut.write(contentsOf: stringChunk)
+                recordChunk.removeAll(keepingCapacity: true)
+                stringChunk.removeAll(keepingCapacity: true)
+            }
             for row in rows {
                 if written % Self.pageRows == 0 {
                     guard !stop() else { throw Failure.write }
@@ -109,17 +130,10 @@ public final class SpillTable: @unchecked Sendable {
                 stringChunk.append(contentsOf: bytes)
                 offset += UInt64(bytes.count)
                 written += 1
-                if recordChunk.count >= Self.recordSize * Self.pageRows {
-                    try recordOut.write(contentsOf: recordChunk)
-                    recordChunk.removeAll(keepingCapacity: true)
-                }
-                if stringChunk.count >= 64 << 10 {
-                    try stringOut.write(contentsOf: stringChunk)
-                    stringChunk.removeAll(keepingCapacity: true)
-                }
+                if written % Self.pageRows == 0 { try flushPage() }
             }
-            try recordOut.write(contentsOf: recordChunk)
-            try stringOut.write(contentsOf: stringChunk)
+            try flushPage()
+            pageDigests = digests
             try recordOut.synchronize()
             try stringOut.synchronize()
             guard let recordIn = FileHandle(forReadingAtPath: recordsURL.path), let stringIn = FileHandle(forReadingAtPath: stringsURL.path)
@@ -204,12 +218,6 @@ public final class SpillTable: @unchecked Sendable {
     /// Pages held in memory now, for tests and measurements.
     public var hotPages: Int { pages.withLock { $0.rows.count } }
 
-    /// Every row of a page, for a read through the whole table.
-    private func read(page: Int) throws -> [Row] {
-        let loaded = try load(page: page)
-        return (0..<loaded.count).compactMap { Self.row($0, of: loaded) }
-    }
-
     /// A page's records and the bytes of their paths, each record checked
     /// against them: a table that doesn't read back as written is damaged.
     private func load(page: Int) throws -> Page {
@@ -232,22 +240,49 @@ public final class SpillTable: @unchecked Sendable {
         }
         guard valid else { throw Failure.damaged }
         let text = try pread(strings, offset: start, length: Int(end - start))
+        guard Self.digest(data, text) == pageDigests[page] else { throw Failure.damaged }
         return Page(records: data, text: text, start: start, count: n)
     }
 
     /// Row `i` of a page, made from its bytes.
     private static func row(_ i: Int, of page: Page) -> Row? {
         guard i >= 0, i < page.count else { return nil }
-        return page.records.withUnsafeBytes { raw -> Row? in
-            let base = i * recordSize
-            let from = Int(raw.loadUnaligned(fromByteOffset: base + 16, as: UInt64.self) - page.start)
-            let length = Int(raw.loadUnaligned(fromByteOffset: base + 24, as: UInt32.self))
-            guard let kind = FileKind(rawValue: Int(raw[base + 28])) else { return nil }
-            let path = page.text.withUnsafeBytes { String(decoding: $0[from ..< from + length], as: UTF8.self) }
-            return Row(path: path, size: raw.loadUnaligned(fromByteOffset: base, as: Int64.self),
-                       modified: Date(timeIntervalSinceReferenceDate: Double(bitPattern: raw.loadUnaligned(fromByteOffset: base + 8, as: UInt64.self))),
-                       kind: kind, isFolder: raw[base + 29] == 1)
+        return page.records.withUnsafeBytes { raw in
+            page.text.withUnsafeBytes { text in decode(i, records: raw, paths: text, start: page.start) }
         }
+    }
+
+    private static func decode(_ i: Int, records raw: UnsafeRawBufferPointer, paths: UnsafeRawBufferPointer, start: UInt64) -> Row? {
+        let base = i * recordSize
+        let from = Int(raw.loadUnaligned(fromByteOffset: base + 16, as: UInt64.self) - start)
+        let length = Int(raw.loadUnaligned(fromByteOffset: base + 24, as: UInt32.self))
+        guard let kind = FileKind(rawValue: Int(raw[base + 28])) else { return nil }
+        let path = String(decoding: paths[from ..< from + length], as: UTF8.self)
+        return Row(path: path, size: raw.loadUnaligned(fromByteOffset: base, as: Int64.self),
+                   modified: Date(timeIntervalSinceReferenceDate: Double(bitPattern: raw.loadUnaligned(fromByteOffset: base + 8, as: UInt64.self))),
+                   kind: kind, isFolder: raw[base + 29] == 1)
+    }
+
+    /// Read a choice in storage order, once per page. Callers discard the
+    /// entire choice on failure instead of silently choosing a partial list.
+    package func visitRows(_ numbers: [UInt32], stop: () -> Bool, visit: (Row) -> Void) -> Bool {
+        guard !stop(), !removed.load(ordering: .relaxed) else { return false }
+        var previous = -1
+        var loaded: Page?
+        for number in numbers.sorted() {
+            if stop() { return false }
+            let index = Int(number)
+            guard index < count else { return false }
+            let page = index / Self.pageRows
+            if page != previous {
+                guard !removed.load(ordering: .relaxed) else { return false }
+                loaded = try? load(page: page)
+                previous = page
+            }
+            guard let loaded, let row = Self.row(index % Self.pageRows, of: loaded) else { return false }
+            visit(row)
+        }
+        return !stop() && !removed.load(ordering: .relaxed)
     }
 
     private func pread(_ handle: FileHandle, offset: UInt64, length: Int) throws -> Data {
@@ -264,40 +299,72 @@ public final class SpillTable: @unchecked Sendable {
     /// without filling the hot pages; nil if stopped or damaged.
     public func ordered(by order: Order, ascending: Bool, query: String = "", home: String? = Home.path, keep: (Row) -> Bool = { _ in true },
                         stop: () -> Bool = { false }) -> [UInt32]? {
+        ordering(by: order, ascending: ascending, selected: [], query: query, home: home, keep: keep, stop: stop)?.order
+    }
+
+    /// Check selection while the path is already decoded for filtering.
+    /// The sort permutation maps these flags straight to display positions.
+    package func ordering(by order: Order, ascending: Bool, selected: Set<String>, query: String = "", home: String? = Home.path,
+                          keep: (Row) -> Bool = { _ in true }, stop: () -> Bool = { false }) -> (order: [UInt32], selection: IndexSet, paths: [String])? {
         let search = WordSearch(query, home: home)
+        var matches: [Bool] = []
+        var pathsInTableOrder: [String] = []
         var scratch: [UInt8] = []
         var picked: [UInt32] = []
         var numbers: [Double] = []
         var texts: [String] = []
         for page in 0..<((count + Self.pageRows - 1) / Self.pageRows) {
-            if stop() { return nil }
-            guard let rows = try? read(page: page) else { return nil }
-            for (i, row) in rows.enumerated() {
-                guard search.matches(row.path, scratch: &scratch) else { continue }
-                guard keep(row) else { continue }
-                picked.append(UInt32(page * Self.pageRows + i))
-                switch order {
-                case .size: numbers.append(Double(row.size))
-                case .modified: numbers.append(row.modified.timeIntervalSinceReferenceDate)
-                case .kind: numbers.append(Double(row.kind.rawValue))
-                case .name: texts.append(row.name)
-                case .folder: texts.append(row.folder)
+            guard !stop(), !removed.load(ordering: .relaxed), let loaded = try? load(page: page) else { return nil }
+            let complete = loaded.records.withUnsafeBytes { raw in
+                loaded.text.withUnsafeBytes { paths in
+                    for i in 0..<loaded.count {
+                        guard let row = Self.decode(i, records: raw, paths: paths, start: loaded.start) else { return false }
+                        guard search.isEmpty || search.matches(row.path, scratch: &scratch), keep(row) else { continue }
+                        if !selected.isEmpty {
+                            let index = selected.firstIndex(of: row.path)
+                            matches.append(index != nil)
+                            // Share the strings already owned by the selection.
+                            if let index { pathsInTableOrder.append(selected[index]) }
+                        }
+                        picked.append(UInt32(page * Self.pageRows + i))
+                        switch order {
+                        case .size: numbers.append(Double(row.size))
+                        case .modified: numbers.append(row.modified.timeIntervalSinceReferenceDate)
+                        case .kind: numbers.append(Double(row.kind.rawValue))
+                        case .name: texts.append(row.name)
+                        case .folder: texts.append(row.folder)
+                        }
+                    }
+                    return true
                 }
             }
+            guard complete else { return nil }
         }
         if stop() { return nil }
         var positions = Array(picked.indices)
-        if texts.isEmpty {
-            positions.sort { a, b in
-                numbers[a] == numbers[b] ? picked[a] < picked[b] : (ascending ? numbers[a] < numbers[b] : numbers[a] > numbers[b])
+        var comparisons = 0
+        do {
+            if texts.isEmpty {
+                try positions.sort { a, b in
+                    comparisons &+= 1
+                    if comparisons.isMultiple(of: 4096), stop() { throw CancellationError() }
+                    return numbers[a] == numbers[b] ? picked[a] < picked[b] : (ascending ? numbers[a] < numbers[b] : numbers[a] > numbers[b])
+                }
+            } else {
+                try positions.sort { a, b in
+                    comparisons &+= 1
+                    if comparisons.isMultiple(of: 4096), stop() { throw CancellationError() }
+                    let r = texts[a].localizedStandardCompare(texts[b])
+                    return r == .orderedSame ? picked[a] < picked[b] : (ascending ? r == .orderedAscending : r == .orderedDescending)
+                }
             }
-        } else {
-            positions.sort { a, b in
-                let r = texts[a].localizedStandardCompare(texts[b])
-                return r == .orderedSame ? picked[a] < picked[b] : (ascending ? r == .orderedAscending : r == .orderedDescending)
-            }
+        } catch { return nil }
+        guard !stop(), !removed.load(ordering: .relaxed) else { return nil }
+        var selection = IndexSet()
+        if !matches.isEmpty {
+            for i in positions.indices where matches[positions[i]] { selection.insert(i) }
         }
-        return positions.map { picked[$0] }
+        return (positions.map { picked[$0] }, selection, pathsInTableOrder)
     }
 
     /// Deletes the table's files; reading afterwards returns nothing.

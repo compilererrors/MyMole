@@ -22,7 +22,7 @@ public enum TrashAction: String, Sendable {
 public struct TrashPlan: Sendable, Identifiable {
     /// Raised when the checks a plan relies on change meaning, so a plan
     /// made under other rules is never carried out.
-    public static let policyVersion = 2
+    public static let policyVersion = 3
 
     public struct Item: Sendable, Equatable {
         public enum Status: Sendable, Equatable {
@@ -87,7 +87,7 @@ public struct TrashPlan: Sendable, Identifiable {
             switch item.status {
             case .done(let to):
                 if let to {
-                    moved.append(TrashRecord(original: URL(fileURLWithPath: item.path), trashed: to,
+                    moved.append(TrashRecord(original: URL(fileURLWithPath: item.path, isDirectory: item.identity?.type == S_IFDIR), trashed: to,
                                              locked: item.unlocked ? true : nil, added: item.added,
                                              trashedIdentity: item.movedIdentity))
                 }
@@ -104,20 +104,20 @@ extension Trasher {
     /// The plan for moving `paths`: each cleared through the gate, and the
     /// identity of each item allowed and of its folder taken now, so the run
     /// can tell when either was swapped since.
-    static func plan(_ paths: [String], through gate: TrashGate, job: UUID = UUID(), policyVersion: Int = TrashPlan.policyVersion) -> TrashPlan {
+    static func plan(_ paths: [String], through gate: TrashGate, job: UUID = UUID(), policyVersion: Int = TrashPlan.policyVersion,
+                     stop: () -> Bool = { false }) -> TrashPlan {
         var plan = TrashPlan(job: job, action: .moveToTrash, paths: paths, policyVersion: policyVersion)
-        let (allowed, refused) = clear(paths, through: gate)
-        let refusedWhy = Dictionary(refused.map { ($0.path, $0.reason.text) }, uniquingKeysWith: { a, _ in a })
-        let allowedSet = Set(allowed)
-        for i in plan.items.indices {
-            let path = plan.items[i].path
-            if let why = refusedWhy[path], !allowedSet.contains(path) {
-                plan.set(i, .refused(why))
-            } else {
-                plan.items[i] = TrashPlan.Item(
-                    path: path, identity: identity(of: path),
-                    parent: identity(of: (path as NSString).deletingLastPathComponent), status: .waiting)
+        var examined = 0
+        checkPaths(paths, through: gate, stop: stop) { i, check in
+            examined += 1
+            switch check {
+            case .refused(let why): plan.set(i, .refused(why.text))
+            case .allowed(let item, let parent):
+                plan.items[i] = TrashPlan.Item(path: paths[i], identity: item, parent: parent, status: .waiting)
             }
+        }
+        if examined != paths.count || stop() {
+            for i in plan.items.indices { plan.set(i, .cancelled) }
         }
         return plan
     }
@@ -137,47 +137,43 @@ extension Trasher {
             progress?.add(plan.items.count)
             return
         }
-        var keeps: @Sendable (String) -> Bool
-        do {
-            keeps = resolving(try gate.protections())
-        } catch {
-            for i in plan.items.indices { plan.set(i, .refused(Refusal.protectionsUnreadable.text)) }
-            progress?.add(plan.items.count)
-            return
-        }
-        // Refused while the plan was made: settled already.
-        if let progress { progress.add(plan.items.count { $0.status != .waiting }) }
-        var readAt = Date()
+        // A stopped item is not settled, even if planning was interrupted.
+        if let progress { progress.add(plan.items.count { $0.status != .waiting && $0.status != .cancelled }) }
         for i in plan.items.indices where plan.items[i].status == .waiting {
             defer { if let progress, plan.items[i].status != .cancelled { progress.add(1) } }
             if stop() {
                 for j in plan.items.indices[i...] { plan.set(j, .cancelled) }
                 return
             }
-            if Date().timeIntervalSince(readAt) > refreshProtections {
-                do {
-                    keeps = resolving(try gate.protections())
-                    readAt = Date()
-                } catch {
-                    // The item at `i` is counted as the loop leaves it; the later ones still waiting are counted here.
-                    if let progress { progress.add(plan.items.indices[(i + 1)...].count { plan.items[$0].status == .waiting }) }
-                    for j in plan.items.indices[i...] { plan.set(j, .refused(String(localized: "Your protections couldn't be read, so it wasn't moved."))) }
-                    return
-                }
-            }
             let item = plan.items[i]
-            if item.identity == nil || identity(of: item.path) != item.identity
-                || identity(of: (item.path as NSString).deletingLastPathComponent) != item.parent {
-                plan.set(i, .refused(Trasher.Refusal.changed.text))
-            } else if keeps(item.path) {
-                plan.set(i, .refused(Trasher.Refusal.kept.text))
-            } else if !gate.still(item.path) {
-                plan.set(i, .refused(Trasher.Refusal.changed.text))
-            } else if isProtectedResolved(item.path) {
-                plan.set(i, .refused(Trasher.Refusal.protectedLocation.text))
+            let parentPath = (item.path as NSString).deletingLastPathComponent
+            guard let expected = item.identity, let parent = item.parent,
+                  identity(of: item.path) == expected, identity(of: parentPath) == parent, gate.still(item.path) else {
+                plan.set(i, .refused(Refusal.changed.text))
+                continue
+            }
+            // A previous move, or the flow's own check, may have taken long
+            // enough for a new Keep rule to cover this entry or a descendant.
+            let keeps: @Sendable (String) -> Bool
+            do {
+                keeps = try gate.protections()
+            } catch {
+                let reason = String(localized: "Your protections couldn't be read, so it wasn't moved.")
+                for j in plan.items.indices[i...] where plan.items[j].status == .waiting {
+                    plan.set(j, .refused(reason))
+                    if j != i { progress?.add(1) }
+                }
+                return
+            }
+            if let refusal = locationRefusal(item.path, keeps: keeps) {
+                plan.set(i, .refused(refusal.text))
             } else {
                 let locked = Locks.isLocked(item.path)
                 plan.items[i].added = DateAdded.read(item.path)
+                guard identity(of: parentPath) == parent, identity(of: item.path) == expected else {
+                    plan.set(i, .refused(Refusal.changed.text))
+                    continue
+                }
                 let r = backend.moveOne(item.path)
                 if let to = r.trashed {
                     if locked, !Locks.isLocked(to.path) { plan.items[i].unlocked = true }
@@ -231,7 +227,7 @@ public final class TrashJob: Sendable {
     /// `progress` counts the items settled, for a count while it runs.
     public func moveToTrash(_ paths: [String], through gate: TrashGate, backend: TrashBackend = .system,
                             progress: TrashProgress? = nil) -> TrashOutcome {
-        var plan = Trasher.plan(paths, through: gate, job: id)
+        var plan = Trasher.plan(paths, through: gate, job: id, stop: { self.isStopped })
         if isStopped {
             for i in plan.items.indices { plan.set(i, .cancelled) }
         } else {

@@ -25,6 +25,7 @@ package struct PagedFileTable: NSViewRepresentable {
     package var menu: ([String]) -> [TableMenuEntry] = { FileActions.inspectionMenu($0) }
     /// The rows shown now, in order, once an ordering is done.
     package var onOrdered: ([UInt32]) -> Void = { _ in }
+    package var onReadFailure: () -> Void
 
     package init(
         table: SpillTable,
@@ -38,7 +39,8 @@ package struct PagedFileTable: NSViewRepresentable {
         onToggleMark: @escaping (SpillTable.Row) -> Void = { _ in },
         onOpen: @escaping ([String]) -> Void = { _ in },
         menu: @escaping ([String]) -> [TableMenuEntry] = { FileActions.inspectionMenu($0) },
-        onOrdered: @escaping ([UInt32]) -> Void = { _ in }
+        onOrdered: @escaping ([UInt32]) -> Void = { _ in },
+        onReadFailure: @escaping () -> Void = {}
     ) {
         self.table = table
         self.columns = columns
@@ -52,6 +54,7 @@ package struct PagedFileTable: NSViewRepresentable {
         self.onOpen = onOpen
         self.menu = menu
         self.onOrdered = onOrdered
+        self.onReadFailure = onReadFailure
     }
 
     package func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -119,11 +122,13 @@ package struct PagedFileTable: NSViewRepresentable {
         private var orderedTable: SpillTable?
         private var generation = 0
         private var job: Task<Void, Never>?
+        private var ordering = false
         private var selectionRead = 0
         private var selectionJob: Task<Void, Never>?
+        private var menuSelection: (rows: IndexSet, paths: [String])?
         private var syncing = false
         /// Up to this many selected rows are read where the selection changes; more are read off the main thread.
-        package static let inlineSelection = 2_000
+        package static let inlineSelection = 64
 
         package init(_ parent: PagedFileTable) { self.parent = parent }
 
@@ -138,7 +143,12 @@ package struct PagedFileTable: NSViewRepresentable {
         package func reorder() {
             generation += 1
             let run = generation
-            job?.cancel()
+            let previous = job
+            previous?.cancel()
+            ordering = true
+            menuSelection = nil
+            selectionRead += 1
+            selectionJob?.cancel()
             let descriptor = view?.sortDescriptors.first
             let column = descriptor.flatMap { $0.key }.flatMap(FileColumn.init) ?? .size
             let ascending = descriptor?.ascending ?? false
@@ -152,23 +162,25 @@ package struct PagedFileTable: NSViewRepresentable {
                 default: .size
                 }
             job = Task { [weak self] in
-                let work = Task.detached(priority: .userInitiated) { () -> ([UInt32], IndexSet)? in
-                    guard let order = table.ordered(by: sortOrder, ascending: ascending, keep: keep, stop: { Task.isCancelled }) else { return nil }
-                    guard !selected.isEmpty else { return (order, []) }
-                    // Read in the table's own order, so each of its pages is read once.
-                    var found: [Int] = []
-                    for i in order.indices.sorted(by: { order[$0] < order[$1] }) {
-                        if Task.isCancelled { return nil }
-                        if let row = table.row(at: Int(order[i])), selected.contains(row.path) {
-                            found.append(i)
-                            if found.count == selected.count { break }
-                        }
-                    }
-                    return (order, IndexSet(found.sorted()))
+                await previous?.value
+                guard !Task.isCancelled else { return }
+                let work = Task.detached(priority: .userInitiated) {
+                    table.ordering(by: sortOrder, ascending: ascending, selected: selected, keep: keep, stop: { Task.isCancelled })
                 }
                 // A newer ordering stops this one, rather than letting both run to the end.
                 let result = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
-                guard let self, run == generation, let (order, rows) = result else { return }
+                guard let self, run == generation, parent.table === table else { return }
+                job = nil
+                ordering = false
+                guard let (order, rows, paths) = result else {
+                    orderedTable = nil
+                    self.order = []
+                    view?.reloadData()
+                    parent.selection = []
+                    parent.onReadFailure()
+                    return
+                }
+                menuSelection = (rows, paths)
                 install(order, of: table, selecting: rows)
             }
         }
@@ -189,17 +201,6 @@ package struct PagedFileTable: NSViewRepresentable {
             return table.row(at: Int(order[index]))
         }
 
-        /// The paths of many rows, read in the table's own order so each page is read once.
-        nonisolated private static func paths(of numbers: [UInt32], in table: SpillTable, stop: () -> Bool = { false }) -> [String]? {
-            var out: [String] = []
-            out.reserveCapacity(numbers.count)
-            for n in numbers.sorted() {
-                if stop() { return nil }
-                if let row = table.row(at: Int(n)) { out.append(row.path) }
-            }
-            return out
-        }
-
         private func fileRow(_ r: SpillTable.Row) -> FileRow {
             FileRow(id: r.path, name: r.name, size: r.size, modified: r.modified,
                     kind: r.isFolder ? String(localized: "Folder") : r.kind.title, location: r.folder,
@@ -214,7 +215,8 @@ package struct PagedFileTable: NSViewRepresentable {
             if col == .name {
                 let cell = tableView.makeView(withIdentifier: id, owner: nil) as? FileNameCell ?? FileNameCell(identifier: id)
                 cell.configure(r, marked: parent.marks.map { $0.contains(r.id) }, dimUnmeasured: false) { [weak self] in
-                    self?.parent.onToggleMark(spilled)
+                    guard let self, !ordering, orderedTable === parent.table else { return }
+                    parent.onToggleMark(spilled)
                 }
                 return cell
             }
@@ -228,28 +230,49 @@ package struct PagedFileTable: NSViewRepresentable {
         package func tableView(_ tableView: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) { reorder() }
 
         package func tableViewSelectionDidChange(_ notification: Notification) {
-            guard !syncing, let view, let table = orderedTable else { return }
-            let numbers = view.selectedRowIndexes.compactMap { $0 < order.count ? order[$0] : nil }
+            guard !syncing, !ordering, let view, let table = orderedTable, table === parent.table else { return }
+            let rows = view.selectedRowIndexes
             selectionRead += 1
             let read = selectionRead
-            selectionJob?.cancel()
-            guard numbers.count > Self.inlineSelection else {
-                let ids = Set(numbers.compactMap { table.row(at: Int($0))?.path })
+            let previous = selectionJob
+            previous?.cancel()
+            menuSelection = nil
+            guard rows.count > Self.inlineSelection else {
+                selectionJob = nil
+                let paths = rows.compactMap { row($0)?.path }
+                let ids = paths.count == rows.count ? Set(paths) : []
                 if ids != parent.selection { parent.selection = ids }
+                if paths.count != rows.count { parent.onReadFailure() }
                 return
             }
-            // Select All in a list of a million rows reads a million rows: off the main thread.
+            if !parent.selection.isEmpty { parent.selection = [] }
+            // Keep the index expansion and the path set off the main actor too.
+            let order = order
             selectionJob = Task { [weak self] in
-                let work = Task.detached(priority: .userInitiated) { Self.paths(of: numbers, in: table, stop: { Task.isCancelled }) }
-                let found = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
-                guard let self, read == selectionRead, let found else { return }
-                let ids = Set(found)
-                if ids != parent.selection { parent.selection = ids }
+                await previous?.value
+                guard !Task.isCancelled else { return }
+                let work = Task.detached(priority: .userInitiated) { () -> (Set<String>, [String])? in
+                    var paths: [String] = []
+                    paths.reserveCapacity(rows.count)
+                    let numbers = rows.compactMap { $0 < order.count ? order[$0] : nil }
+                    guard numbers.count == rows.count,
+                          table.visitRows(numbers, stop: { Task.isCancelled }, visit: { paths.append($0.path) }) else { return nil }
+                    return (Set(paths), paths)
+                }
+                let result = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+                guard let self, read == selectionRead, table === parent.table else { return }
+                selectionJob = nil
+                if let (ids, paths) = result {
+                    menuSelection = (rows, paths)
+                    parent.selection = ids
+                } else {
+                    parent.onReadFailure()
+                }
             }
         }
 
         @objc package func doubleClicked() {
-            guard let view, let r = row(view.clickedRow) else { return }
+            guard !ordering, orderedTable === parent.table, let view, let r = row(view.clickedRow) else { return }
             parent.onOpen([r.path])
         }
 
@@ -258,14 +281,18 @@ package struct PagedFileTable: NSViewRepresentable {
             guard let view else { return [] }
             if clicked >= 0, !view.selectedRowIndexes.contains(clicked) { return row(clicked).map { [$0.path] } ?? [] }
             let selected = view.selectedRowIndexes
-            guard selected.count > Self.inlineSelection, let table = orderedTable else { return selected.compactMap { row($0)?.path } }
-            return Self.paths(of: selected.compactMap { $0 < order.count ? order[$0] : nil }, in: table) ?? []
+            if let menuSelection, menuSelection.rows == selected { return menuSelection.paths }
+            guard selected.count <= Self.inlineSelection else { return [] }
+            let paths = selected.compactMap { row($0)?.path }
+            return paths.count == selected.count ? paths : []
         }
 
         package func menuNeedsUpdate(_ menu: NSMenu) {
             menu.removeAllItems()
-            guard let view else { return }
-            add(parent.menu(targets(clicked: view.clickedRow)), to: menu)
+            guard !ordering, orderedTable === parent.table, let view else { return }
+            let paths = targets(clicked: view.clickedRow)
+            guard !paths.isEmpty else { return }
+            add(parent.menu(paths), to: menu)
         }
 
         private func add(_ entries: [TableMenuEntry], to menu: NSMenu) {

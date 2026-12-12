@@ -78,6 +78,25 @@ import StorageKit
         #expect(!jobs.isBusy)
     }
 
+    @Test func stoppingDuringPreflightSkipsTheRestOfTheChecksAndMovesNothing() async throws {
+        let box = try Sandbox()
+        let paths = try (0..<10).map { try box.file("cache/\($0)", bytes: 10).path }
+        let jobs = TrashJobs()
+        let job = await jobs.begin(.moveToTrash)
+        defer { jobs.end(job) }
+        let gate = TrashGate(still: { path in
+            #expect(path == paths.first)
+            job.stop()
+            return true
+        }, protections: TrashGate.keepsNothing)
+        let progress = TrashProgress()
+        let result = job.moveToTrash(paths, through: gate, backend: try testBin(box), progress: progress)
+        #expect(result.moved.isEmpty && result.failed.map(\.path) == paths)
+        #expect(job.plans.first?.items.allSatisfy { $0.status == .cancelled } == true)
+        #expect(progress.done == 0)
+        #expect(paths.allSatisfy { FileManager.default.fileExists(atPath: $0) })
+    }
+
     @Test func aStoppedJobLeavesTheRestAndSaysSo() async throws {
         let box = try Sandbox()
         let a = try box.file("cache/a", bytes: 10).path

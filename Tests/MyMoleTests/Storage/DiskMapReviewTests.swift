@@ -41,6 +41,29 @@ import Testing
         throw NSError(domain: "SyntheticReviewTimeout", code: 1)
     }
 
+    @Test func failedKeepWriteBlocksRemovalEvenWhenTheOldListIsReadable() async throws {
+        let box = try Box()
+        let model = box.model()
+        let list = model.protections.keepList
+        try CleanKeepList().save(to: list)
+        let lock = URL(fileURLWithPath: list.path + ".lock", isDirectory: true)
+        try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: false)
+        let folder = Marked(path: box.home + "/build", name: "Build", size: 1, isFolder: true)
+        let child = folder.path + "/large.bin"
+        let other = Marked(path: box.home + "/small.txt", name: "Small", size: 1, isFolder: false)
+        model.mark([folder, other])
+        model.keepAlways([child])
+        #expect(model.markedPaths == [other.path])
+        await model.reloadKeep()
+        #expect(model.keep.saveProblem != nil && model.keep.protects(folder.path))
+        model.trashMarked()
+        #expect(!model.trashing && box.exists("small.txt"))
+        try FileManager.default.moveItem(at: lock, to: box.root.appending(path: "old-lock"))
+        model.keepAlways([child])
+        #expect(model.keep.blocker == nil)
+        #expect(try CleanKeepList.load(from: list).paths == [child])
+    }
+
     @Test func uncheckingListedFoldersClearsTheirPartsAndPreservesChoicesElsewhere() throws {
         let box = try Box()
         let model = box.model()
@@ -222,6 +245,33 @@ import Testing
         await model.scanJob?.value
         #expect(box.exists("build/large.bin") && box.exists("small.txt") && box.exists(".hidden"))
         #expect(model.root?.fileCount == 3)
+    }
+
+    @Test func bulkMoveRechecksProtectionsAfterPreparingHintsAndUndoRestoresTheBatch() async throws {
+        let box = try Box()
+        let model = box.model()
+        let names = (0..<512).map { "sample-\($0).bin" }
+        for name in names {
+            try Data([1]).write(to: box.root.appending(path: "home/" + name))
+        }
+        model.scan(path: box.home)
+        await model.scanJob?.value
+        await model.chooseAllContents()
+        #expect(model.markedPaths.count == names.count + 3)
+        #expect(model.markedBytes == model.marked.values.reduce(0) { $0 + $1.size })
+        await model.warmRemovalHints()
+        let kept = box.home + "/" + names[0]
+        try CleanKeepList(paths: [kept]).save(to: model.protections.keepList)
+        model.trashMarked()
+        await model.trashJob?.value
+        await model.scanJob?.value
+        #expect(box.exists(names[0]) && !box.exists("build"))
+        #expect(names.dropFirst().allSatisfy { !box.exists($0) })
+        #expect(model.root?.fileCount == 1)
+        await model.undoTrash()?.value
+        await model.scanJob?.value
+        #expect(names.allSatisfy { box.exists($0) })
+        #expect(model.root?.fileCount == names.count + 3 && !model.canUndo)
     }
 
     @Test func emptyingAllContentsUpdatesTheWholePresentationBeforeTheRefreshCanRun() async throws {
@@ -437,6 +487,9 @@ import Testing
         let small = URL(fileURLWithPath: box.home + "/small.txt")
         try FileManager.default.moveItem(at: small, to: box.root.appending(path: "original.txt"))
         try Data([8]).write(to: small)
+        // Choosing the same row again from a list with no identity must
+        // preserve the identity captured by Choose All Contents.
+        model.mark([Marked(path: small.path, name: "small.txt", size: 1, isFolder: false)])
         try CleanKeepList(paths: [box.home + "/.hidden"]).save(to: model.protections.keepList)
         model.beginTrashReview()
         model.showReview = false

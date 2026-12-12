@@ -5,6 +5,7 @@ import SwiftUI
 /// The Disk Map pane: chart and list side by side, plus Large Files,
 /// Changes since the last scan, and the folders that couldn't be read.
 struct StorageView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("diskMap.listWidth") private var listWidth = 0.0
     @AppStorage("diskMap.chartHidden") private var chartHidden = false
     @Bindable var model: StorageModel
@@ -125,7 +126,16 @@ struct StorageView: View {
     /// wide as the pane. Neither ever runs past the window, whatever its size.
     private var browse: some View {
         Group {
-            if chartHidden {
+            if model.root == nil && !model.scanning {
+                ContentUnavailableView {
+                    Label("No Mapped Contents", systemImage: "internaldrive")
+                } actions: {
+                    Button("Scan Again", action: model.refreshCurrent)
+                        .disabled(model.trashing)
+                }
+            } else if chartHidden && model.root == nil {
+                DiskMapLoading(files: model.liveFiles)
+            } else if chartHidden {
                 InspectorList(model: model)
             } else {
                 ListSplit(width: $listWidth) { chart } list: { InspectorList(model: model) }
@@ -134,10 +144,21 @@ struct StorageView: View {
     }
 
     private var chart: some View {
+        let waiting = model.awaitingChart
+        return ZStack {
+            if waiting {
+                DiskMapLoading(files: model.liveFiles)
+                    .transition(.opacity)
+            } else {
+                mappedChart.transition(.opacity)
+            }
+        }
+        .animation(reduceMotion ? nil : Motion.content, value: waiting)
+    }
+
+    private var mappedChart: some View {
         ZStack {
-            if model.root == nil {
-                CenterCard(symbol: nil, title: "Scanning…", subtitle: "\(model.liveFiles) files so far") {}
-            } else if model.currentIsEmpty {
+            if model.currentIsEmpty {
                 ContentUnavailableView("No Mapped Contents", systemImage: "folder",
                     description: Text("This folder has no files or folders in the current map."))
                     .transition(.opacity)
@@ -155,7 +176,7 @@ struct StorageView: View {
                 .transition(.opacity)
             }
         }
-        .animation(Motion.content, value: model.currentIsEmpty)
+        .animation(reduceMotion ? nil : Motion.content, value: model.currentIsEmpty)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // Under the chart, never over it: boxes and bars fill their area.
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -172,8 +193,13 @@ struct StorageView: View {
             if model.currentIsEmpty {
                 Text("No Mapped Contents")
                     .accessibilityValue(Text("This folder has no files or folders in the current map."))
-            } else {
-                ForEach((model.current?.subfolders ?? []).sorted { $0.size > $1.size }.prefix(30), id: \.path) { f in
+            } else if let current = model.current {
+                // Only announce published branches, using the same ranks as the bars.
+                let folders = model.barRanks(in: current).shown.compactMap { part -> Folder? in
+                    if case .folder(let f) = part { return f }
+                    return nil
+                }
+                ForEach(folders.prefix(30), id: \.path) { f in
                     Text(f.name)
                         .accessibilityValue(Self.share(f, of: model.current))
                         .accessibilityAddTraits(.isButton)
@@ -181,6 +207,41 @@ struct StorageView: View {
                 }
             }
         }
+    }
+}
+
+/// Fixed bounds keep the sweep steady as the file count changes. There
+/// is no estimated percentage until the disk has actually been measured.
+struct DiskMapLoading: View {
+    @Environment(\.palette) private var palette
+    let files: Int
+
+    var body: some View {
+        GeometryReader { geo in
+            let side = min(360, geo.size.width, geo.size.height)
+            ZStack {
+                PulseRings()
+                VStack(spacing: DS.Space.sm) {
+                    if side >= 270 {
+                        Image(systemName: "internaldrive.fill")
+                            .font(.title)
+                            .foregroundStyle(palette.accentText.color)
+                            .accessibilityHidden(true)
+                    }
+                    Text("Scanning…")
+                        .font(.headline)
+                    Text("\(files) files so far")
+                        .font(.callout.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                .multilineTextAlignment(.center)
+                .frame(width: side * 0.6)
+                .accessibilityElement(children: .combine)
+            }
+            .frame(width: side, height: side)
+            .position(x: geo.size.width / 2, y: geo.size.height / 2)
+        }
+        .padding(DS.Space.lg)
     }
 }
 
@@ -262,7 +323,13 @@ struct PathBar: View {
                     if n > 1 { proxy.scrollTo(n - 1, anchor: .trailing) }
                 }
             }
-            if let space = model.diskSpace, let root = model.root, !model.scanning {
+            if model.scanning && !model.awaitingChart {
+                HStack(spacing: DS.Space.sm) {
+                    PulseDot().accessibilityHidden(true)
+                    Text("Scanning…").font(.callout).foregroundStyle(.secondary)
+                }
+                .fixedSize()
+            } else if let space = model.diskSpace, let root = model.root, !model.scanning {
                 OutsideTheMap(space: space, mapped: root.size, showDetails: model.loadDiskSnapshots) { model.showSystemData = true }
                     .fixedSize()
             }

@@ -63,7 +63,7 @@ import StorageKit
         let reclaims = StorageModel.reclaims(of: input.items, known: input.known, stop: { progress.isCancelled })
         guard !progress.isCancelled else { return value }
         value.itemFrees = reclaims.mapValues(\.bytes)
-        value.frees = reclaims.values.reduce(Reclaim(), +).bytes
+        value.frees = reclaims.values.reduce(into: Reclaim()) { $0.add($1) }.bytes
         if input.inspectOpenFiles {
             let biggest = files.filter { $0.size >= 100_000_000 }.sorted { $0.size > $1.size }.prefix(4)
             for file in biggest {

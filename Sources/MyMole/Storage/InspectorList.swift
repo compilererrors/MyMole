@@ -290,13 +290,13 @@ struct InspectorList: View {
         let current = treeState.rootID == root.id && treeState.revision == model.revision
         let visible = current ? treeState.visible : []
         let selected = current ? model.selection.compactMap { treeState.byPath[$0] } : []
-        let marks = Set(model.marked.keys)
+        let marks = model.markedPaths
         let allChosen = current && visible.allSatisfy { $0.pending || marks.contains($0.path) || Marked.parent(of: $0.path, in: marks) != nil }
         return VStack(spacing: 0) {
             DiskOutline(
                 root: root, revision: model.revision, ready: model.isReady,
                 state: treeState, selection: $model.selection, expanded: $model.treeExpanded,
-                marks: model.opened == nil ? Set(model.marked.keys) : nil,
+                marks: model.opened == nil ? marks : nil,
                 row: fileRow,
                 onToggle: { model.toggle($0.marked) },
                 onOpen: { entries in
@@ -329,7 +329,7 @@ struct InspectorList: View {
             autosave: "diskMap.browse.2",
             sortRequest: model.browseSort,
             selection: $model.selection,
-            marks: model.opened == nil ? Set(model.marked.keys) : nil,
+            marks: model.opened == nil ? model.markedPaths : nil,
             onToggleMark: { id in byID[id].map { model.toggle($0.marked) } },
             onOpen: { ids in
                 let chosen = ids.compactMap { byID[$0] }.filter { !$0.pending }
@@ -386,7 +386,7 @@ struct InspectorList: View {
         out.append(.action(String(localized: "Select All Listed")) { model.selection = readyPaths })
         out.append(.action(String(localized: "Invert Selection")) { model.selection = readyPaths.subtracting(model.selection) })
         out.append(.divider)
-        let marks = Set(model.marked.keys)
+        let marks = model.markedPaths
         let parents = Set(chosen.compactMap { Marked.parent(of: $0.path, in: marks) })
         let unmarked = chosen.filter { !model.isMarked($0.path) && Marked.parent(of: $0.path, in: marks) == nil }
         if !unmarked.isEmpty {
@@ -524,6 +524,7 @@ private struct WholeScanSearch: View {
     let index: ScanIndex
     /// The matches in memory, or on disk once they're past the memory set in Large results.
     @State private var result = OffMain<Found>(Found())
+    @State private var choiceJob: Task<Void, Never>?
 
     /// The matches with their table rows and the look-up from a row to its
     /// match, made together off the main thread, so drawing builds nothing per match.
@@ -557,7 +558,7 @@ private struct WholeScanSearch: View {
                     autosave: "diskMap.search",
                     sortRequest: model.browseSort,
                     selection: $model.selection,
-                    marks: model.opened == nil ? Set(model.marked.keys) : nil,
+                    marks: model.opened == nil ? model.markedPaths : nil,
                     onToggleMark: { id in found.hit(id).map { model.toggle($0.marked) } },
                     onOpen: { ids in
                         let chosen = ids.compactMap { found.hit($0) }
@@ -607,7 +608,7 @@ private struct WholeScanSearch: View {
         }
         .task(id: Key(filter: model.browseFilter, revision: model.revision)) {
             // What a move took out since the index was made is left out by its path: the map isn't read here.
-            let (index, filter, moved, hasMap) = (index, model.browseFilter, model.movedSinceIndex, model.root != nil)
+            let (index, filter, removed, hasMap) = (index, model.browseFilter, model.isRemoved, model.root != nil)
             let (budget, base) = (model.largeResultBudget(), model.spillBase)
             await result.update(count: index.entries.count) {
                 // Every match, however many; only what's still in the map
@@ -621,7 +622,7 @@ private struct WholeScanSearch: View {
                 let hits = r.found.compactMap { i -> ScanHit? in
                     let e = index.entries[i]
                     let path = index.path(i)
-                    guard hasMap, moved.isEmpty || !(moved.contains(path) || Marked.parent(of: path, in: moved) != nil) else { return nil }
+                    guard hasMap, !removed(path) else { return nil }
                     return ScanHit(path: path, name: e.name, size: e.size, modified: e.modified, kind: e.kind, isFolder: e.isFolder)
                 }
                 // Past the budget the matches go to disk; a failed write keeps them in memory.
@@ -645,7 +646,7 @@ private struct WholeScanSearch: View {
             table: spill, columns: [.name, .size, .modified, .kind, .location], hiddenByDefault: [.modified, .kind],
             autosave: "diskMap.search", filterKey: AnyHashable(ObjectIdentifier(spill)), keep: { _ in true },
             selection: $model.selection,
-            marks: model.opened == nil ? Set(model.marked.keys) : nil,
+            marks: model.opened == nil ? model.markedPaths : nil,
             onToggleMark: { r in model.toggle(Marked(path: r.path, name: r.name, size: r.size, isFolder: r.isFolder)) },
             onOpen: { paths in
                 if paths.count == 1, let path = paths.first, model.root?.find(path: path) != nil {
@@ -661,20 +662,14 @@ private struct WholeScanSearch: View {
                     .action(String(localized: "Choose for Removal")) { chooseSpilled(Set(ids), from: spill) },
                     .divider,
                 ] + FileActions.menu(ids)
-            })
+            }, onReadFailure: model.reportUnreadableList)
+        .onDisappear { choiceJob?.cancel() }
     }
 
-    /// Chooses the matches whose paths are in `paths`, read from the table off the main thread.
     private func chooseSpilled(_ paths: Set<String>, from spill: SpillTable) {
-        Task {
-            let chosen = await Task.detached(priority: .userInitiated) { () -> [Marked] in
-                (0..<spill.count).compactMap { i in
-                    guard let r = spill.row(at: i), paths.contains(r.path) else { return nil }
-                    return Marked(path: r.path, name: r.name, size: r.size, isFolder: r.isFolder)
-                }
-            }.value
-            guard result.value.spill === spill else { return }
-            model.mark(chosen)
+        let filter = model.browseFilter
+        choiceJob = model.chooseSpilled(spill, order: nil, paths: paths, replacing: choiceJob) {
+            !result.working && result.value.spill === spill && model.browseFilter == filter
         }
     }
 

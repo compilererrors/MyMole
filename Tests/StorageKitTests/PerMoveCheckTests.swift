@@ -27,6 +27,75 @@ import StorageKit
         #expect(String(decoding: FileManager.default.contents(atPath: b) ?? Data(), as: UTF8.self) == "other")
     }
 
+    @Test func newlyKeptDescendantStopsItsParentInTheSameBatch() throws {
+        let box = try Sandbox()
+        let first = try box.file("cache/first", bytes: 10).path
+        let child = try box.file("cache/folder/child", bytes: 10).path
+        let folder = box.path + "/cache/folder"
+        let protections = UserProtections(root: box.url.appending(path: "rules"))
+        let bin = try testBin(box)
+        let backend = TrashBackend { path in
+            let result = bin.moveOne(path)
+            if path == first {
+                do { try CleanKeepList(paths: [child]).save(to: protections.keepList) }
+                catch { Issue.record("Could not save the test list") }
+            }
+            return result
+        }
+        let gate = TrashGate(still: { _ in true }, protections: { try protections.read() })
+        let out = Trasher.moveToTrash([first, folder], through: gate, backend: backend)
+        #expect(out.moved.map(\.original.path) == [first])
+        #expect(out.failed.map(\.reason) == [Trasher.Refusal.kept.text])
+        #expect(FileManager.default.fileExists(atPath: child))
+        #expect(Trasher.restore(out.moved).isEmpty)
+    }
+
+    @Test func unreadableRulesStopTheRestOfAFastBatchAndSettleProgress() throws {
+        let box = try Sandbox()
+        let paths = try (0..<5).map { try box.file("cache/item-\($0)", bytes: 10).path }
+        let reads = Counter()
+        let gate = TrashGate(still: { _ in true }, protections: {
+            if reads.next() == 3 { throw CocoaError(.fileReadNoPermission) }
+            return { $0 == paths[3] }
+        })
+        let progress = TrashProgress()
+        var plan = Trasher.plan(paths, through: gate)
+        Trasher.run(&plan, through: gate, backend: try testBin(box), progress: progress)
+        #expect(plan.isFinished && progress.done == paths.count)
+        #expect(plan.outcome.moved.map(\.original.path) == [paths[0]])
+        #expect(plan.items[3].status == .refused(Trasher.Refusal.kept.text))
+        #expect(paths.dropFirst().allSatisfy { FileManager.default.fileExists(atPath: $0) })
+        #expect(Trasher.restore(plan.outcome.moved).isEmpty)
+    }
+
+    @Test(arguments: [1, 2]) func aReplacementDuringEitherCheckStays(check: Int) throws {
+        let box = try Sandbox()
+        let path = try box.file("cache/item", bytes: 10).path
+        let aside = box.path + "/original"
+        let replacement = try box.file("replacement", bytes: 15).path
+        let calls = Counter()
+        let gate = TrashGate(still: { p in
+            if calls.next() == check {
+                #expect(rename(p, aside) == 0)
+                #expect(rename(replacement, p) == 0)
+            }
+            return true
+        }, protections: TrashGate.keepsNothing)
+        let result = Trasher.moveToTrash([path], through: gate, backend: try testBin(box))
+        #expect(result.moved.isEmpty && result.failed.map(\.reason) == [Trasher.Refusal.changed.text])
+        #expect(try Data(contentsOf: URL(fileURLWithPath: path)).count == 15)
+    }
+
+    @Test func repeatedPathsKeepTheirOwnDecisions() throws {
+        let box = try Sandbox()
+        let path = try box.file("cache/item", bytes: 10).path
+        let calls = Counter()
+        let gate = TrashGate(still: { _ in calls.next() != 1 }, protections: TrashGate.keepsNothing)
+        let plan = Trasher.plan([path, path], through: gate)
+        #expect(plan.items[0].status == .refused(Trasher.Refusal.changed.text))
+        #expect(plan.items[1].status == .waiting)
+    }
+
     @Test func protectionsAreReadAgainRightBeforeMoving() throws {
         let box = try Sandbox()
         let a = try box.file("cache/a", bytes: 10).path

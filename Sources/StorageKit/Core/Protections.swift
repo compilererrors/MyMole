@@ -49,6 +49,7 @@ public struct UserProtections: Sendable {
     /// item inside it.
     public func read() throws -> @Sendable (String) -> Bool {
         let kept = try lists().combined.resolved
+        guard !kept.paths.isEmpty else { return { _ in false } }
         return Trasher.resolving { kept.protects($0) }
     }
 

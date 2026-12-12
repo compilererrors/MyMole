@@ -235264,6 +235264,100 @@
         }
       }
     },
+    "The file list couldn't be read. Scan again to refresh it." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Dateiliste konnte nicht gelesen werden. Scanne erneut, um sie zu aktualisieren."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se ha podido leer la lista de archivos. Vuelve a analizar para actualizarla."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible de lire la liste des fichiers. Relancez l’analyse pour l’actualiser."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "फ़ाइलों की सूची पढ़ी नहीं जा सकी। इसे अपडेट करने के लिए फिर से स्कैन करें।"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossibile leggere l’elenco dei file. Ripeti la scansione per aggiornarlo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイルリストを読み取れませんでした。もう一度スキャンして更新してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "파일 목록을 읽을 수 없습니다. 다시 스캔하여 목록을 새로 고치세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De bestandslijst kon niet worden gelezen. Scan opnieuw om de lijst te vernieuwen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nie udało się odczytać listy plików. Zeskanuj ponownie, aby ją odświeżyć."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível ler a lista de arquivos. Faça uma nova verificação para atualizá-la."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Det gick inte att läsa fillistan. Skanna igen för att uppdatera den."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dosya listesi okunamadı. Listeyi yenilemek için tekrar tarayın."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không thể đọc danh sách tệp. Hãy quét lại để cập nhật danh sách."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法读取文件列表。请重新扫描以刷新列表。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法讀取檔案列表。請重新掃描以重新整理列表。"
+          }
+        }
+      }
+    },
     "The folder couldn't be read." : {
       "localizations" : {
         "de" : {

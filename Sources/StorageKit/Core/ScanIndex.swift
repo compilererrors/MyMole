@@ -14,6 +14,7 @@ public struct ScanIndex: Sendable {
         public let modified: Date
         public let kind: FileKind
         public let isFolder: Bool
+        fileprivate let hidden: Bool
     }
 
     public private(set) var entries: [Entry] = []
@@ -39,18 +40,23 @@ public struct ScanIndex: Sendable {
                 truncated = true
                 break
             }
+            // The root itself is outside the search scope. Its children
+            // inherit only hidden names encountered below it.
+            let hidden = parent >= 0 && (entries[Int(parent)].hidden || folder.name.utf8.first == UInt8(ascii: "."))
             entries.append(Entry(
                 name: folder.name, parent: parent, size: folder.size, modified: folder.latestChange,
-                kind: folder.inheritedKind ?? .other, isFolder: true))
+                kind: folder.inheritedKind ?? .other, isFolder: true, hidden: hidden))
             for f in folder.listedFiles {
                 if stop() { truncated = true; break }
                 guard entries.count < limit else {
                     truncated = true
                     break
                 }
-                entries.append(Entry(name: f.name, parent: here, size: f.size, modified: f.modified, kind: f.kind, isFolder: false))
+                entries.append(Entry(name: f.name, parent: here, size: f.size, modified: f.modified, kind: f.kind,
+                                     isFolder: false, hidden: hidden || f.name.utf8.first == UInt8(ascii: ".")))
             }
-            for sub in folder.subfolders.sorted(by: { $0.size > $1.size }) {
+            let children = folder.isFinished ? folder.subfolders : folder.subfolders.sorted { $0.size > $1.size }
+            for sub in children {
                 if stop() { truncated = true; break }
                 queue.append((sub, here))
             }
@@ -85,13 +91,13 @@ public struct ScanIndex: Sendable {
     ) -> (found: [Int], more: Bool) {
         var found: [Int] = []
         var scratch: [UInt8] = []
-        var hidden = [Bool](repeating: false, count: entries.count)
-        for i in entries.indices where entries[i].parent >= 0 {
-            hidden[i] = hidden[Int(entries[i].parent)] || entries[i].name.utf8.first == UInt8(ascii: ".")
-        }
         // A word with a slash can lie across two names, so the whole path is
         // put together for it; "~" stands for a path, the home folder's.
-        if let every = search.every, !search.hasPathWords {
+        if search.isEmpty {
+            for i in entries.indices where entries[i].parent >= 0 && keep(entries[i], entries[i].hidden) {
+                found.append(i)
+            }
+        } else if let every = search.every, !search.hasPathWords {
             // A path holds the words its folder's path holds and those its
             // own name adds. Folders come before what's in them, so each
             // entry starts from its folder's words and no path is put together.
@@ -101,14 +107,15 @@ public struct ScanIndex: Sendable {
                 var words = e.parent >= 0 ? held[Int(e.parent)] : search.mask(of: rootPath, scratch: &scratch)
                 if e.parent >= 0, words != every { words |= search.mask(of: e.name, wanted: every & ~words, scratch: &scratch) }
                 if e.isFolder { held[i] = words }
-                if e.parent >= 0, search.accepts(words), keep(e, hidden[i]) { found.append(i) }
+                if e.parent >= 0, search.accepts(words), keep(e, e.hidden) { found.append(i) }
             }
         } else {
-            for i in entries.indices where entries[i].parent >= 0 && keep(entries[i], hidden[i]) && search.matches(path(i), scratch: &scratch) {
+            for i in entries.indices where entries[i].parent >= 0 && keep(entries[i], entries[i].hidden) && search.matches(path(i), scratch: &scratch) {
                 found.append(i)
             }
         }
         found.sort { entries[$0].size > entries[$1].size }
-        return (Array(found.prefix(limit)), found.count > limit)
+        if found.count <= limit { return (found, false) }
+        return (Array(found.prefix(limit)), true)
     }
 }

@@ -23,6 +23,25 @@ import StorageKit
         #expect(!index.truncated)
     }
 
+    @Test func hiddenNamesAreInheritedBelowTheSearchRootForAllQueryTypes() {
+        let root = Folder(name: ".scope", parent: nil, rootPath: "/synthetic/.scope")
+        for name in [".private", "visible"] {
+            let folder = Folder(name: name, parent: root)
+            folder.listedFiles = ["item.bin", ".item.bin"].map {
+                FileItem(name: $0, size: 2_000_000, modified: .distantPast, kind: .other)
+            }
+            root.subfolders.append(folder)
+        }
+        root.finish()
+        let index = ScanIndex(root)
+        for query in ["", "item", "/item"] {
+            let matches = index.search(WordSearch(query)) { entry, hidden in !entry.isFolder && !hidden }
+            #expect(matches.found.map(index.path) == [root.path + "/visible/item.bin"])
+        }
+        let hidden = index.search(WordSearch("")) { _, hidden in hidden }
+        #expect(hidden.found.count == 4)
+    }
+
     @Test func aScanBiggerThanTheLimitIsSaidToBe() throws {
         let box = try Sandbox()
         for i in 0..<5 { try box.file("f\(i)/x.bin", bytes: 1_100_000) }

@@ -49,6 +49,34 @@ import StorageKit
 
     private func largest(_ f: Folder) -> Folder { f.subfolders[0] }
 
+    @Test func bulkPruningAndUndoPreserveTotalsAndIgnoreRepeatedNames() throws {
+        let root = tree(seed: 41)
+        let area = largest(root)
+        let dir = largest(area)
+        let files = (0..<6_000).map { i in
+            FileItem(name: "sample-\(i).bin", size: Int64(i + 2_000_000), modified: .distantPast,
+                     kind: i.isMultiple(of: 3) ? .archives : .media)
+        }
+        dir.listedFiles.append(contentsOf: files)
+        for file in files { dir.ownBytes[file.kind] += file.size }
+        dir.finish()
+        area.finish()
+        root.finish()
+        let bytes = root.totalBytes, count = root.fileCount
+        let selected = files.filter { $0.size.isMultiple(of: 2) }
+        let removed = dir.removeFiles(named: Set(selected.map(\.name) + ["unknown"]))
+        #expect(removed == Array(selected.reversed()))
+        #expect(root.fileCount == count - selected.count)
+        #expect(root.size == bytes.total - selected.reduce(0) { $0 + $1.size })
+        let folders = root.removeFolders(named: Set(root.subfolders.filter { $0 !== area }.map(\.name)))
+        #expect(root.subfolders.count == 1 && root.size == area.size)
+        root.restoreFolders(folders + folders)
+        dir.restoreFiles(removed + removed)
+        #expect(root.totalBytes == bytes && root.fileCount == count)
+        #expect(dir.listedFiles.map(\.size) == dir.listedFiles.map(\.size).sorted(by: >))
+        #expect(outOfOrder(root).isEmpty)
+    }
+
     @Test func finishedFoldersStayLargestFirstWhateverChanges() throws {
         for seed in 1...20 as ClosedRange<UInt64> {
             let root = tree(seed: seed)

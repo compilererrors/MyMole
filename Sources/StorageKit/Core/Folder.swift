@@ -411,23 +411,83 @@ public final class Folder: Identifiable, @unchecked Sendable {
         propagate(removing: child.totalBytes, shared: child.sharedBytes, clones: child.openClones, files: child.fileCount)
     }
 
-    /// Removes a listed file and subtracts it from every ancestor.
-    public func removeFile(named name: String) {
-        guard let i = listedFiles.firstIndex(where: { $0.name == name }) else { return }
-        let f = listedFiles.remove(at: i)
-        var bytes = KindBytes()
-        bytes[f.kind] = f.size
-        ownBytes.subtract(bytes)
-        ownShared = max(0, ownShared - f.shared)
-        let clones = f.clones?.open ?? [:]
-        Self.count(clones, by: -1, in: &ownClones, shared: &ownShared)
-        // Its blocks are no longer counted here, so a refresh of another
-        // folder holding a name of it counts them there.
-        if let number = f.linkNumber, let links = ownLinks {
-            let rest = links.filter { $0 != number }
-            ownLinks = rest.isEmpty ? nil : rest
+    /// Compact each sibling list once, retaining the actual nodes for Undo.
+    package func removeFolders(named names: Set<String>) -> [Folder] {
+        guard !names.isEmpty else { return [] }
+        var remaining = names
+        var removed: [Folder] = []
+        subfolders.removeAll { child in
+            guard remaining.remove(child.name) != nil else { return false }
+            removed.append(child)
+            return true
         }
-        propagate(removing: bytes, shared: f.shared, clones: clones, files: 1)
+        for child in removed {
+            propagate(removing: child.totalBytes, shared: child.sharedBytes, clones: child.openClones, files: child.fileCount)
+        }
+        return removed
+    }
+
+    public func removeFile(named name: String) {
+        _ = removeFiles(named: [name])
+    }
+
+    package func removeFiles(named names: Set<String>) -> [FileItem] {
+        guard !names.isEmpty else { return [] }
+        var remaining = names
+        var removed: [FileItem] = []
+        listedFiles.removeAll { file in
+            guard remaining.remove(file.name) != nil else { return false }
+            removed.append(file)
+            return true
+        }
+        accountForFiles(removed, adding: false)
+        return removed
+    }
+
+    /// Ordinary files change the ancestors' totals once per directory. Shared
+    /// families still need each membership change in order to reopen or close.
+    private func accountForFiles(_ files: [FileItem], adding: Bool) {
+        guard !files.isEmpty else { return }
+        var bytes = KindBytes()
+        var count = 0
+        var links: [UInt64] = []
+        for file in files {
+            if let number = file.linkNumber { links.append(number) }
+            if file.shared == 0 && file.clones == nil {
+                bytes[file.kind] += file.size
+                count += 1
+                continue
+            }
+            var part = KindBytes()
+            part[file.kind] = file.size
+            let clones = file.clones?.open ?? [:]
+            if adding {
+                ownBytes.add(part)
+                ownShared += file.shared
+                Self.count(clones, by: 1, in: &ownClones, shared: &ownShared)
+                propagate(adding: part, shared: file.shared, clones: clones, files: 1)
+            } else {
+                ownBytes.subtract(part)
+                ownShared = max(0, ownShared - file.shared)
+                Self.count(clones, by: -1, in: &ownClones, shared: &ownShared)
+                propagate(removing: part, shared: file.shared, clones: clones, files: 1)
+            }
+        }
+        if !links.isEmpty {
+            if adding { ownLinks = (ownLinks ?? []) + links }
+            else {
+                let gone = Set(links)
+                ownLinks = ownLinks?.filter { !gone.contains($0) }
+            }
+        }
+        guard count > 0 else { return }
+        if adding {
+            ownBytes.add(bytes)
+            propagate(adding: bytes, shared: 0, clones: [:], files: count)
+        } else {
+            ownBytes.subtract(bytes)
+            propagate(removing: bytes, shared: 0, clones: [:], files: count)
+        }
     }
 
     /// The small files `removeSmallFiles()` took out, to put back on Undo.
@@ -484,25 +544,31 @@ public final class Folder: Identifiable, @unchecked Sendable {
 
     /// Puts back a subfolder removed with `remove(_:)` (undo).
     public func restore(_ child: Folder) {
-        guard !subfolders.contains(where: { $0 === child }) else { return }
-        subfolders.append(child)
-        subfolders.sort { $0.size > $1.size }
-        propagate(adding: child.totalBytes, shared: child.sharedBytes, clones: child.openClones, files: child.fileCount)
+        restoreFolders([child])
     }
 
-    /// Puts back a file removed with `removeFile(named:)` (undo).
+    package func restoreFolders(_ children: [Folder]) {
+        guard !children.isEmpty else { return }
+        var present = Set(subfolders.map(\.id))
+        for child in children where present.insert(child.id).inserted {
+            subfolders.append(child)
+            propagate(adding: child.totalBytes, shared: child.sharedBytes, clones: child.openClones, files: child.fileCount)
+        }
+        subfolders.sort { $0.size > $1.size }
+    }
+
     public func restoreFile(_ file: FileItem) {
-        guard !listedFiles.contains(where: { $0.name == file.name }) else { return }
-        listedFiles.append(file)
+        restoreFiles([file])
+    }
+
+    package func restoreFiles(_ files: [FileItem]) {
+        guard !files.isEmpty else { return }
+        var present = Set(listedFiles.map(\.name))
+        let added = files.filter { present.insert($0.name).inserted }
+        guard !added.isEmpty else { return }
+        listedFiles.append(contentsOf: added)
         listedFiles.sort { $0.size > $1.size }
-        var bytes = KindBytes()
-        bytes[file.kind] = file.size
-        ownBytes.add(bytes)
-        ownShared += file.shared
-        let clones = file.clones?.open ?? [:]
-        Self.count(clones, by: 1, in: &ownClones, shared: &ownShared)
-        if let number = file.linkNumber { ownLinks = (ownLinks ?? []) + [number] }
-        propagate(adding: bytes, shared: file.shared, clones: clones, files: 1)
+        accountForFiles(added, adding: true)
     }
 
     /// Moves the folder to where its size now puts it among its parent's

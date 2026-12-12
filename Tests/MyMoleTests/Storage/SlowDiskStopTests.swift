@@ -31,6 +31,32 @@ import StorageKit
         }
     }
 
+    @Test func theFirstPublishedBytesRevealTheChartBeforeTheScanEnds() async throws {
+        let box = try Box()
+        let model = box.model()
+        let startBranch = DispatchSemaphore(value: 0)
+        let finish = DispatchSemaphore(value: 0)
+        defer { startBranch.signal(); finish.signal() }
+        model.scanFolder = { path, progress, workers, root, subtree, skip in
+            let result = StorageScanner.scan(path: path, progress: progress, workers: workers, onRoot: {
+                root($0)
+                startBranch.wait()
+            }, onSubtree: subtree, skip: skip)
+            finish.wait()
+            return result
+        }
+        model.scan(path: box.home)
+        #expect(model.awaitingChart)
+        for _ in 0..<500 where model.root == nil { try await Task.sleep(for: .milliseconds(5)) }
+        try #require(model.root != nil && model.awaitingChart)
+        startBranch.signal()
+        for _ in 0..<500 where model.awaitingChart { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(model.scanning && !model.awaitingChart)
+        finish.signal()
+        await model.scanJob?.value
+        #expect(!model.awaitingChart)
+    }
+
     @Test func stopLetsGoOfADiskThatDoesntAnswer() async throws {
         let box = try Box()
         let model = box.model()
@@ -53,6 +79,7 @@ import StorageKit
         model.cancelScan()
         for _ in 0..<400 where model.scanning { try await Task.sleep(for: .milliseconds(5)) }
         try #require(!model.scanning && model.root == nil)
+        #expect(!model.awaitingChart)
         #expect(model.notice?.text.contains("slow to answer") == true)
 
         // Start a different map while the stopped read is still blocked.
