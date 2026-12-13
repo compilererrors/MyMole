@@ -7,6 +7,35 @@ import Testing
 /// The Projects pane on a search folder that can't be read.
 @MainActor
 @Suite struct ProjectListingModelTests {
+    @Test func projectedRowsUseTheMatchingFactsActivityHistoryAndPins() async throws {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let recent = ProjectFootprint(project: DevProject(path: "/sample/Recent", markers: [".git"]), items: [])
+        let older = ProjectFootprint(project: DevProject(path: "/sample/Older", markers: [".git"]), items: [], measured: false)
+        let facts = [
+            recent.id: ProjectsModel.ProjectFacts(bytes: 4_000_000, removableBytes: 120, lastActivity: now),
+            older.id: ProjectsModel.ProjectFacts(bytes: 0, removableBytes: 0, lastActivity: now.addingTimeInterval(-400 * 86_400)),
+        ]
+        let history = [recent.id: [
+            ProjectStore.Sample(date: now.addingTimeInterval(-3 * 86_400), bytes: 1_000_000),
+            ProjectStore.Sample(date: now, bytes: 4_000_000),
+        ]]
+        let rows = await Task.detached {
+            ProjectRows.make([recent, older], facts: facts, history: history, pinned: [recent.id],
+                             query: "recent", active: .week, now: now)
+        }.value
+        let row = try #require(rows.first)
+        #expect(rows.count == 1 && row.id == recent.id && row.pinned)
+        #expect(row.freeable == 120 && row.size == 4_000_000 && row.change == 3_000_000)
+        #expect(row.badge != nil && row.changeHelp != nil)
+        let inactive = ProjectRows.make([recent, older], facts: facts, history: history, pinned: [],
+                                        query: "", active: .olderYear, now: now)
+        #expect(inactive.count == 1 && inactive.first?.id == older.id)
+        #expect(inactive.first?.size == nil && inactive.first?.badge == nil)
+        let none = ProjectRows.make([recent, older], facts: facts, history: [:], pinned: [],
+                                    query: "older", active: .week, now: now)
+        #expect(none.isEmpty)
+    }
+
     @Test func anUnreadableRootShowsAsIncompleteNotAsNoProjects() async throws {
         let box = FileManager.default.temporaryDirectory.appending(path: "projects-model-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: box) }

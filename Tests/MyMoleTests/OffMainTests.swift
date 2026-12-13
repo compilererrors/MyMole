@@ -7,6 +7,29 @@ import Testing
 
 @MainActor
 @Suite struct OffMainTests {
+    @Test func aReadOnlySnapshotRejectsAnOlderWorkerUntilNewRowsArrive() async throws {
+        let list = OffMain<Int>(0)
+        await list.update(count: 1, key: "visible") { 1 }
+        let started = Mutex(false)
+        let gate = DispatchSemaphore(value: 0)
+        defer { gate.signal() }
+        let old = Task {
+            await list.update(count: 5_000, key: "obsolete") {
+                started.withLock { $0 = true }
+                gate.wait()
+                return 2
+            }
+        }
+        try #require(await wait { started.withLock { $0 } })
+        list.invalidateKeepingValue()
+        #expect(!list.matches("visible") && !list.settled && !list.working)
+        gate.signal()
+        await old.value
+        #expect(list.value == 1 && !list.matches("obsolete"))
+        await list.update(count: 1, key: "visible") { 3 }
+        #expect(list.value == 3 && list.matches("visible"))
+    }
+
     @Test func returningToACachedKeySupersedesAnUnfinishedFilter() async throws {
         let list = OffMain<Int>(0)
         await list.update(count: 5_000, key: "all") { 1 }

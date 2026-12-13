@@ -11,6 +11,7 @@ struct ProjectsView: View {
     let app: AppModel
     @Bindable var model: ProjectsModel
 
+    @State private var opening = true
     @State private var confirming = false
 
     var body: some View {
@@ -18,7 +19,8 @@ struct ProjectsView: View {
             header
             Divider()
             InspectorSplit(widthKey: "projects.inspectorWidth") {
-                ProjectList(app: app, model: model)
+                ProjectList(app: app, model: model, opening: opening)
+                    .id(ObjectIdentifier(model))
             } inspector: {
                 detail
             }
@@ -34,10 +36,14 @@ struct ProjectsView: View {
         .actionConfirmation(
             String(localized: "Move \(model.chosenEntries.count) items to the Trash?"),
             isPresented: $confirming, action: .projects,
-            big: ConfirmationSettings.isBig(bytes: model.chosenBytes, count: model.chosenEntries.count),
-            message: String(localized: "\(Freeing.phrase(model.chosenBytes, frees: model.chosenFrees)) from \(Set(model.chosenEntries.map(\.project)).count) project(s):\n\(reviewList)\n\nAnything holding a Git repository (other than unchanged package checkouts), key files, files Git tracks or uncommitted work stays. You can undo right after, or put things back from the Trash later.")
+            big: confirming && ConfirmationSettings.isBig(bytes: model.chosenBytes, count: model.chosenEntries.count),
+            message: confirming ? String(localized: "\(Freeing.phrase(model.chosenBytes, frees: model.chosenFrees)) from \(Set(model.chosenEntries.map(\.project)).count) project(s):\n\(reviewList)\n\nAnything holding a Git repository (other than unchanged package checkouts), key files, files Git tracks or uncommitted work stays. You can undo right after, or put things back from the Trash later.") : ""
         ) { model.trashChosen() }
-        .onAppear { model.pins.refresh(); model.scanIfNeeded() }
+        .onAppear {
+            model.pins.refresh()
+            model.scanIfNeeded()
+            opening = false
+        }
     }
 
     /// The paths that go, for a last look before confirming.
@@ -114,13 +120,12 @@ struct ProjectsView: View {
         return DSPaneHeader {
             couldGo
         } actions: {
-            EmptyView()
-        } strip: {
             if model.scanning, model.footprints.isEmpty {
                 DSRunningCapsule(text: "Looking for projects…", since: nil)
             } else if model.scanning {
                 DSRunningCapsule(text: "Measuring \(model.measuredCount) of \(model.footprints.count) projects…", since: nil)
             }
+        } strip: {
             heatButtons(counts)
         } detail: {
             if let error = model.rulesError {
@@ -168,24 +173,41 @@ struct ProjectsView: View {
 private struct ProjectList: View {
     let app: AppModel
     @Bindable var model: ProjectsModel
+    let opening: Bool
     /// Name, type or folder words, and last activity; kept between launches.
     @AppStorage("projects.filter.query") private var query = ""
     @AppStorage("projects.filter.active") private var active: ProjectActivity = .any
 
-    private var shownFootprints: [ProjectFootprint] {
-        if query.isEmpty, active == .any { return model.footprints }
-        let now = Date()
-        let search = TextQuery(query)
-        return model.footprints.filter { f in
-            let facts = model.facts(f)
-            return active.matches(facts.lastActivity, now: now)
-                && search.matches(texts: [f.project.name, f.project.kind, f.id],
-                                  facts: SearchQuery.facts(path: f.id, size: facts.bytes, modified: facts.lastActivity, kind: .developer, isFolder: true))
+    @State private var filtered = OffMain<[FileRow]>([])
+
+    private struct ListKey: Hashable {
+        let revision: UInt64
+        let history: UInt64
+        let pinned: Set<String>
+        let query: String
+        let active: ProjectActivity
+    }
+
+    private var listKey: ListKey {
+        ListKey(revision: model.dashboardRevision, history: model.historyRevision,
+                pinned: model.pins.paths, query: query, active: active)
+    }
+
+    private func prepare(_ key: ListKey) async {
+        guard key == listKey, !Task.isCancelled else { return }
+        let projects = model.footprints, facts = model.listFacts, history = model.history
+        // Mount the split and its controls independently of formatting dates,
+        // matching paths and building rows, even for an already restored scan.
+        await filtered.update(count: projects.count, inlineLimit: 0, key: key) {
+            ProjectRows.make(projects, facts: facts, history: history, pinned: key.pinned,
+                             query: key.query, active: key.active, now: Date())
         }
     }
 
     var body: some View {
-        let shown = shownFootprints
+        let key = listKey
+        let ready = filtered.matches(key)
+        let shown = model.footprints.isEmpty ? [] : filtered.value
         return VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: DS.Space.sm) {
                 // Search first, then Filter and Columns; help stays at the trailing end.
@@ -207,8 +229,9 @@ private struct ProjectList: View {
             .padding(.horizontal, DS.Space.page)
             .padding(.vertical, DS.Space.md)
             Divider()
-            projectTable(shown)
+            projectTable(shown, ready: ready)
         }
+        .task(id: key) { await prepare(key) }
     }
 
     private var projectSearch: some View {
@@ -234,21 +257,22 @@ private struct ProjectList: View {
         DSInfoButton(title: String(localized: "Whitelist, blacklist and pins"), detail: String(localized: "Whitelist excludes a folder and its contents, including when a parent is cleaned. Blacklist adds a cleanup suggestion; it doesn't delete or select anything. Pins keep apps and folders easy to reach and don't change protection. Right-click a folder to change these choices."))
     }
 
-    private func projectTable(_ shown: [ProjectFootprint]) -> some View {
+    private func projectTable(_ shown: [FileRow], ready: Bool) -> some View {
         FileTable(
-            rows: shown.map(row),
+            rows: shown,
             columns: [.name, .size, .change, .freeable, .modified, .kind, .location],
             hiddenByDefault: [.change, .modified, .kind, .location],
             titles: [.modified: String(localized: "Last Active"), .kind: String(localized: "Type")],
             autosave: "projects.list.5",
             selection: $model.selection,
-            onOpen: { ids in FileActions.reveal(ids) },
-            menu: menu)
+            onOpen: { ids in if ready { FileActions.reveal(ids) } },
+            menu: { ids in ready ? menu(ids) : [] })
         .dsEmptyOverlay(showing: shown.isEmpty) {
-            if !model.footprints.isEmpty, shown.isEmpty {
-                ContentUnavailableView.search(text: query)
+            if !model.footprints.isEmpty {
+                if ready { ContentUnavailableView.search(text: query) }
+                else { DSLoading("Preparing the list…") }
             } else if model.footprints.isEmpty {
-                if model.scanning {
+                if opening || !model.restored || model.scanning {
                     DSLoading("Looking for projects…")
                 } else if !model.unreadablePlaces.isEmpty {
                     DSIncompleteEmpty(what: String(localized: "Projects"), unreadable: model.unreadablePlaces) { model.scan() }
@@ -266,30 +290,6 @@ private struct ProjectList: View {
                 }
             }
         }
-    }
-
-    private func row(_ f: ProjectFootprint) -> FileRow {
-        let facts = model.facts(f)
-        let last = facts.lastActivity
-        let heat = Heat(last)
-        var r = FileRow(
-            id: f.id, name: f.project.name, size: f.measured || facts.bytes > 0 ? facts.bytes : nil,
-            freeable: facts.removableBytes, modified: last > .distantPast ? last : nil,
-            kind: f.project.kind, location: (f.id as NSString).deletingLastPathComponent, symbol: heat.symbol,
-            tint: heat.nsColor)
-        r.subtitle = [last > .distantPast ? last.listText : nil, f.project.kind.isEmpty ? nil : f.project.kind]
-            .compactMap { $0 }.joined(separator: " · ")
-        if case let (g, since)? = model.growth(f.id), abs(g) >= 1_048_576 {
-            r.change = g
-            r.changeHelp = g > 0 ? String(localized: "Grew since \(since.listText)") : String(localized: "Shrank since \(since.listText)")
-        }
-        r.pinned = model.pins.contains(f.id)
-        if r.pinned {
-            r.badge = String(localized: "Pinned")
-            r.badgeHelp = String(localized: "Pinned for quick access. Pinning doesn't protect files or choose them for cleanup.")
-            r.badgeTint = .secondaryLabelColor
-        }
-        return r
     }
 
     private func menu(_ ids: [String]) -> [TableMenuEntry] {
@@ -314,6 +314,45 @@ private struct ProjectList: View {
         out.append(.divider)
         out += FileActions.menu(ids, canOpen: false)
         return out
+    }
+}
+
+enum ProjectRows {
+    static func make(_ projects: [ProjectFootprint], facts: [String: ProjectsModel.ProjectFacts],
+                     history: [String: [ProjectStore.Sample]], pinned: Set<String>,
+                     query: String, active: ProjectActivity, now: Date) -> [FileRow] {
+        let search = TextQuery(query)
+        return projects.compactMap { f in
+            guard let info = facts[f.id], active.matches(info.lastActivity, now: now),
+                  search.isEmpty || search.matches(texts: [f.project.name, f.project.kind, f.id],
+                    facts: SearchQuery.facts(path: f.id, size: info.bytes, modified: info.lastActivity, kind: .developer, isFolder: true))
+            else { return nil }
+            return row(f, facts: info, samples: history[f.id] ?? [], pinned: pinned.contains(f.id), now: now)
+        }
+    }
+
+    private static func row(_ f: ProjectFootprint, facts: ProjectsModel.ProjectFacts,
+                            samples: [ProjectStore.Sample], pinned: Bool, now: Date) -> FileRow {
+        let last = facts.lastActivity
+        let heat = Heat(last, now: now)
+        var r = FileRow(
+            id: f.id, name: f.project.name, size: f.measured || facts.bytes > 0 ? facts.bytes : nil,
+            freeable: facts.removableBytes, modified: last > .distantPast ? last : nil,
+            kind: f.project.kind, location: (f.id as NSString).deletingLastPathComponent, symbol: heat.symbol,
+            tint: heat.nsColor)
+        r.subtitle = [last > .distantPast ? last.listText : nil, f.project.kind.isEmpty ? nil : f.project.kind]
+            .compactMap { $0 }.joined(separator: " · ")
+        if case let (g, since)? = ProjectStore.growth(samples), g.magnitude >= 1_048_576 {
+            r.change = g
+            r.changeHelp = g > 0 ? String(localized: "Grew since \(since.listText)") : String(localized: "Shrank since \(since.listText)")
+        }
+        r.pinned = pinned
+        if r.pinned {
+            r.badge = String(localized: "Pinned")
+            r.badgeHelp = String(localized: "Pinned for quick access. Pinning doesn't protect files or choose them for cleanup.")
+            r.useSecondaryBadgeTint()
+        }
+        return r
     }
 }
 
@@ -384,7 +423,7 @@ struct ProjectsOverview: View {
     let model: ProjectsModel
 
     var body: some View {
-        DSPage(width: .full) {
+        DSPage(width: .readable) {
             if model.footprints.isEmpty {
                 EmptyView()
             } else {

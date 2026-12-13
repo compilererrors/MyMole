@@ -246,9 +246,8 @@ final class AppModel {
         diskAccess.didChange = { [weak self] in self?.prefetchScans() }
         memoryWatch = MemoryPressureWatch { [weak self] level in self?.relieveMemory(level) }
         Responsiveness.apply()
-        #if SMOKE
-        ResizeExercise.runIfAsked(self)
-        ShotExercise.runIfAsked(self)
+        #if SMOKE && UI_EXERCISES
+        UIExercise.prepared(self)
         #endif
         // Automatic follows Low Power Mode as it turns on and off.
         powerObserver = NotificationCenter.default.addObserver(
@@ -291,6 +290,13 @@ final class AppModel {
         await startupReading.value(maxAge: Self.statusFreshFor)
         guard !Task.isCancelled, !leaving, let last = startupReading.last, startupVolume != last.value else { return }
         startupVolume = last.value
+    }
+
+    /// Overlap the CPU counter baseline with opening the first window.
+    /// Live refresh still owns publication and subsequent samples.
+    func prepareDashboard() {
+        guard pane == .dashboard, !leaving else { return }
+        overviewReading.prepareFirstReading()
     }
 
     /// Publish each reading as it arrives, even if a disk is slow.

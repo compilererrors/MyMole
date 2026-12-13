@@ -227,7 +227,7 @@ struct BatchUninstallSheet: View {
         var r = row
         if kept.contains(row.id) {
             r.badge = String(localized: "Kept")
-            r.badgeTint = .secondaryLabelColor
+            r.useSecondaryBadgeTint()
             r.canChoose = false
             r.badgeHelp = String(localized: "On one of your keep lists, or holds something that is; it stays")
             r.choiceHelp = r.badgeHelp

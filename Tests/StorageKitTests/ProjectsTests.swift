@@ -289,7 +289,7 @@ import StorageKit
         try box.file("P/.local/run/out.bin", bytes: 50_000)
         try box.file("P/build/out.o", bytes: 40_000)
         try box.file("P/archive/old.bin", bytes: 30_000)
-        try box.file("P/devstuff/notes.bin", bytes: 20_000)
+        try box.file("P/sample-output/notes.bin", bytes: 20_000)
         try box.file("P/Sources/main.swift", bytes: 10_000)
         let project = DevProject(path: box.path + "/P", markers: ["Package.swift"])
 
@@ -297,7 +297,7 @@ import StorageKit
         rules.keepNames = [".local"]
         rules.keepPaths = [project.path + "/build"]
         rules.cleanPaths = [project.path + "/archive": project.path]
-        rules.cleanNames = ["devstuff"]
+        rules.cleanNames = ["sample-output"]
         let fp = ProjectScanner.measure(ProjectFootprint(project: project, items: []), rules: rules)
         let byID = Dictionary(uniqueKeysWithValues: fp.items.map { ($0.id, $0) })
 
@@ -306,7 +306,7 @@ import StorageKit
         #expect(Set(kept.entries.map(\.path)) == [project.path + "/.local", project.path + "/build"])
         let marked = try #require(byID["inside:marked"])
         #expect(marked.removable && !marked.category.rebuildable)
-        #expect(Set(marked.entries.map(\.path)) == [project.path + "/archive", project.path + "/devstuff"])
+        #expect(Set(marked.entries.map(\.path)) == [project.path + "/archive", project.path + "/sample-output"])
         #expect(byID["inside:.local"] == nil && byID["inside:build"] == nil)
         // Nothing is counted twice.
         #expect(fp.bytes == StorageScanner.scan(path: project.path).root.size)
@@ -349,14 +349,14 @@ import StorageKit
         #expect(!ProjectRules.canClean("/Users/me/Work", project: project, home: home))
         #expect(!ProjectRules.canClean("/Users/me/Work/P/.git", project: project, home: home))
         #expect(!ProjectRules.canClean("/Users/me/Library", project: project, home: home))
-        #expect(ProjectRules.canCleanEverywhere(name: "devstuff"))
+        #expect(ProjectRules.canCleanEverywhere(name: "sample-output"))
         #expect(!ProjectRules.canCleanEverywhere(name: ".git") && !ProjectRules.canCleanEverywhere(name: "a/b"))
     }
 
     @Test func rulesAreSaved() throws {
         let box = try Sandbox()
         var rules = ProjectRules()
-        rules.cleanNames = ["devstuff"]
+        rules.cleanNames = ["sample-output"]
         rules.keepPaths = ["/p/.local"]
         try ProjectStore.saveRules(rules, base: box.url)
         #expect(try ProjectStore.loadRules(base: box.url) == rules)
@@ -461,13 +461,13 @@ import StorageKit
         let box = try Sandbox()
         try box.file("app/build/out.o", bytes: 1_000)
         try box.file("app/vendored/lib/.git/HEAD", bytes: 100)
-        try box.file("app/deploy/secrets/server.pem", bytes: 100)
+        try box.file("app/sample-data/nested/example.pem", bytes: 100)
         try box.file("app/node_modules/tls-test/fixtures/key.pem", bytes: 100)
         let git = FakeGit()
         let project = box.path + "/app"
         #expect(ProjectGuard.reason(for: project + "/build", project: project, runner: git.runner) == nil)
         #expect(ProjectGuard.reason(for: project + "/vendored", project: project, runner: git.runner) == "Holds a Git repository.")
-        #expect(ProjectGuard.reason(for: project + "/deploy", project: project, runner: git.runner) == "Holds key files.")
+        #expect(ProjectGuard.reason(for: project + "/sample-data", project: project, runner: git.runner) == "Holds key files.")
         // Test keys inside third-party packages aren't the project's.
         #expect(ProjectGuard.reason(for: project + "/node_modules", project: project, runner: git.runner) == nil)
     }

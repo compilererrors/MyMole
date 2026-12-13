@@ -86,6 +86,142 @@ struct KPIBenchmarkTests {
         }
     }
 
+    // Measure the production projections separately from scanning, sorting and AppKit.
+    @Test func resultListsPrepareRowsQuickly() throws {
+        let n = 10_000
+        let box = try Box()
+        let keep = SharedKeep(protections: UserProtections(root: box.root))
+        let files = (0..<n).map { i in
+            InstallerFile(path: "/synthetic/folder-\(i % 997)/item-\(i).pkg", bytes: Int64(i + 1),
+                          modified: .distantPast, kind: .package)
+        }
+        var installers = InstallersView.Listed()
+        Self.gate("rows.installers.10k", Self.ms {
+            installers = InstallersView.listed(files, query: "", keep: keep)
+        })
+        #expect(installers.paths.count == n && installers.rows.count == n)
+        var filtered = InstallersView.Listed()
+        Self.gate("rows.installers-filter.10k", Self.ms {
+            filtered = InstallersView.listed(files, query: "item-12", keep: keep)
+        })
+        #expect(filtered.rows.count == 111 && filtered.paths.count == 111)
+
+        let changes = (0..<n).map { i in
+            Change(path: "folder-\(i % 997)/item-\(i)", isFile: i.isMultiple(of: 2),
+                   before: Int64(i + 1) * 1_000_000, after: Int64(i + 2) * 1_000_000)
+        }
+        var result = ChangesView.Listed()
+        Self.gate("rows.changes.10k", Self.ms {
+            result = ChangesView.listed(changes, root: "/synthetic", filter: .all, showFiles: true)
+        })
+        #expect(result.table.byPath.count == n && result.counts[.grew] == n)
+        var labels = [String]()
+        Self.gate("rows.change-help.50", Self.ms {
+            labels = result.table.rows.prefix(50).compactMap(\.changeHelp)
+        })
+        #expect(labels.count == 50 && labels.first != labels.last)
+    }
+
+    @Test func largeFileRowsReuseThePublishedList() async {
+        let files = (0..<10_000).map { i in
+            LargeFile(path: "/synthetic/item-\(i)", name: "item-\(i)", folder: "/synthetic",
+                      size: 2_000_000, modified: .distantPast, kind: .other)
+        }
+        let looks = LargeFilesView.looks()
+        let cache = OffMain(LargeFilesView.Listed())
+        Self.gate("rows.large-files.10k", await Self.msAsync {
+            await cache.update(count: files.count, key: 1) { LargeFilesView.listed(files, looks: looks) }
+        })
+        #expect(cache.value.rows.count == files.count && cache.value.bytes == 20_000_000_000)
+        Self.gate("rows.large-files-revisit.1k", await Self.msAsync {
+            for _ in 0..<1_000 {
+                await cache.update(count: files.count, key: 1) { .init() }
+            }
+        })
+        #expect(cache.value.file("/synthetic/item-9999") == files.last)
+    }
+
+    @Test func largeRemovalChoicesStayResponsive() throws {
+        let box = try Box()
+        let model = StorageModel()
+        model.trashBackend = testBin(box.root)
+        let items = (0..<10_000).map { i in
+            Marked(path: "/synthetic/data/group-\(i % 100)/item-\(i)", name: "item-\(i)", size: 2, isFolder: false)
+        }
+        Self.gate("selection.mark.10k", Self.ms { model.mark(items) })
+        #expect(model.markedBytes == 20_000)
+        var bytes: Int64 = 0
+        Self.gate("selection.toggle-off.10k", Self.ms {
+            model.toggle(items[0])
+            bytes = model.markedBytes
+        })
+        #expect(bytes == 19_998 && !model.markedPaths.contains(items[0].path))
+        Self.gate("selection.toggle-on.10k", Self.ms {
+            model.toggle(items[0])
+            bytes = model.markedBytes
+        })
+        #expect(bytes == 20_000 && model.markedPaths.count == items.count)
+    }
+
+    @Test func filteringWithKeepRulesAndConditionsStaysFast() throws {
+        let box = try Box()
+        let rules = UserProtections(root: box.root)
+        let files = (0..<10_000).map { i in
+            InstallerFile(path: "/synthetic/data/group-\(i % 100)/item-\(i).pkg",
+                          bytes: i.isMultiple(of: 2) ? 2_000_000 : 100, modified: .distantPast, kind: .package)
+        }
+        var keep = SharedKeep(protections: rules)
+        var counts: [Int] = []
+        Self.gate("rows.installers-typing.10k", Self.ms {
+            for query in ["item-1", "item-12", "item-123"] {
+                counts.append(InstallersView.listed(files, query: query, keep: keep).rows.count)
+            }
+        })
+        #expect(counts == [1_111, 111, 11])
+        var matched = InstallersView.Listed()
+        Self.gate("rows.installers-conditions.10k", Self.ms {
+            matched = InstallersView.listed(files, query: "size:>1MB ext:pkg", keep: keep)
+        })
+        #expect(matched.rows.count == 5_000 && matched.paths.contains(files[0].path))
+        let paths = Set(files.prefix(250).map(\.path))
+        try CleanKeepList(paths: paths).save(to: rules.keepList)
+        keep.reload()
+        try #require(keep.blocker == nil && keep.kept.paths == paths)
+        var listed = InstallersView.Listed()
+        Self.gate("rows.installers-kept.10k", Self.ms {
+            listed = InstallersView.listed(files, query: "", keep: keep)
+        })
+        #expect(listed.rows.count == files.count)
+        #expect(Set(listed.rows.filter { !$0.canChoose }.map(\.id)) == paths)
+    }
+
+    @Test func clearingPartOfALargeChoiceStaysResponsive() throws {
+        let box = try Box()
+        let model = StorageModel()
+        model.trashBackend = testBin(box.root)
+        let files = (0..<10_000).map { i in
+            Marked(path: "/synthetic/data/group-\(i % 100)/item-\(i)", name: "item-\(i)", size: 2, isFolder: false)
+        }
+        let folders = (0..<50).map { i in
+            Marked(path: "/synthetic/data/group-\(i)", name: "group-\(i)", size: 200, isFolder: true)
+        }
+        let remove = files.prefix(5_000).map(\.path)
+        model.mark(files)
+        var bytes: Int64 = 0
+        Self.gate("selection.unmark.5k-of-10k", Self.ms {
+            model.unmark(remove)
+            bytes = model.markedBytes
+        })
+        #expect(bytes == 10_000 && model.markedPaths == Set(files.suffix(5_000).map(\.path)))
+        model.mark(files)
+        Self.gate("selection.clear-folders.50-in-10k", Self.ms {
+            model.setListedMarks(folders, checked: false)
+            bytes = model.markedBytes
+        })
+        let remaining = Set(files.enumerated().compactMap { $0.offset % 100 >= 50 ? $0.element.path : nil })
+        #expect(bytes == 10_000 && model.markedPaths == remaining)
+    }
+
     @Test func listsInMemorySortAndFilterQuickly() {
         for (n, label) in [(100_000, "100k"), (1_000_000, "1m")] {
             let rows = Self.tableRows(n)

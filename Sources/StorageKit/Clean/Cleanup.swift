@@ -283,9 +283,20 @@ public enum CleanRules {
     /// Xcode keeps debug symbols per platform, one folder per device OS version.
     static let deviceSupportPlatforms = ["iOS", "watchOS", "tvOS", "visionOS", "macOS"]
 
+    private static func deviceSupportPath(lib: String, platform: String) -> String {
+        lib + "/Developer/Xcode/\(platform) DeviceSupport"
+    }
+
+    // Activity checks run per candidate. They only need the matching path,
+    // so avoid building and localizing five scan targets for every file.
+    private static func isDeviceSupport(_ parent: String, lib: String) -> Bool {
+        parent.hasSuffix(" DeviceSupport") &&
+            deviceSupportPlatforms.contains { deviceSupportPath(lib: lib, platform: $0) == parent }
+    }
+
     static func deviceSupport(lib: String) -> [Target] {
         deviceSupportPlatforms.map {
-            Target(path: lib + "/Developer/Xcode/\($0) DeviceSupport", mode: .children, category: .developerCaches,
+            Target(path: deviceSupportPath(lib: lib, platform: $0), mode: .children, category: .developerCaches,
                    safety: .review, reason: String(localized: "Debug symbols for one device's OS version. Copied again when that device connects."))
         }
     }
@@ -464,6 +475,9 @@ public enum CleanRules {
     /// The tools that use a target, by the names `RunningTools` reports.
     /// Their cache is left alone while one of them runs.
     static func tools(for path: String, home: String) -> [String] {
+        // Every tool target is under home. Temporary roots elsewhere
+        // need no target construction or parent-directory parsing.
+        guard path.hasPrefix(home + "/") else { return [] }
         let lib = home + "/Library"
         switch path {
         case home + "/.npm/_cacache": return ["npm", "npm-cli", "npx", "npx-cli"]
@@ -482,7 +496,7 @@ public enum CleanRules {
         case _ where condaRoots.contains(where: { path == home + "/" + $0 + "/pkgs" }): return ["conda", "mamba", "micromamba"]
         default:
             switch (path as NSString).deletingLastPathComponent {
-            case let parent where deviceSupport(lib: lib).contains(where: { $0.path == parent }): return ["Xcode"]
+            case let parent where isDeviceSupport(parent, lib: lib): return ["Xcode"]
             case lib + "/Developer/CoreSimulator/Devices": return ["Simulator", "simctl"]
             case home + "/.gradle/wrapper/dists": return ["gradle", "GradleDaemon", "GradleWrapperMain"]
             case let parent where isEmulatorSnapshots(parent, home: home): return emulatorTools
@@ -495,6 +509,7 @@ public enum CleanRules {
     /// Whether a tool that uses `path` is running. A process list that
     /// couldn't be read counts as every tool running.
     public static func inUse(_ path: String, home: String, running: Set<String>?) -> Bool {
+        if running?.isEmpty == true { return false }
         let tools = tools(for: path, home: home)
         guard !tools.isEmpty else { return false }
         guard let running else { return true }

@@ -31,9 +31,12 @@ class CoverageGuardTests(unittest.TestCase):
                 guard.benchmarks(self.config, text)
 
     def test_invalid_samples_and_budget_changes_are_refused(self):
-        for change in [self.lines[0].replace("n=1", "n=0"), self.lines[0].replace("budget=1000.000", "budget=1001.000")]:
+        for text in [self.changed("table.load.10000", ("n=1", "n=0")),
+                     self.changed("table.load.10000", ("budget=1000.000", "budget=1001.000")),
+                     self.changed("disk.tabs.revisit.10k", ("n=60", "n=59")),
+                     self.changed("clean.entry.prepared.2k", ("n=24", "n=23"))]:
             with self.assertRaises(ValueError):
-                guard.benchmarks(self.config, "\n".join([change] + self.lines[1:]))
+                guard.benchmarks(self.config, text)
 
     def test_nonfinite_and_out_of_order_measurements_are_refused(self):
         for value in ["nan", "inf", "-1", "2000"]:

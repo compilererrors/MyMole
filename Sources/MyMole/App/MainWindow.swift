@@ -202,22 +202,20 @@ final class MainToolbar: NSObject, NSToolbarDelegate, NSMenuDelegate {
         }
     }
 
-    /// The whole subtitle where that costs no tool its place, else a few
-    /// words of it. Both widths are laid out before anything is drawn, so
-    /// the one that doesn't fit is never seen.
+    /// Try the requested width once. When the toolbar overflows, give
+    /// space back to the tools. Avoid a compact-to-full layout on every visit.
     private func fitTitle() {
         guard let window, !window.inLiveResize else { return }
         let full = fullTitleWidth
         let items = toolbar.items.map(\.itemIdentifier)
         if let titleFit, titleFit.width == full, titleFit.items == items, titleFit.window == window.frame.width { return }
         titleFit = (full, items, window.frame.width)
-        setTitleWidth(Self.compactTitleWidth)
+        setTitleWidth(full)
         guard full > Self.compactTitleWidth else { return }
         window.layoutIfNeeded()
-        let fitting = toolbar.visibleItems?.count ?? 0
-        setTitleWidth(full)
-        window.layoutIfNeeded()
-        if (toolbar.visibleItems?.count ?? 0) < fitting { setTitleWidth(Self.compactTitleWidth) }
+        if let visible = toolbar.visibleItems, visible.count < items.count {
+            setTitleWidth(Self.compactTitleWidth)
+        }
     }
 
     /// While the window is dragged the title stays small and the tools in

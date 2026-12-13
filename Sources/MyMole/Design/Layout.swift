@@ -11,14 +11,100 @@ import SwiftUI
 // DSNotice is for things that need attention (errors, a tip with an
 // action); progress and freshness live in the status strip instead.
 
-/// A scrolling workspace, with an explicit readable width for prose.
-package struct DSPage<Content: View>: View {
-    package enum Width { case readable, full }
+/// Keep related controls and content on the same axis. A native table or
+/// a split workspace can use all the space offered by its window.
+package enum DSPageWidth: Sendable {
+    case full, readable, form
 
-    package var width: Width = .full
+    @MainActor var limit: CGFloat {
+        switch self {
+        case .full: .infinity
+        case .readable: DS.Size.pageMaxWidth
+        case .form: DS.Size.formMaxWidth
+        }
+    }
+
+    /// Keep the three-column status breakpoint clear. Settings has a
+    /// narrower column and can start adding space at the minimum pane size.
+    private var growthStart: CGFloat {
+        switch self {
+        case .full: .infinity
+        case .readable: 960
+        case .form: 760
+        }
+    }
+
+    @MainActor package var metrics: Metrics {
+        Metrics(limit: limit, inset: DS.Space.page, growthStart: growthStart, growth: DS.Space.pageMarginGrowth)
+    }
+
+    package struct Metrics {
+        let limit: CGFloat
+        let inset: CGFloat
+        let growthStart: CGFloat
+        let growth: CGFloat
+
+        package func contentWidth(in width: CGFloat) -> CGFloat {
+            guard width.isFinite else { return limit }
+            let margin = inset + max(0, width - growthStart) * growth
+            return min(limit, max(0, width - 2 * margin))
+        }
+    }
+}
+
+extension EnvironmentValues {
+    @Entry package var dsPageWidth: DSPageWidth = .full
+}
+
+private struct PageColumn: ViewModifier {
+    @Environment(\.dsPageWidth) private var inherited
+    let width: DSPageWidth?
+
+    func body(content: Content) -> some View {
+        let style = width ?? inherited
+        PageColumnLayout(metrics: style.metrics) {
+            content.frame(maxWidth: style.limit, alignment: .leading)
+        }
+    }
+}
+
+/// Derive both measurement and placement from the proposed pane width.
+/// A resize never writes geometry into state or replaces the content.
+private struct PageColumnLayout: Layout {
+    let metrics: DSPageWidth.Metrics
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        let width = proposal.width.map { metrics.contentWidth(in: $0) }
+        let size = child.sizeThatFits(.init(width: width, height: proposal.height))
+        let offered = proposal.width.flatMap { $0.isFinite ? $0 : nil }
+        return CGSize(width: offered ?? (size.width + 2 * metrics.inset), height: size.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: CGPoint(x: bounds.midX, y: bounds.minY), anchor: .top,
+                              proposal: .init(width: metrics.contentWidth(in: bounds.width), height: proposal.height))
+    }
+
+    func explicitAlignment(of guide: HorizontalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
+                           subviews: Subviews, cache: inout ()) -> CGFloat? { nil }
+    func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
+                           subviews: Subviews, cache: inout ()) -> CGFloat? { nil }
+}
+
+extension View {
+    /// Apply inside the scroll view so scroll bars, dividers and bar
+    /// backgrounds stay at the window edges.
+    package func dsPageColumn(_ width: DSPageWidth? = nil) -> some View {
+        modifier(PageColumn(width: width))
+    }
+}
+
+package struct DSPage<Content: View>: View {
+    package var width: DSPageWidth?
     @ViewBuilder package var content: Content
 
-    package init(width: Width = .full, @ViewBuilder content: () -> Content) {
+    package init(width: DSPageWidth? = nil, @ViewBuilder content: () -> Content) {
         self.width = width
         self.content = content()
     }
@@ -28,10 +114,8 @@ package struct DSPage<Content: View>: View {
             VStack(alignment: .leading, spacing: DS.Space.section) {
                 content
             }
-            .frame(maxWidth: width == .readable ? DS.Size.pageMaxWidth : .infinity, alignment: .leading)
-            .padding(.horizontal, DS.Space.page)
+            .dsPageColumn(width)
             .padding(.vertical, DS.Space.lg)
-            .frame(maxWidth: .infinity)
         }
     }
 }
@@ -281,7 +365,7 @@ package struct DSActionBar<Leading: View, Trailing: View>: View {
         } trailing: {
             trailing
         }
-        .padding(.horizontal, DS.Space.page)
+        .dsPageColumn()
         .padding(.vertical, DS.Space.md)
         .background(.bar)
         .overlay(alignment: .top) { Divider() }
@@ -421,11 +505,9 @@ package struct DSPaneHeader<Summary: View, Actions: View, Strip: View, Detail: V
             }
             detail
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, DS.Space.page)
+        .dsPageColumn()
         .padding(.top, DS.Space.lg + 2)
         .padding(.bottom, DS.Space.md + 2)
-        .frame(maxWidth: .infinity)
     }
 }
 
@@ -533,23 +615,30 @@ package struct DSFlow: Layout {
         self.alignsToTrailing = alignsToTrailing
     }
 
-    private func sizes(_ subviews: Subviews, width: CGFloat?) -> [CGSize] {
-        subviews.map { view in
-            let ideal = view.sizeThatFits(.unspecified)
-            guard let width, width.isFinite, ideal.width > width else { return ideal }
-            return view.sizeThatFits(.init(width: max(0, width), height: nil))
-        }
+    // SwiftUI invalidates the layout cache when children change, including
+    // new scan counts. Reuse their ideal sizes across width probes and placement.
+    package func makeCache(subviews: Subviews) -> [CGSize] {
+        subviews.map { $0.sizeThatFits(.unspecified) }
     }
 
-    package func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let rows = Self.rows(sizes(subviews, width: proposal.width), width: proposal.width ?? .infinity, spacing: spacing)
+    private func sizes(_ subviews: Subviews, ideal: [CGSize], width: CGFloat?) -> [CGSize] {
+        guard let width, width.isFinite, ideal.contains(where: { $0.width > width }) else { return ideal }
+        var result = ideal
+        for i in ideal.indices where ideal[i].width > width {
+            result[i] = subviews[i].sizeThatFits(.init(width: max(0, width), height: nil))
+        }
+        return result
+    }
+
+    package func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout [CGSize]) -> CGSize {
+        let rows = Self.rows(sizes(subviews, ideal: cache, width: proposal.width), width: proposal.width ?? .infinity, spacing: spacing)
         let width = rows.map(\.width).max() ?? 0
         let height = rows.map(\.height).reduce(0, +) + spacing * CGFloat(max(0, rows.count - 1))
         return CGSize(width: proposal.width.map { min($0, width) } ?? width, height: height)
     }
 
-    package func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let sizes = sizes(subviews, width: bounds.width)
+    package func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout [CGSize]) {
+        let sizes = sizes(subviews, ideal: cache, width: bounds.width)
         var y = bounds.minY
         for row in Self.rows(sizes, width: bounds.width, spacing: spacing) {
             var x = alignsToTrailing ? bounds.maxX - row.width : bounds.minX
@@ -755,10 +844,14 @@ package struct DSRunningCapsule: View {
     }
 
     package var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { ctx in
-            let secs = since.map { max(0, Int(ctx.date.timeIntervalSince($0))) } ?? 0
-            DSCapsule(phrase: text, tint: palette.accentText.color, live: true,
-                      suffix: secs >= 2 ? Duration.seconds(secs).formatted(.time(pattern: .minuteSecond)) : nil)
+        if let since {
+            TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                let secs = max(0, Int(ctx.date.timeIntervalSince(since)))
+                DSCapsule(phrase: text, tint: palette.accentText.color, live: true,
+                          suffix: secs >= 2 ? Duration.seconds(secs).formatted(.time(pattern: .minuteSecond)) : nil)
+            }
+        } else {
+            DSCapsule(phrase: text, tint: palette.accentText.color, live: true, suffix: nil)
         }
     }
 }
@@ -776,12 +869,12 @@ package struct DSScanProgress: View {
         HStack(spacing: DS.Space.xs) {
             PulseBar(value: fraction)
                 .frame(width: 120)
-            if let fraction {
-                Text(fraction, format: .percent.precision(.fractionLength(0)))
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .frame(minWidth: 32, alignment: .leading)
-            }
+            Text(fraction ?? 1, format: .percent.precision(.fractionLength(0)))
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(minWidth: 36, alignment: .leading)
+                .opacity(fraction == nil ? 0 : 1)
+                .accessibilityHidden(fraction == nil)
         }
         .accessibilityElement(children: .combine)
     }
@@ -836,14 +929,11 @@ extension View {
         ZStack { self.id(value).transition(.opacity) }
     }
 
-    /// Keep the native table and its viewport in place while its empty state
-    /// fades in. Only the overlay animates, never the table's rows or sorting.
+    /// Keep the native viewport mounted. A delayed indicator owns its fade-in;
+    /// remove it immediately when rows arrive so it can't cover the first result.
     package func dsEmptyOverlay<Empty: View>(showing: Bool, @ViewBuilder content: () -> Empty) -> some View {
         overlay {
-            ZStack {
-                if showing { content().transition(.opacity) }
-            }
-            .animation(Motion.content, value: showing)
+            if showing { content().transition(.identity) }
         }
     }
 
@@ -858,9 +948,11 @@ extension View {
                 toast()
                 if bar { content().transition(.move(edge: .bottom).combined(with: .opacity)) }
             }
+            // A scan can publish rows and its default choices together.
+            // Animate the bar alone so the table and header stay still.
+            .animation(Motion.content, value: bar)
             .animation(Motion.snappy, value: feedback)
         }
-        .animation(Motion.content, value: bar)
     }
 }
 
@@ -930,9 +1022,8 @@ package struct DSFeedbackBar<Actions: View>: View {
             .accessibilityLabel("Dismiss")
         }
         .compactControls()
-        .padding(.horizontal, DS.Space.page)
+        .dsPageColumn()
         .padding(.vertical, DS.Space.sm)
-        .frame(maxWidth: .infinity, alignment: .leading)
         .background(.bar)
         .overlay(alignment: .top) { Divider() }
         .transition(.opacity)

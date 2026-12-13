@@ -163,7 +163,7 @@ struct SystemCleanView: View {
             tint: c.safety == .safe ? .systemGreen : .systemOrange)
         if keep.protects(c.path) {
             r.badge = String(localized: "Kept")
-            r.badgeTint = .secondaryLabelColor
+            r.useSecondaryBadgeTint()
             r.canChoose = false
             r.badgeHelp = String(localized: "On your keep list; never removed")
             r.choiceHelp = r.badgeHelp

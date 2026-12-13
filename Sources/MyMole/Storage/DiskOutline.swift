@@ -698,7 +698,7 @@ struct DiskOutline: NSViewRepresentable {
             if included != nil {
                 row.badge = String(localized: "Included")
                 row.badgeHelp = help
-                row.badgeTint = .secondaryLabelColor
+                row.useSecondaryBadgeTint()
             }
             cell.configure(row, marked: marked) { [weak self] in
                 guard let self, isCurrent, node.generation == generation, let entry = node.entry, !entry.pending,

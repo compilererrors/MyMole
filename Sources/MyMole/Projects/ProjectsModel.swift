@@ -51,7 +51,10 @@ final class ProjectsModel {
     private(set) var measuredCount = 0
     /// When the shown result was complete; nil before the first full scan.
     private(set) var scannedAt: Date?
-    private(set) var history: [String: [ProjectStore.Sample]] = [:]
+    private(set) var history: [String: [ProjectStore.Sample]] = [:] {
+        didSet { historyRevision &+= 1 }
+    }
+    private(set) var historyRevision: UInt64 = 0
     private let removal = TrashFlow<Run>()
     var moveStopping: Bool { removal.moveStopping }
     var moveProgress: (done: Int, total: Int)? { removal.moveProgress }
@@ -257,7 +260,7 @@ final class ProjectsModel {
     /// Reading the saved results off the main actor, so a caller can wait
     /// for them. Nil for the test initializer, which has nothing to read.
     private(set) var restoreJob: Task<Void, Never>?
-    private var restored = true
+    private(set) var restored = true
     /// A launch scan asked for before the saved result was read, which
     /// decides whether it's needed.
     private var scanWhenRestored: Bool?
@@ -570,7 +573,7 @@ final class ProjectsModel {
     func growth(_ id: String) -> (bytes: Int64, since: Date)? { ProjectStore.growth(history[id] ?? []) }
 
     /// One project's sums, as the list shows them.
-    struct ProjectFacts {
+    struct ProjectFacts: Sendable {
         let bytes: Int64
         let removableBytes: Int64
         let lastActivity: Date
@@ -621,6 +624,9 @@ final class ProjectsModel {
     func heatCounts() -> [Heat: Int] { totals.heat }
 
     func bytes(_ category: FootprintCategory) -> Int64 { totals.categories[category] ?? 0 }
+
+    /// Share the immutable sums with the list worker without copying each footprint.
+    var listFacts: [String: ProjectFacts] { totals.projects }
 
     /// A project's total, what could go and its last change, as last summed.
     func facts(_ f: ProjectFootprint) -> ProjectFacts {

@@ -14,7 +14,18 @@ package struct FileRow: Identifiable, Equatable, Sendable {
     package var freeable: Int64?
     /// Growth since an earlier measurement; negative when it shrank.
     package var change: Int64?
-    package var changeHelp: String?
+    private var customChangeHelp: String?
+    /// The table only asks for this when it configures a visible change cell.
+    package var changeHelp: String? {
+        get {
+            if let customChangeHelp { return customChangeHelp }
+            guard let size, let change else { return nil }
+            let (before, overflow) = size.subtractingReportingOverflow(change)
+            guard !overflow, before >= 0 else { return nil }
+            return "\(ByteCountFormatter.string(fromByteCount: before, countStyle: .file)) → \(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))"
+        }
+        set { customChangeHelp = newValue }
+    }
     package var modified: Date?
     package var kind: String?
     package var items: Int?
@@ -26,8 +37,24 @@ package struct FileRow: Identifiable, Equatable, Sendable {
     package var tint: NSColor?
     package var badge: String?
     package var badgeHelp: String?
+    // Resolve semantic AppKit colors only when a visible cell reads them.
+    private enum BadgeColor: Equatable, Sendable {
+        case secondary
+        case custom(NSColor)
+    }
+    private var badgeColor: BadgeColor?
+    package mutating func useSecondaryBadgeTint() { badgeColor = .secondary }
     /// Green unless the badge says something else than "fine".
-    package var badgeTint: NSColor?
+    package var badgeTint: NSColor? {
+        get {
+            switch badgeColor {
+            case .secondary: .secondaryLabelColor
+            case .custom(let color): color
+            case nil: nil
+            }
+        }
+        set { badgeColor = newValue.map(BadgeColor.custom) }
+    }
     package var locked = false
     /// A measured item may still be protected or required in this review.
     package var canChoose = true
@@ -74,7 +101,7 @@ package struct FileRow: Identifiable, Equatable, Sendable {
         self.size = size
         self.freeable = freeable
         self.change = change
-        self.changeHelp = changeHelp
+        self.customChangeHelp = changeHelp
         self.modified = modified
         self.kind = kind
         self.items = items
@@ -84,7 +111,7 @@ package struct FileRow: Identifiable, Equatable, Sendable {
         self.tint = tint
         self.badge = badge
         self.badgeHelp = badgeHelp
-        self.badgeTint = badgeTint
+        self.badgeColor = badgeTint.map(BadgeColor.custom)
         self.locked = locked
         self.canChoose = canChoose
         self.canChooseWithoutSize = canChooseWithoutSize
@@ -158,6 +185,38 @@ package struct FileSortRequest: Equatable {
 
 /// A virtualized native file table with sortable, resizable columns.
 package struct FileTable: NSViewRepresentable {
+    /// One immutable order owned by the projected rows. No views, callbacks,
+    /// selection or marks survive the table that displayed them.
+    @MainActor package final class SortCache {
+        fileprivate var prepared: Coordinator.Prepared?
+        package nonisolated init() {}
+
+        /// A projection worker can prepare the first order before AppKit
+        /// mounts the table. The coordinator still verifies storage and sort.
+        package nonisolated init(rows: [FileRow], column: FileColumn, ascending: Bool) {
+            prepared = Coordinator.prepare(rows, column: column, ascending: ascending, previousInput: [],
+                                           previousRows: [], previousIndex: [:], sameSort: false)
+        }
+
+        package func warmVisibleResources() async {
+            guard let prepared else { return }
+            for row in prepared.rows.prefix(12) {
+                guard !Task.isCancelled else { return }
+                _ = FileCellResources.symbol(row.symbol)
+                _ = FileCellResources.longestPart(of: row.name)
+                await Task.yield()
+            }
+        }
+    }
+
+    package static func savedSort(for autosave: String) -> (column: FileColumn, ascending: Bool)? {
+        guard let s = UserDefaults.standard.string(forKey: autosave + ".sort") else { return nil }
+        let parts = s.split(separator: ":")
+        guard parts.count == 2, let column = FileColumn(rawValue: String(parts[0])) else { return nil }
+        return (column, parts[1] == "a")
+    }
+
+    package var sortCache: SortCache?
     package var rows: [FileRow]
     package var columns: [FileColumn]
     package var hiddenByDefault: Set<FileColumn> = []
@@ -190,6 +249,7 @@ package struct FileTable: NSViewRepresentable {
         autosave: String,
         defaultSort: FileColumn = .size,
         sortRequest: FileSortRequest? = nil,
+        sortCache: SortCache? = nil,
         selection: Binding<Set<String>>,
         marks: Set<String>? = nil,
         onToggleMark: @escaping (String) -> Void = { _ in },
@@ -209,6 +269,7 @@ package struct FileTable: NSViewRepresentable {
         self.autosave = autosave
         self.defaultSort = defaultSort
         self.sortRequest = sortRequest
+        self.sortCache = sortCache
         _selection = selection
         self.marks = marks
         self.onToggleMark = onToggleMark
@@ -348,6 +409,7 @@ package struct FileTable: NSViewRepresentable {
         case .items: order(rows.map { $0.items ?? -1 })
         case .location: text(rows.map { $0.location ?? "" }, tieByName: true)
         }
+        if positions.indices.allSatisfy({ positions[$0] == $0 }) { return rows }
         return positions.map { rows[$0] }
     }
 
@@ -370,7 +432,7 @@ package struct FileTable: NSViewRepresentable {
         private var marks: Set<String>? {
             didSet { listedChoice = choices.availability(marks ?? []) }
         }
-        private struct Prepared: Sendable {
+        fileprivate struct Prepared: Sendable {
             let source: [FileRow]
             let rows: [FileRow]
             let index: [String: Int]
@@ -430,25 +492,20 @@ package struct FileTable: NSViewRepresentable {
         }
 
         package var savedSort: NSSortDescriptor? {
-            guard let s = UserDefaults.standard.string(forKey: parent.autosave + ".sort") else { return nil }
-            let parts = s.split(separator: ":")
-            guard parts.count == 2, FileColumn(rawValue: String(parts[0])) != nil else { return nil }
-            return NSSortDescriptor(key: String(parts[0]), ascending: parts[1] == "a")
+            guard let sort = FileTable.savedSort(for: parent.autosave) else { return nil }
+            return NSSortDescriptor(key: sort.column.rawValue, ascending: sort.ascending)
         }
 
         package func load(_ rows: [FileRow], marks: Set<String>?, selection: Set<String>) {
             guard let table else { return }
-            let sameStorage = rows.count == source.count && rows.withUnsafeBufferPointer { left in
-                source.withUnsafeBufferPointer { left.baseAddress == $0.baseAddress }
-            }
-            if !sameStorage && (max(rows.count, source.count) > 512 || rows != source) {
+            let marksChanged = marks != self.marks
+            let hadRows = !shown.isEmpty
+            if marksChanged { self.marks = marks }
+            if !Self.sameStorage(rows, source) && (max(rows.count, source.count) > 512 || rows != source) {
                 source = rows
                 resort()
             }
-            if marks != self.marks {
-                self.marks = marks
-                if presentationActive { refreshChoices(table) }
-            }
+            if marksChanged, presentationActive, hadRows { refreshChoices(table) }
             if requestedSelection != selection { select(selection) }
             refreshChoiceHeader()
         }
@@ -501,6 +558,12 @@ package struct FileTable: NSViewRepresentable {
             if reveal, let first = set.first, !table.rows(in: table.visibleRect).contains(first) { table.scrollRowToVisible(first) }
         }
 
+        private static func sameStorage(_ rows: [FileRow], _ other: [FileRow]) -> Bool {
+            rows.count == other.count && rows.withUnsafeBufferPointer { left in
+                other.withUnsafeBufferPointer { left.baseAddress == $0.baseAddress }
+            }
+        }
+
         private func resort() {
             let descriptor = table?.sortDescriptors.first
             let column = descriptor.flatMap { $0.key }.flatMap(FileColumn.init) ?? parent.defaultSort
@@ -510,6 +573,12 @@ package struct FileTable: NSViewRepresentable {
             let input = source, previousInput = appliedSource, previousRows = shown, previousIndex = rowIndex
             let sameSort = column == appliedColumn && ascending == appliedAscending
             sortJob?.cancel()
+            if previousRows.isEmpty, let cached = parent.sortCache?.prepared,
+               cached.column == column, cached.ascending == ascending, Self.sameStorage(input, cached.source) {
+                sortJob = nil
+                install(cached, generation: generation)
+                return
+            }
             if input.count <= 512 {
                 sortJob = nil
                 install(Timings.measure(.sort, rows: input.count) {
@@ -531,7 +600,7 @@ package struct FileTable: NSViewRepresentable {
             refreshChoiceHeader()
         }
 
-        nonisolated private static func prepare(_ input: [FileRow], column: FileColumn, ascending: Bool,
+        nonisolated fileprivate static func prepare(_ input: [FileRow], column: FileColumn, ascending: Bool,
                                                 previousInput: [FileRow], previousRows: [FileRow], previousIndex: [String: Int], sameSort: Bool) -> Prepared {
             if sameSort, input == previousInput {
                 return Prepared(source: input, rows: previousRows, index: previousIndex, column: column,
@@ -561,8 +630,14 @@ package struct FileTable: NSViewRepresentable {
                 previous.releaseLater()
                 return
             }
+            // A new table always needs a full install, never the old table's diff.
+            if let cache = parent.sortCache, !prepared.rows.isEmpty {
+                cache.prepared = Prepared(source: prepared.source, rows: prepared.rows, index: prepared.index,
+                                          column: prepared.column, ascending: prepared.ascending,
+                                          sameOrder: false, changes: nil, unchanged: false, choices: prepared.choices)
+            }
             let anchor = TableScrollAnchor(table) { self.shown.indices.contains($0) ? self.shown[$0].id : nil }
-            let previous = RetiredValue((shown, appliedSource, rowIndex))
+            let previous = RetiredValue((shown, appliedSource, rowIndex, choices))
             shown = prepared.rows
             appliedSource = prepared.source
             rowIndex = prepared.index
@@ -584,9 +659,13 @@ package struct FileTable: NSViewRepresentable {
                             table.removeRows(at: changes.removed, withAnimation: [])
                             table.insertRows(at: changes.inserted, withAnimation: [])
                             table.endUpdates()
-                        } else { table.reloadData() }
+                            // Surviving views may have changed contents.
+                            refreshVisibleCells()
+                        } else {
+                            // A full reload asks the delegate for configured cells.
+                            table.reloadData()
+                        }
                         select(parent.selection, reveal: false)
-                        refreshVisibleCells()
                         anchor.restore(in: table) { rowIndex[$0] }
                     }
                     syncing = false
@@ -974,6 +1053,11 @@ extension FileTableView: @preconcurrency QLPreviewPanelDataSource {
         self.symbols.countLimit = symbols
     }
 
+    fileprivate static func longestPart(of name: String) -> CGFloat {
+        name.split(whereSeparator: { " /-_.".contains($0) })
+            .map { namePartWidth(String($0)) }.max() ?? 0
+    }
+
     package static func namePartWidth(_ text: String) -> CGFloat {
         if let width = widths.object(forKey: text as NSString) { return CGFloat(width.doubleValue) }
         let width = (text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13)]).width
@@ -990,20 +1074,23 @@ extension FileTableView: @preconcurrency QLPreviewPanelDataSource {
 }
 
 package final class FileNameCell: NSTableCellView, ColumnWidthProviding {
-    private let check = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+    private var check: NSButton?
+    private var choosingEnabled = true
     private let icon = NSImageView()
     private let label = NSTextField(wrappingLabelWithString: "")
-    private let sub = NSTextField(labelWithString: "")
-    private let badge = NSTextField(labelWithString: "")
-    private let lock = NSImageView()
+    // Most rows use only the name. Keep optional controls once a row
+    // needs them, including when a column resize reveals the size.
+    private var sub: NSTextField?
+    private var badge: NSTextField?
+    private var lock: NSImageView?
     private var showsCheck = false
     private var name = ""
     private var wrappedName = ""
-    private var longestNamePart: CGFloat = 0
+    private var longestNamePart: CGFloat?
     private var nameWidth: CGFloat = 0
     private var subtitleWidth: CGFloat = 0
     private var subtitle: String?
-    private var sizeText: String?
+    private var sizeBytes: Int64?
     /// The table's Size column is out of view, so the size leads the second line.
     package var sizeInSubtitle = false {
         didSet { if sizeInSubtitle != oldValue { showSubtitle() } }
@@ -1027,47 +1114,36 @@ package final class FileNameCell: NSTableCellView, ColumnWidthProviding {
     package init(identifier: NSUserInterfaceItemIdentifier) {
         super.init(frame: .zero)
         self.identifier = identifier
-        check.target = self
-        check.action = #selector(toggled)
         icon.imageScaling = .scaleProportionallyDown
         label.font = .systemFont(ofSize: 13)
         label.maximumNumberOfLines = 2
         label.lineBreakMode = .byWordWrapping
         label.cell?.truncatesLastVisibleLine = true
         label.isSelectable = false
-        badge.font = .systemFont(ofSize: 10, weight: .semibold)
-        badge.textColor = .systemGreen
-        badge.alignment = .center
-        badge.wantsLayer = true
-        badge.layer?.cornerRadius = 4
-        badge.layer?.backgroundColor = NSColor.systemGreen.withAlphaComponent(0.15).cgColor
-        lock.image = FileCellResources.lock
-        lock.contentTintColor = .systemOrange
-        sub.font = .systemFont(ofSize: 11)
-        sub.textColor = .secondaryLabelColor
-        sub.lineBreakMode = .byTruncatingTail
-        sub.isSelectable = false
-        for v in [check, icon, label, sub, badge, lock] { addSubview(v) }
+        addSubview(icon)
+        addSubview(label)
+    }
+
+    private func badgeField() -> NSTextField {
+        if let badge { return badge }
+        let field = NSTextField(labelWithString: "")
+        field.font = .systemFont(ofSize: 10, weight: .semibold)
+        field.alignment = .center
+        field.wantsLayer = true
+        field.layer?.cornerRadius = 4
+        addSubview(field)
+        badge = field
+        return field
     }
 
     package required init?(coder: NSCoder) { fatalError() }
 
     package func configure(_ r: FileRow, marked: Bool?, dimUnmeasured: Bool = true, onToggle: @escaping () -> Void) {
-        showsCheck = marked != nil
-        check.isHidden = marked == nil || !r.showsChoiceControl
-        markedState = marked == true ? .on : .off
-        check.state = markedState
         reviewBeforeChoosing = r.reviewBeforeChoosing
         choiceIsEditable = r.isChoiceEditable
         choiceHelp = r.choiceHelp
         showsChoiceControl = r.showsChoiceControl
-        check.isEnabled = choiceIsEditable
-        if marked != nil {
-            check.setAccessibilityLabel(String(localized: "Choose \(r.name) for removal"))
-            check.hoverHelp = r.choiceHelp ?? String(localized: "Choose for removal. ⌫ chooses or unchooses the selected rows.")
-        } else {
-            check.hoverHelp = nil
-        }
+        choosingEnabled = true
         self.onToggle = onToggle
         icon.image = FileCellResources.symbol(r.symbol)
         icon.contentTintColor = r.tint ?? .secondaryLabelColor
@@ -1076,36 +1152,62 @@ package final class FileNameCell: NSTableCellView, ColumnWidthProviding {
             wrappedName = Breakable.text(name)
             let attributes: [NSAttributedString.Key: Any] = [.font: label.font as Any]
             nameWidth = (name as NSString).size(withAttributes: attributes).width
-            longestNamePart = name.split(whereSeparator: { " /-_.".contains($0) })
-                .map { FileCellResources.namePartWidth(String($0)) }.max() ?? 0
+            longestNamePart = nil
             wrapsName = nil
         }
+        setMarked(marked)
         subtitle = r.subtitle
-        sizeText = r.size.map { FileCellResources.byteCount.string(fromByteCount: $0) }
+        sizeBytes = r.size
         showSubtitle()
         measuredTextSize = nil
         label.textColor = dimUnmeasured && r.size == nil && !r.canChooseWithoutSize ? .secondaryLabelColor : .labelColor
         label.hoverHelp = r.name
-        badge.isHidden = r.badge == nil
-        badge.stringValue = r.badge ?? ""
-        badgeWidth = badge.intrinsicContentSize.width
-        normalBadgeTint = r.badgeTint ?? .systemGreen
-        updateBadgeColors()
-        badge.hoverHelp = r.badgeHelp ?? r.badge
-        lock.isHidden = !r.locked
-        lock.hoverHelp = r.locked ? String(localized: "MyMole couldn't read inside this folder") : nil
+        if let text = r.badge {
+            let badge = badgeField()
+            badge.isHidden = false
+            if badge.stringValue != text {
+                badge.stringValue = text
+                badgeWidth = badge.intrinsicContentSize.width
+            }
+            normalBadgeTint = r.badgeTint ?? .systemGreen
+            updateBadgeColors()
+            badge.hoverHelp = r.badgeHelp ?? text
+        } else {
+            badge?.isHidden = true
+            badge?.hoverHelp = nil
+        }
+        if r.locked, lock == nil {
+            let image = NSImageView()
+            image.image = FileCellResources.lock
+            image.contentTintColor = .systemOrange
+            addSubview(image)
+            lock = image
+        }
+        lock?.isHidden = !r.locked
+        lock?.hoverHelp = r.locked ? String(localized: "MyMole couldn't read inside this folder") : nil
         needsLayout = true
     }
 
     private func showSubtitle() {
-        let size = sizeInSubtitle ? sizeText : nil
+        let size = sizeInSubtitle ? sizeBytes.map { FileCellResources.byteCount.string(fromByteCount: $0) } : nil
         let line = size.map { size in subtitle.map { String(localized: "\(size) · \($0)") } ?? size } ?? subtitle
-        sub.stringValue = line ?? ""
-        subtitleWidth = (sub.stringValue as NSString).size(withAttributes: [.font: sub.font as Any]).width
-        sub.hoverHelp = line
-        hoverHelp = [name, line].compactMap { $0 }.joined(separator: "\n")
-        sub.isHidden = line == nil
-        setNameWrapping(sub.isHidden && (wrapsName ?? true))
+        if line != nil, sub == nil {
+            let field = NSTextField(labelWithString: "")
+            field.font = .systemFont(ofSize: 11)
+            field.textColor = .secondaryLabelColor
+            field.lineBreakMode = .byTruncatingTail
+            field.isSelectable = false
+            addSubview(field)
+            sub = field
+        }
+        if let sub, sub.stringValue != (line ?? "") {
+            sub.stringValue = line ?? ""
+            subtitleWidth = line.map { ($0 as NSString).size(withAttributes: [.font: sub.font as Any]).width } ?? 0
+        }
+        sub?.hoverHelp = line
+        hoverHelp = line.map { name + "\n" + $0 } ?? name
+        sub?.isHidden = line == nil
+        setNameWrapping(line == nil && (wrapsName ?? true))
         measuredTextSize = nil
         needsLayout = true
     }
@@ -1123,11 +1225,12 @@ package final class FileNameCell: NSTableCellView, ColumnWidthProviding {
 
     package var preferredColumnWidth: CGFloat {
         let text = max(nameWidth, subtitleWidth)
-        let trailing = (badge.isHidden ? 0 : badgeWidth + 16) + (lock.isHidden ? 0 : 18)
+        let trailing = (badge?.isHidden == false ? badgeWidth + 16 : 0) + (lock?.isHidden == false ? 18 : 0)
         return ceil(text + DS.Table.cellInset + DS.Table.iconStep + (showsCheck ? DS.Table.tickStep : 0) + trailing + 16)
     }
 
     private func updateBadgeColors() {
+        guard let badge, !badge.isHidden else { return }
         let color: NSColor = backgroundStyle == .emphasized ? .selectedControlTextColor : normalBadgeTint
         badge.textColor = color
         badge.layer?.backgroundColor = color.withAlphaComponent(0.15).cgColor
@@ -1139,6 +1242,7 @@ package final class FileNameCell: NSTableCellView, ColumnWidthProviding {
     }
 
     @objc private func toggled() {
+        guard let check, !check.isHidden, check.isEnabled else { return }
         if reviewBeforeChoosing { check.state = markedState }
         onToggle()
     }
@@ -1149,10 +1253,22 @@ package final class FileNameCell: NSTableCellView, ColumnWidthProviding {
             showsCheck = visible
             needsLayout = true
         }
+        // A read-only list never needs a checkbox or its key-view entry.
+        // A later live result can enable choices without replacing the row.
+        if visible, check == nil {
+            let button = NSButton(checkboxWithTitle: "", target: self, action: #selector(toggled))
+            addSubview(button, positioned: .below, relativeTo: icon)
+            check = button
+        }
+        guard let check else { return }
         check.isHidden = !visible || !showsChoiceControl
+        check.isEnabled = visible && choiceIsEditable && choosingEnabled
         if visible {
             check.setAccessibilityLabel(String(localized: "Choose \(name) for removal"))
             check.hoverHelp = choiceHelp ?? String(localized: "Choose for removal. ⌫ chooses or unchooses the selected rows.")
+        } else {
+            check.hoverHelp = nil
+            check.setAccessibilityLabel(nil)
         }
         let state: NSControl.StateValue = marked == true ? .on : .off
         markedState = state
@@ -1160,13 +1276,15 @@ package final class FileNameCell: NSTableCellView, ColumnWidthProviding {
     }
 
     package func setChoosingEnabled(_ enabled: Bool, help: String? = nil) {
-        let isEnabled = enabled && choiceIsEditable
+        choosingEnabled = enabled
+        guard let check else { return }
+        let isEnabled = enabled && choiceIsEditable && showsCheck
         if check.isEnabled != isEnabled { check.isEnabled = isEnabled }
         if let help { check.hoverHelp = help }
     }
 
     package func choosingControl(at point: NSPoint) -> NSButton? {
-        guard check.isEnabled, !check.isHidden, check.frame.contains(point) else { return nil }
+        guard let check, check.isEnabled, !check.isHidden, check.frame.contains(point) else { return nil }
         return check
     }
 
@@ -1175,17 +1293,17 @@ package final class FileNameCell: NSTableCellView, ColumnWidthProviding {
         let h = bounds.height
         var x: CGFloat = DS.Table.cellInset
         if showsCheck {
-            check.frame = NSRect(x: x, y: (h - 18) / 2, width: 18, height: 18)
+            check?.frame = NSRect(x: x, y: (h - 18) / 2, width: 18, height: 18)
             x += DS.Table.tickStep
         }
         icon.frame = NSRect(x: x, y: (h - 16) / 2, width: 16, height: 16)
         x += DS.Table.iconStep
         var right = bounds.width - 2
-        if !lock.isHidden {
+        if let lock, !lock.isHidden {
             lock.frame = NSRect(x: right - 12, y: (h - 12) / 2, width: 12, height: 12)
             right -= 18
         }
-        if !badge.isHidden {
+        if let badge, !badge.isHidden {
             let w = badgeWidth + 10
             // The name comes first: the badge only shows where both fit.
             if right - w - 6 - x >= min(nameWidth, 120) {
@@ -1196,7 +1314,7 @@ package final class FileNameCell: NSTableCellView, ColumnWidthProviding {
             }
         }
         let width = max(10, right - x)
-        if !sub.isHidden {
+        if let sub, !sub.isHidden {
             // Name and second line, one line each.
             setNameWrapping(false)
             let gap: CGFloat = 1
@@ -1207,7 +1325,11 @@ package final class FileNameCell: NSTableCellView, ColumnWidthProviding {
         // Wraps between a name's parts; a part too long for the column is
         // shortened in the middle, as Finder does, rather than broken.
         // A little room to spare: the field's own insets take some of it.
-        setNameWrapping(longestNamePart <= width - 6)
+        let available = width - 6
+        if nameWidth > available, longestNamePart == nil {
+            longestNamePart = FileCellResources.longestPart(of: name)
+        }
+        setNameWrapping(nameWidth <= available || (longestNamePart ?? 0) <= available)
         // Once the whole name fits, increasing the available width cannot
         // change its height. Keep the text measurement across those frames.
         let textSize = NSSize(width: min(width, ceil(nameWidth) + 8), height: h)
@@ -1230,77 +1352,90 @@ package final class FileNameCell: NSTableCellView, ColumnWidthProviding {
     }
 }
 
-package final class FileTextCell: NSTableCellView, ColumnWidthProviding {
-    private let label = NSTextField(wrappingLabelWithString: "")
+/// A metadata column is a single, read-only native label. Avoid a wrapper
+/// view, its layout pass and another node in each row's key-view loop.
+package final class FileTextCell: NSTextField, ColumnWidthProviding {
+    private var field: FileColumn?
     private var measuredTextSize: NSSize?
     private var measuredTextHeight: CGFloat = 0
 
     package init(identifier: NSUserInterfaceItemIdentifier) {
         super.init(frame: .zero)
         self.identifier = identifier
-        label.isSelectable = false
-        label.lineBreakMode = .byWordWrapping
-        label.cell?.truncatesLastVisibleLine = true
-        addSubview(label)
+        isEditable = false
+        isSelectable = false
+        isBordered = false
+        drawsBackground = false
+        focusRingType = .none
+        lineBreakMode = .byWordWrapping
+        cell?.truncatesLastVisibleLine = true
     }
 
     package required init?(coder: NSCoder) { fatalError() }
 
     package func configure(_ r: FileRow, column: FileColumn) {
-        label.alignment = column.isNumber ? .right : .left
-        label.maximumNumberOfLines = column == .location ? 2 : 1
-        label.textColor = column == .size ? .labelColor : .secondaryLabelColor
-        label.font = column == .size || column == .freeable || column == .change ? .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
-            : column == .items ? .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-            : .systemFont(ofSize: column == .location ? 11 : 12)
-        label.hoverHelp = nil
+        if field != column {
+            field = column
+            alignment = column.isNumber ? .right : .left
+            maximumNumberOfLines = column == .location ? 2 : 1
+            font = column == .size || column == .freeable || column == .change ? .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+                : column == .items ? .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+                : .systemFont(ofSize: column == .location ? 11 : 12)
+        }
+        var color = NSColor.secondaryLabelColor
+        var help: String?
         switch column {
         case .size:
-            label.stringValue = r.size.map { FileCellResources.byteCount.string(fromByteCount: $0) } ?? r.sizePlaceholder ?? String(localized: "Scanning…")
-            if r.size == nil { label.textColor = .tertiaryLabelColor }
+            stringValue = r.size.map { FileCellResources.byteCount.string(fromByteCount: $0) } ?? r.sizePlaceholder ?? String(localized: "Scanning…")
+            color = r.size == nil ? .tertiaryLabelColor : .labelColor
         case .freeable:
-            label.stringValue = r.freeable.map { $0 > 0 ? FileCellResources.byteCount.string(fromByteCount: $0) : "—" } ?? ""
-            label.textColor = (r.freeable ?? 0) > 0 ? .systemGreen : .tertiaryLabelColor
+            stringValue = r.freeable.map { $0 > 0 ? FileCellResources.byteCount.string(fromByteCount: $0) : "—" } ?? ""
+            color = (r.freeable ?? 0) > 0 ? .systemGreen : .tertiaryLabelColor
         case .modified:
-            label.stringValue = r.modified?.listText ?? "—"
-            label.hoverHelp = r.modified.map { $0.formatted(date: .complete, time: .shortened) }
+            stringValue = r.modified?.listText ?? "—"
+            help = r.modified.map { $0.formatted(date: .complete, time: .shortened) }
         case .change:
             if let c = r.change, c != 0 {
-                label.stringValue = (c > 0 ? "+" : "−") + FileCellResources.byteCount.string(fromByteCount: abs(c))
-                label.textColor = c > 0 ? .systemOrange : .systemGreen
+                stringValue = (c > 0 ? "+" : "−") + FileCellResources.byteCount.string(fromByteCount: abs(c))
+                color = c > 0 ? .systemOrange : .systemGreen
             } else {
-                label.stringValue = ""
+                stringValue = ""
             }
-            label.hoverHelp = r.changeHelp
-        case .kind: label.stringValue = r.kind ?? ""
-        case .items: label.stringValue = r.items?.formatted() ?? ""
+            help = r.changeHelp
+        case .kind: stringValue = r.kind ?? ""
+        case .items: stringValue = r.items?.formatted() ?? ""
         case .location:
-            label.stringValue = r.location.map(Breakable.path) ?? ""
-            label.hoverHelp = r.location
-        case .name: break
+            stringValue = r.location.map(Breakable.path) ?? ""
+            help = r.location
+        case .name: stringValue = ""
         }
-        if label.hoverHelp == nil, !label.stringValue.isEmpty { label.hoverHelp = label.stringValue }
-        hoverHelp = label.hoverHelp
+        if textColor != color { textColor = color }
+        hoverHelp = help ?? (stringValue.isEmpty ? nil : stringValue)
         measuredTextSize = nil
-        needsLayout = true
+        needsDisplay = true
     }
 
     package var preferredColumnWidth: CGFloat {
-        ceil((label.stringValue as NSString).size(withAttributes: [.font: label.font as Any]).width + 16)
+        ceil((stringValue as NSString).size(withAttributes: [.font: font as Any]).width + 16)
     }
 
-    package override func layout() {
-        super.layout()
+    // A table gives its field the whole row. Draw the native text cell
+    // centred in that space without moving or resizing the row's view.
+    package var textBounds: NSRect {
         let h = bounds.height
-        let singleLine = label.maximumNumberOfLines == 1
+        let singleLine = maximumNumberOfLines == 1
         let textSize = NSSize(width: singleLine ? 0 : bounds.width, height: h)
         if measuredTextSize != textSize {
-            let fit = singleLine ? label.cell?.cellSize : label.cell?.cellSize(forBounds: bounds)
+            let fit = singleLine ? cell?.cellSize : cell?.cellSize(forBounds: bounds)
             measuredTextHeight = min(ceil(fit?.height ?? 0), h)
             measuredTextSize = textSize
         }
         let lh = measuredTextHeight
-        label.frame = NSRect(x: 0, y: (h - lh) / 2, width: bounds.width, height: lh)
+        return NSRect(x: bounds.minX, y: bounds.midY - lh / 2, width: bounds.width, height: lh)
+    }
+
+    package override func draw(_ dirtyRect: NSRect) {
+        cell?.draw(withFrame: textBounds, in: self)
     }
 }
 

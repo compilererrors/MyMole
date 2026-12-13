@@ -5,6 +5,17 @@ import Testing
 @testable import MyMole
 
 @MainActor @Suite struct FileChoiceTests {
+    @Test func bulkEligibilityHandlesExceptionsAfterOrdinaryRowsAndRepeatedIDs() {
+        let first = FileRow(id: "one", name: "One", size: 1)
+        let second = FileRow(id: "two", name: "Two", size: 2, reviewBeforeChoosing: true)
+        let third = FileRow(id: "three", name: "Three", size: 3)
+        var duplicate = third
+        duplicate.bulkCheckable = false
+        let choices = ListedChoices([first, second, duplicate, third])
+        #expect(choices.clearable == ["one", "two", "three"])
+        #expect(choices.checkable == ["one", "three"])
+    }
+
     @Test func bulkCheckboxChecksTheFilteredListWithoutChangingHighlightsOrHiddenChoices() throws {
         let rows = [
             FileRow(id: "/synthetic/list/a", name: "A", size: 1),

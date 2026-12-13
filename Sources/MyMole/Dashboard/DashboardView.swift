@@ -62,7 +62,7 @@ struct DashboardView: View {
     }
 
     var body: some View {
-        DSPage(width: .full) {
+        DSPage(width: .readable) {
             top
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { topHeight = $0 }
             DSTiles(minimum: Self.listMinimum, spacing: Theme.gap) {
@@ -71,6 +71,7 @@ struct DashboardView: View {
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewport = $0 }
+        .modifier(DashboardPreparation(app: app))
         .paneToolbar(greeting, subtitle: "Here's how your Mac is doing")
         .task {
             await app.refreshHistory()
@@ -90,7 +91,7 @@ struct DashboardView: View {
     /// modules, then the live readings, each group under its own heading.
     private var top: some View {
         VStack(alignment: .leading, spacing: DS.Space.section) {
-            if !app.canScan { accessNotice }
+            if !app.canScan && !app.diskAccess.awaitingFirstResult { accessNotice }
             hero
             if let note = Self.trashNote(frees: app.trash.frees) {
                 DSNotice(.info, note) {
@@ -232,6 +233,39 @@ struct DashboardView: View {
             }
         }
         .filling()
+    }
+}
+
+/// Wait for the Dashboard's first paint. Only a settled result is worth
+/// preparing, and leaving the Dashboard cancels its speculative task.
+private struct DashboardPreparation: ViewModifier {
+    let app: AppModel
+    @AppStorage("deepClean.filter") private var query = ""
+    @AppStorage(PerformancePreset.preparationKey) private var prepare = true
+    @AppStorage(Responsiveness.defaultsKey) private var level = Responsiveness.byDefault.rawValue
+
+    private struct Request: Equatable {
+        let revision: UInt64
+        let query: String
+    }
+
+    private var request: Request? {
+        let model = app.deepClean
+        guard prepare, app.pane == .dashboard, app.canScan, !model.scanning, !model.trashing, !model.lookingInTemporary,
+              (1...DeepCleanView.warmLimit).contains(model.candidates.count),
+              Responsiveness(rawValue: level)?.resolved() != .gentle else { return nil }
+        return Request(revision: model.rowsRevision, query: query)
+    }
+
+    func body(content: Content) -> some View {
+        let pending = request
+        content.task(id: pending, priority: .utility) {
+            guard let pending else { return }
+            do { try await Task.sleep(for: .milliseconds(240)) } catch { return }
+            guard !Task.isCancelled, NSApp.isActive, !ProcessInfo.processInfo.isLowPowerModeEnabled,
+                  pending == request else { return }
+            await DeepCleanView.prewarm(app.deepClean, query: pending.query)
+        }
     }
 }
 

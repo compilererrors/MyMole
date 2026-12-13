@@ -311,7 +311,9 @@ final class StorageModel {
     /// it never keeps the folders of a map that was replaced.
     @ObservationIgnored var mapPresentation: AnyObject?
     private(set) var current: Folder?
-    private(set) var rootPath = Home.path
+    private(set) var rootPath = Home.path {
+        didSet { if rootPath != oldValue { largeFileFilters = .init() } }
+    }
     private(set) var scanning = false
     /// A scan of the folder already mapped is running: the earlier map
     /// stays on screen, with its folder and selection, until the new one is
@@ -349,6 +351,8 @@ final class StorageModel {
     /// Why the comparison is partial or failed, or nil.
     private(set) var compareProblem: String?
     private(set) var comparing = false
+    // Keep filters with the cached projection across pane changes.
+    var largeFileFilters = LargeFilesView.Filters()
     let largeFileRows = OffMain<LargeFilesView.Listed>(.init())
     private(set) var largeFiles: [LargeFile] = [] {
         didSet {
@@ -1554,8 +1558,31 @@ final class StorageModel {
 
     func toggle(_ m: Marked) {
         guard opened == nil, !trashing else { return }
-        if marked[m.path] != nil { marked[m.path] = nil }
-        else { mark([m]) }
+        // A complete outermost set has no hidden children to uncover on removal.
+        // Overlapping or externally replaced choices take the normal rebuild path.
+        let complete = hasCompleteMarks
+        if let prior = marked[m.path] {
+            marked[m.path] = nil
+            if complete {
+                markedTop?.paths.remove(m.path)
+                markedTop?.bytes -= prior.size
+                markedTop?.revision = markRevision
+            }
+        } else if complete, let top = markedTop, !Self.hasFolder(above: m.path, in: top.paths),
+                  !Self.containsChild(of: m.path, in: top.paths) {
+            marked[m.path] = m
+            markedTop?.paths.insert(m.path)
+            markedTop?.bytes += m.size
+            markedTop?.revision = markRevision
+        } else {
+            mark([m])
+        }
+    }
+
+    private static func containsChild(of path: String, in choices: Set<String>) -> Bool {
+        guard path.count > 1 else { return false }
+        let prefix = path + "/"
+        return choices.contains { $0.hasPrefix(prefix) }
     }
 
     func mark(_ items: [Marked]) {
@@ -1569,6 +1596,12 @@ final class StorageModel {
         for m in items { incoming[m.path] = m }
         let all = before.union(incoming.keys)
         let added = Set(incoming.keys.filter { !Self.hasFolder(above: $0, in: all) })
+        if before.isEmpty {
+            if added.count != incoming.count { incoming = incoming.filter { added.contains($0.key) } }
+            marked = incoming
+            markedTop = (markRevision, added, incoming.values.reduce(0) { $0 + $1.size })
+            return
+        }
         let holders = added.count <= 16 ? added.filter { $0.count > 1 }.map { $0 + "/" } : []
         let inside: (String) -> Bool = added.count <= 16
             ? { path in holders.contains { path.hasPrefix($0) } }
@@ -1624,8 +1657,33 @@ final class StorageModel {
         showNotice(Notice(text: String(localized: "The file list couldn't be read. Scan again to refresh it."), canUndo: false))
     }
 
-    /// Whether a folder above `path` is in `paths`, as `Trasher.outermost` asks it.
-    private nonisolated static func hasFolder(above path: String, in paths: Set<String>) -> Bool {
+    /// Slash is a single ASCII byte, never part of a multibyte scalar.
+    /// Avoid a Foundation substring search for every path in a bulk choice.
+    private nonisolated static func hasRepeatedSeparator(_ path: String) -> Bool {
+        var slash = false
+        for byte in path.utf8 {
+            if byte == 47 {
+                if slash { return true }
+                slash = true
+            } else { slash = false }
+        }
+        return false
+    }
+
+    /// Outermost choices ignore the root. Clearing listed folders includes it.
+    private nonisolated static func hasFolder(above path: String, in paths: Set<String>, includingRoot: Bool = false) -> Bool {
+        guard !paths.isEmpty else { return false }
+        // Scan absolute paths once, without bridging every ancestor to NSString.
+        // Keep Foundation's handling of relative paths and redundant separators.
+        if path.utf8.first == 47, path.utf8.last != 47, !hasRepeatedSeparator(path) {
+            var rest = path.utf8[...]
+            while let slash = rest.lastIndex(of: 47), slash != rest.startIndex {
+                rest = rest[..<slash]
+                if paths.contains(String(decoding: rest, as: UTF8.self)) { return true }
+            }
+            return includingRoot && paths.contains("/")
+        }
+        if includingRoot { return Marked.parent(of: path, in: paths) != nil }
         var cur = (path as NSString).deletingLastPathComponent
         while cur.count > 1 {
             if paths.contains(cur) { return true }
@@ -1637,7 +1695,23 @@ final class StorageModel {
     func unmark(_ paths: some Sequence<String>) {
         guard !trashing else { return }
         let paths = Set(paths)
-        marked = marked.filter { !paths.contains($0.key) }
+        removeMarks { paths.contains($0) }
+    }
+
+    private var hasCompleteMarks: Bool {
+        markedTop?.revision == markRevision && markedTop?.paths.count == marked.count
+    }
+
+    private func removeMarks(where remove: (String) -> Bool) {
+        let complete = hasCompleteMarks
+        let remaining = marked.filter { !remove($0.key) }
+        // Even a clear that finds no current marks supersedes pending disk-backed choices.
+        marked = remaining
+        // A subset of disjoint choices stays disjoint. A partial cache must
+        // instead be rebuilt because removing a folder can expose children.
+        if complete {
+            markedTop = (markRevision, Set(remaining.keys), remaining.values.reduce(0) { $0 + $1.size })
+        }
     }
 
     /// Clearing a listed folder clears separate choices inside it, while
@@ -1646,8 +1720,7 @@ final class StorageModel {
         guard opened == nil, !trashing else { return }
         if checked { mark(items); return }
         let paths = Set(items.map(\.path))
-        let clear = marked.keys.filter { paths.contains($0) || Marked.parent(of: $0, in: paths) != nil }
-        unmark(clear)
+        removeMarks { paths.contains($0) || Self.hasFolder(above: $0, in: paths, includingRoot: true) }
     }
 
     func mark(_ s: Segment) -> Marked? {

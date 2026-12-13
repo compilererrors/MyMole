@@ -6,6 +6,42 @@ import Testing
 @testable import MyMole
 
 @MainActor @Suite struct TableUpdatesTests {
+    @Test func metadataDrawsInOneReadOnlyFieldAndResetsWhenReused() throws {
+        let field = FileTextCell(identifier: .init("synthetic.metadata"))
+        var row = FileRow(id: "example", name: "Example", size: 4096, location: "/sample/long folder/another folder")
+        field.frame = NSRect(x: 0, y: 0, width: 110, height: 44)
+        field.configure(row, column: .location)
+        #expect(!field.isEditable && !field.isSelectable && !field.acceptsFirstResponder)
+        #expect(field.maximumNumberOfLines == 2 && field.hoverHelp == row.location)
+        #expect(field.accessibilityHelp() == row.location)
+        let wrappedHeight = field.textBounds.height
+        field.setFrameSize(NSSize(width: 460, height: 44))
+        #expect(field.textBounds.height < wrappedHeight)
+        field.configure(row, column: .size)
+        #expect(field.alignment == .right && field.maximumNumberOfLines == 1)
+        #expect(field.stringValue == FileCellResources.byteCount.string(fromByteCount: 4096))
+        #expect(field.hoverHelp == field.stringValue)
+        #expect(field.textBounds.midY == field.bounds.midY && field.bounds.contains(field.textBounds))
+
+        // Check the native drawing path with synthetic text in memory.
+        let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 460, pixelsHigh: 44,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0))
+        let context = try #require(NSGraphicsContext(bitmapImageRep: bitmap))
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        NSColor.clear.setFill()
+        field.bounds.fill(using: .copy)
+        field.draw(field.bounds)
+        NSGraphicsContext.restoreGraphicsState()
+        let pixels = try #require(bitmap.bitmapData)
+        #expect(UnsafeBufferPointer(start: pixels, count: bitmap.bytesPerRow * 44).contains { $0 != 0 })
+
+        row.size = nil
+        field.configure(row, column: .kind)
+        #expect(field.alignment == .left && field.stringValue.isEmpty && field.hoverHelp == nil)
+    }
+
     @Test func editsAreLinearAndDoNotMistakeReordersOrDuplicateIDsForInsertions() throws {
         let ids = (0..<50_000).map { "row-\($0)" }
         var next = ids

@@ -49,7 +49,8 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .performance:
             Descriptor(
                 title: String(localized: "Performance"),
-                terms: String(localized: "Scan speed Gentle Light Balanced Full Default Reset threads processor power Large results memory disk spill saved scans history points Responsiveness Automatic Gentle Light Fast Maximum Hyperspeed no limits interface cache charts icons repaint Low Power Free memory when macOS runs low pressure release"),
+                terms: String(localized: "Scan speed Gentle Light Balanced Full Default Reset threads processor power Large results memory disk spill saved scans history points Responsiveness Automatic Gentle Light Fast Maximum Hyperspeed no limits interface cache charts icons repaint Low Power Free memory when macOS runs low pressure release")
+                    + " " + String(localized: "Maximum performance") + " " + String(localized: "Prepare Deep Clean in advance"),
                 view: { AnyView($0.performanceSection) })
         case .loading:
             Descriptor(

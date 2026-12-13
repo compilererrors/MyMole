@@ -140,7 +140,7 @@ private struct CountingPanel: View {
     let counts: GridCounts
     private let cards = StatusLayout().visible
     var body: some View {
-        DSPage {
+        DSPage(width: .readable) {
             StatusGridView(cards: cards, spacing: 15) { card in
                 let _ = MainActor.assumeIsolated { counts.made += 1 }
                 MeasureCount(counts: counts) {
@@ -158,7 +158,7 @@ private struct CountingPanel: View {
 private struct ScrollPanel: View {
     private let cards = StatusLayout().visible
     var body: some View {
-        DSPage {
+        DSPage(width: .readable) {
             StatusGridView(cards: cards, spacing: 15) { card in
                 Color.clear.background(Probe(card: card.id))
             }

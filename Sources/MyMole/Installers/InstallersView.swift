@@ -9,6 +9,8 @@ import SwiftUI
 struct InstallersView: View {
     @Bindable var model: InstallersModel
     @State private var confirming = false
+    @State private var opening = true
+    private var showsScan: Bool { model.scanning || (opening && !model.trashing && model.needsScan) }
     /// Kept between panes and launches.
     @AppStorage("installers.filter") private var query = ""
 
@@ -32,7 +34,10 @@ struct InstallersView: View {
             big: ConfirmationSettings.isBig(bytes: model.chosenBytes, count: model.chosen.count),
             message: String(localized: "\(fmt(model.chosenBytes)). You can undo right after, or put them back from the Trash later.")
         ) { model.trashChosen() }
-        .onAppear { model.scanIfNeeded() }
+        .onAppear {
+            model.scanIfNeeded()
+            opening = false
+        }
         .alert(model.problem ?? "", isPresented: Binding(get: { model.problem != nil }, set: { if !$0 { model.problem = nil } })) {
             Button("OK", role: .cancel) {}
         }
@@ -61,7 +66,7 @@ struct InstallersView: View {
                     }
                 }
             }
-            if model.scanning {
+            if showsScan {
                 PaneTool.button("installers.scan", "Stop", symbol: "stop.fill", help: "Stop looking; the last complete result stays") { model.stop() }
             } else {
                 PaneTool.button("installers.scan", "Rescan", symbol: "arrow.clockwise", help: "Look for installers again") { model.scan() }
@@ -85,7 +90,7 @@ struct InstallersView: View {
                     .fixedSize()
             }
         } strip: {
-            if model.scanning {
+            if showsScan {
                 DSRunningCapsule(
                     text: model.files.isEmpty ? String(localized: "Looking") : String(localized: "Looking again"), since: model.startedAt)
                 if model.isStale, let ago {
@@ -142,15 +147,28 @@ struct InstallersView: View {
     private var filterKey: FilterKey { FilterKey(revision: model.dashboardRevision, query: query) }
 
     nonisolated static func listed(_ files: [InstallerFile], query: String, keep: SharedKeep) -> Listed {
-        let search = TextQuery(query)
+        let search = TextQuery(query).query
         var list = Listed()
+        guard search.problems.isEmpty else { return list }
+        if search.isEmpty {
+            list.rows.reserveCapacity(files.count)
+            list.paths.reserveCapacity(files.count)
+        }
+        let needsKind = search.terms.contains { if case .kind = $0.condition { return true }; return false }
+        let needsHidden = search.terms.contains { if case .hidden = $0.condition { return true }; return false }
+        var titles: [InstallerFile.Kind: String] = [:]
         for file in files {
-            guard search.isEmpty || search.matches(
-                texts: [file.name, file.path],
-                facts: SearchQuery.facts(path: file.path, size: file.bytes, modified: file.modified, isFolder: file.isFolder)
-            ) else { continue }
-            var row = FileRow(id: file.path, name: file.name, size: file.bytes, modified: file.modified,
-                              kind: file.kind.title, location: file.folder, symbol: file.kind.symbol)
+            let (name, folder) = file.listParts
+            guard search.text.isEmpty || search.text.matches(name, file.path) else { continue }
+            if search.hasConditions {
+                let kind = needsKind ? (file.isFolder ? Classifier.kind(ofFolder: name) : Classifier.kind(ofFile: name)) : nil
+                let facts = SearchQuery.Facts(name: name, size: file.bytes, modified: file.modified, kind: kind,
+                                              isFolder: file.isFolder, hidden: needsHidden && SearchQuery.isHidden(name: name, folder: folder))
+                guard search.passes(facts) else { continue }
+            }
+            if titles[file.kind] == nil { titles[file.kind] = file.kind.title }
+            var row = FileRow(id: file.path, name: name, size: file.bytes, modified: file.modified,
+                              kind: titles[file.kind], location: folder, symbol: file.kind.symbol)
             keep.mark(&row)
             list.rows.append(row)
             list.paths.insert(file.path)
@@ -188,7 +206,7 @@ struct InstallersView: View {
                 if filtered.matches(key) { ContentUnavailableView.search(text: query) }
                 else { DSLoading("Preparing the list…") }
             } else {
-                if model.scanning {
+                if showsScan {
                     DSLoading("Looking for installers…")
                 } else if model.scannedAt != nil, !model.unreadableFolders.isEmpty {
                     DSIncompleteEmpty(what: String(localized: "Installers"), unreadable: model.unreadableFolders) { model.scan() }
@@ -252,6 +270,19 @@ struct InstallersView: View {
                 .disabled(model.trashBlocker != nil)
                 .help(model.trashBlocker ?? "")
         }
+    }
+}
+
+private extension InstallerFile {
+    /// Split a scanner path once for matching, conditions and display.
+    var listParts: (name: String, folder: String) {
+        let bytes = path.utf8
+        let separator = UInt8(ascii: "/")
+        guard bytes.first == separator, bytes.last != separator,
+              let slash = bytes.lastIndex(of: separator), slash != bytes.startIndex,
+              bytes[bytes.index(before: slash)] != separator else { return (name, folder) }
+        return (String(decoding: bytes[bytes.index(after: slash)...], as: UTF8.self),
+                String(decoding: bytes[..<slash], as: UTF8.self))
     }
 }
 

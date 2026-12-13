@@ -15,7 +15,7 @@ struct OptimizeView: View {
         VStack(spacing: 0) {
             header
             Divider()
-            DSPage(width: .full) {
+            DSPage {
                 ForEach(MaintenanceTask.Group.allCases.filter { g in model.offered.contains { $0.group == g } }, id: \.self) { group in
                     DSSection(group.title) {
                         ForEach(model.offered.filter { $0.group == group }) { row($0) }
@@ -36,6 +36,7 @@ struct OptimizeView: View {
                     .disabled(model.phase != .idle || model.runnable.isEmpty)
             }
         }
+        .environment(\.dsPageWidth, .readable)
         .paneToolbar("Optimize", subtitle: "Refresh caches and databases macOS keeps")
         .actionConfirmation(
             String(localized: "Run \(model.runnable.count) maintenance tasks?"),

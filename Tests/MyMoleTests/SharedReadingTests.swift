@@ -7,6 +7,27 @@ import Testing
 
 @MainActor
 @Suite struct SharedReadingTests {
+    @Test func openingDashboardJoinsFirstSampleAndRespectsFreshness() async {
+        let reads = Atomic<Int>(0)
+        // Host layout in another test can occupy the main actor for longer
+        // than the cache lifetime. Advance sample time independently.
+        let clock = Mutex(Date(timeIntervalSince1970: 1_000))
+        let shared = SharedReading<Int>(now: { clock.withLock { $0 } }) {
+            #expect(!Thread.isMainThread)
+            return reads.add(1, ordering: .relaxed).newValue
+        }
+        shared.prepareFirstReading()
+        shared.prepareFirstReading()
+        #expect(await shared.value(maxAge: 1) == 1)
+        clock.withLock { $0 += 0.75 }
+        shared.prepareFirstReading()
+        #expect(await shared.value(maxAge: 1) == 1)
+        clock.withLock { $0 += 0.25 }
+        #expect(await shared.value(maxAge: 1) == 2)
+        #expect(await shared.value(maxAge: 0) == 3)
+        #expect(shared.count == 3)
+    }
+
     @Test func historyKeepsLastReadAndCoalescesRefreshesAfterUndo() async throws {
         let reads = Mutex(0)
         let gate = DispatchSemaphore(value: 0)

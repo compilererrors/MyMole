@@ -25,6 +25,7 @@ package final class OffMain<Value: Sendable> {
         let id: UInt64
         let count: Int
         let step: Timings.Step
+        let priority: TaskPriority
         let cancellation: Cancellation
         let work: @Sendable () -> Value
     }
@@ -49,13 +50,22 @@ package final class OffMain<Value: Sendable> {
 
     /// Drop the one cached result and prevent an older worker from refilling it.
     package func reset(to empty: Value) {
+        invalidateKeepingValue()
+        publish(empty, retire: false, complete: false)
+    }
+
+    /// Cancel publication but keep the last snapshot for read-only display
+    /// until a replacement is ready. It no longer matches any request.
+    package func invalidateKeepingValue() {
         supersede()
         requestedKey = nil
-        publish(empty, retire: false, complete: false)
+        publishedKey = nil
+        settled = false
         working = false
     }
 
     package func update(count: Int, inlineLimit: Int? = nil, step: Timings.Step = .filter, key: AnyHashable? = nil,
+                        priority: TaskPriority = .userInitiated,
                         _ work: @escaping @Sendable () -> Value) async {
         guard !Task.isCancelled else { return }
         supersede()
@@ -76,7 +86,7 @@ package final class OffMain<Value: Sendable> {
             await withCheckedContinuation { continuation in
                 guard !cancellation.stopped else { continuation.resume(); working = false; return }
                 waiters[id] = continuation
-                pending = Request(id: id, count: count, step: step, cancellation: cancellation, work: work)
+                pending = Request(id: id, count: count, step: step, priority: priority, cancellation: cancellation, work: work)
                 startWorker()
             }
         } onCancel: {
@@ -89,7 +99,7 @@ package final class OffMain<Value: Sendable> {
         guard worker == nil else { return }
         worker = Task { [weak self] in
             while let request = self?.takeRequest() {
-                let result = await Task.detached(priority: .userInitiated) {
+                let result = await Task.detached(priority: request.priority) {
                     Timings.measure(request.step, rows: request.count, request.work)
                 }.value
                 guard let self else { RetiredValue(result).releaseLater(); RetiredValue(request).releaseLater(); return }

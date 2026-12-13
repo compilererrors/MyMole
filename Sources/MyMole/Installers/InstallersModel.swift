@@ -169,9 +169,13 @@ final class InstallersModel {
         didSet { fileScans.track(scanJob) }
     }
 
+    var needsScan: Bool {
+        guard scannedThisLaunch, let at = scannedAt else { return true }
+        return Date().timeIntervalSince(at) >= Self.freshFor
+    }
+
     func scanIfNeeded() {
-        guard !scanning else { return }
-        if scannedThisLaunch, let at = scannedAt, Date().timeIntervalSince(at) < Self.freshFor { return }
+        guard !scanning, needsScan else { return }
         scan()
     }
 

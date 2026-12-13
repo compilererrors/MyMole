@@ -1,4 +1,6 @@
 import Foundation
+import MyMoleDesign
+import SwiftUI
 import StorageKit
 import Testing
 
@@ -19,6 +21,36 @@ import Testing
         #expect(!LargeFilesView.Place.downloads.contains(file(in: downloads + " Backup"), home: home))
         #expect(!LargeFilesView.Place.desktop.contains(file(in: downloads), home: home))
         #expect(LargeFilesView.Place.anywhere.contains(file(in: "/Volumes/External"), home: home))
+    }
+
+    @MainActor @Test func firstOrderArrivesWithTheRowsAndAnOldMenuCannotReuseItsFilter() async {
+        let files = (0..<800).map { i in
+            LargeFile(path: "/synthetic/file-\(i)", name: "file-\(i)", folder: "/synthetic",
+                      size: 2_000_000 + Int64(i), modified: .distantPast, kind: .other)
+        }
+        let looks = LargeFilesView.looks()
+        let cache = OffMain(LargeFilesView.Listed())
+        await cache.update(count: files.count, inlineLimit: 64, key: "all") {
+            LargeFilesView.listed(files, looks: looks, firstOrder: (.size, false))
+        }
+        let list = cache.value
+        #expect(list.isCurrent(in: cache, key: "all"))
+        #expect(!list.isCurrent(in: cache, key: "other"))
+        let view = FileTable(rows: list.rows, columns: [.name, .size], autosave: "synthetic.files",
+                             sortCache: list.sortCache, selection: .constant([]))
+        let coordinator = view.makeCoordinator()
+        let table = FileTableView()
+        table.dataSource = coordinator
+        coordinator.table = table
+        coordinator.load(list.rows, marks: [], selection: [])
+        #expect(coordinator.sortJob == nil && table.numberOfRows == files.count)
+        #expect(coordinator.shown.first?.id == files.last?.path)
+        #expect(list.files == files)
+        cache.invalidateKeepingValue()
+        #expect(!list.isCurrent(in: cache, key: "all"))
+        await cache.update(count: 1, key: "all") { LargeFilesView.listed([files[0]], looks: looks) }
+        #expect(!list.isCurrent(in: cache, key: "all"))
+        #expect(cache.value.isCurrent(in: cache, key: "all"))
     }
 
     /// The list is prepared once: a row and a look-up per file, in the

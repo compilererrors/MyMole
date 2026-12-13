@@ -137670,6 +137670,100 @@
         }
       }
     },
+    "Maximum performance" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Maximale Leistung"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rendimiento máximo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Performances maximales"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "अधिकतम प्रदर्शन"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prestazioni massime"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最大パフォーマンス"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "최대 성능"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Maximale prestaties"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Maksymalna wydajność"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desempenho máximo"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Maxprestanda"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Maksimum performans"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hiệu năng tối đa"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最高性能"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最高效能"
+          }
+        }
+      }
+    },
     "May hold games and their data. Remove games in Battle.net first." : {
       "localizations" : {
         "de" : {
@@ -179830,6 +179924,100 @@
         }
       }
     },
+    "Prepare Deep Clean in advance" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tiefenreinigung vorbereiten"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preparar la limpieza profunda con antelación"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Préparer le nettoyage approfondi à l’avance"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "गहरी सफ़ाई की तैयारी पहले से करें"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prepara in anticipo la pulizia profonda"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ディープクリーンを事前に準備"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "정밀 정리 미리 준비"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grote schoonmaak vooraf voorbereiden"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Przygotuj wcześniej głębokie czyszczenie"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preparar a Limpeza Profunda com antecedência"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Förbered Djuprensning i förväg"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Derin Temizliği önceden hazırla"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chuẩn bị trước cho Dọn dẹp sâu"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "提前准备深度清理"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "預先準備深層清理"
+          }
+        }
+      }
+    },
     "Prepare a table menu" : {
       "localizations" : {
         "de" : {
@@ -209174,6 +209362,100 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "設定⋯"
+          }
+        }
+      }
+    },
+    "Sets all three controls to Maximum and prepares Deep Clean. Turn off to restore your choices, or use Balanced the first time." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stellt alle drei Regler auf Maximum und bereitet die Tiefenreinigung vor. Beim Ausschalten werden deine Einstellungen wiederhergestellt. Beim ersten Mal gilt Ausgewogen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajusta los tres controles al máximo y prepara la limpieza profunda. Al desactivarlo se recuperan tus ajustes o se usa Equilibrado la primera vez."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Règle les trois commandes sur Maximum et prépare le nettoyage approfondi. Désactivez cette option pour rétablir vos choix. La première fois, le niveau Équilibré est appliqué."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "तीनों नियंत्रणों को अधिकतम पर सेट करता है और गहरी सफ़ाई की तैयारी करता है। बंद करने पर आपकी सेटिंग्ज़ वापस आती हैं। पहली बार संतुलित स्तर लागू होता है।"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Imposta i tre controlli su Massimo e prepara la pulizia profonda. Disattiva per ripristinare le tue scelte. La prima volta si usa Equilibrato."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3つの設定を「最大」にし、ディープクリーンを準備します。オフにすると元の設定に戻ります。初回は「バランス」が適用されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "세 가지 설정을 모두 최대로 설정하고 정밀 정리를 준비합니다. 끄면 이전 설정으로 돌아갑니다. 처음에는 균형이 적용됩니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zet alle drie de regelaars op Maximum en bereidt de grote schoonmaak voor. Schakel dit uit om je keuzes te herstellen. De eerste keer wordt Gebalanceerd gebruikt."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ustawia wszystkie trzy opcje na Maksimum i przygotowuje głębokie czyszczenie. Wyłącz, aby przywrócić swoje ustawienia. Za pierwszym razem zostanie użyty poziom Zrównoważony."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Define os três controles como Máximo e prepara a Limpeza Profunda. Desative para restaurar suas escolhas. Na primeira vez, será usado o nível Equilibrado."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ställer alla tre reglagen på Max och förbereder Djuprensning. Stäng av för att återställa dina val. Första gången används Balanserad."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Üç ayarı da Maksimum düzeyine getirir ve Derin Temizliği hazırlar. Kapatınca önceki ayarlarınız geri yüklenir. İlk seferde Dengeli kullanılır."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đặt cả ba tùy chọn về mức Tối đa và chuẩn bị cho Dọn dẹp sâu. Tắt để khôi phục lựa chọn trước đó. Lần đầu sẽ dùng mức Cân bằng."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将三项设置均调至“强劲”，并准备深度清理。关闭即可恢复之前的设置。首次关闭时使用“均衡”。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "將三項設定都調至「最大」，並準備深層清理。關閉即可回復先前設定。首次關閉時使用「平衡」。"
           }
         }
       }
@@ -247374,6 +247656,100 @@
         }
       }
     },
+    "Turning this off restores a Hyperspeed setting with no limits." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Beim Ausschalten wird eine Einstellung mit unbegrenztem Hypertempo wiederhergestellt."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Al desactivarlo se restaura un ajuste de Hipervelocidad sin límites."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La désactivation rétablit un réglage Hypervitesse sans limites."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "इसे बंद करने पर बिना सीमा वाली हाइपरस्पीड सेटिंग वापस लागू होगी।"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La disattivazione ripristina un’impostazione di Ipervelocità senza limiti."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オフにすると、制限のない「ハイパースピード」の設定が復元されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "끄면 제한이 없는 하이퍼스피드 설정이 복원됩니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bij uitschakelen wordt een instelling met Hypersnel zonder limieten hersteld."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wyłączenie przywróci ustawienie Hiperprędkość bez ograniczeń."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ao desativar, uma configuração de Hipervelocidade sem limites será restaurada."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "När du stänger av återställs en inställning med Hyperfart utan begränsningar."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kapatınca sınırsız Hiper hız ayarı geri yüklenir."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Khi tắt, một tùy chọn Siêu tốc không giới hạn sẽ được khôi phục."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭后将恢复不受限制的“极速”设置。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "關閉後將回復不受限制的「極速」設定。"
+          }
+        }
+      }
+    },
     "Type" : {
       "localizations" : {
         "de" : {
@@ -255702,6 +256078,100 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "磁碟已使用"
+          }
+        }
+      }
+    },
+    "Uses existing results without starting a scan. Pauses at Gentle and in Low Power Mode." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nutzt vorhandene Ergebnisse, ohne einen Scan zu starten. Pausiert bei Sanft und im Stromsparmodus."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usa los resultados existentes sin iniciar un análisis. Se pausa en Suave y en el modo de bajo consumo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utilise les résultats disponibles sans lancer d’analyse. En pause au niveau Doux et en mode économie d’énergie."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "स्कैन शुरू किए बिना मौजूदा नतीजों का उपयोग करता है। सौम्य स्तर और कम पावर मोड में रुक जाता है।"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usa i risultati esistenti senza avviare una scansione. Si interrompe con Delicato e in modalità Risparmio energetico."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スキャンを開始せずに既存の結果を使います。「控えめ」または低電力モードでは一時停止します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "새로 스캔하지 않고 기존 결과를 사용합니다. 부드럽게 또는 저전력 모드에서는 일시 정지합니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gebruikt bestaande resultaten zonder een scan te starten. Pauzeert bij Rustig en in de energiebesparingsmodus."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Korzysta z istniejących wyników bez rozpoczynania skanowania. Wstrzymuje działanie na poziomie Łagodny i w trybie niskiego zużycia energii."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usa os resultados existentes sem iniciar uma varredura. Pausa no nível Suave e no Modo Pouca Energia."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Använder befintliga resultat utan att starta en skanning. Pausas i läget Varsam och i strömsparläge."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tarama başlatmadan mevcut sonuçları kullanır. Nazik düzeyinde ve Düşük Güç Modu’nda duraklar."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dùng kết quả hiện có mà không bắt đầu quét. Tạm dừng ở mức Nhẹ nhàng và trong Chế độ nguồn điện thấp."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用现有结果，不启动扫描。在“轻柔”或低电量模式下暂停。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用現有結果，不啟動掃描。在「輕柔」或低耗電模式下暫停。"
           }
         }
       }

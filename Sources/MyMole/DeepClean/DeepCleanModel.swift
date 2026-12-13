@@ -11,23 +11,39 @@ import Observation
 final class DeepCleanModel {
     typealias Notice = TrashNotice
 
-    let filtered = OffMain<CandidateRows<CleanCandidate>>(.init())
+    let filtered = OffMain<DeepCleanRows>(.init())
     private(set) var rowsRevision: UInt64 = 0
 
-    private func invalidateRows() {
+    private func invalidateRows(keepVisible: Bool = false) {
         rowsRevision &+= 1
-        filtered.reset(to: .init())
-    }
-
-    private(set) var candidates: [CleanCandidate] = [] {
-        didSet {
-            dashboardRevision &+= 1
-            inUseKnown = [:]
-            totalBytes = candidates.reduce(0) { $0 + $1.bytes }
-            recount()
+        if keepVisible && !filtered.value.rows.isEmpty {
+            filtered.invalidateKeepingValue()
+        } else {
+            filtered.reset(to: .init())
         }
     }
-    private(set) var dashboardRevision: UInt64 = 0 { didSet { invalidateRows() } }
+
+    private(set) var candidates: [CleanCandidate] = []
+    private(set) var dashboardRevision: UInt64 = 0
+
+    /// Only a scan may bridge two populated snapshots. Moves, Undo and
+    /// changes to protection rules immediately discard the old rows.
+    private func replaceCandidates(_ items: [CleanCandidate], refreshing: Bool = false) {
+        candidates = items
+        dashboardRevision &+= 1
+        invalidateRows(keepVisible: refreshing && !items.isEmpty)
+        inUseKnown = [:]
+        var totals: [CleanCategory: Int64] = [:]
+        var incomplete = false
+        for item in items {
+            totals[item.category, default: 0] += item.bytes
+            incomplete = incomplete || item.incomplete
+        }
+        categoryBytes = totals
+        hasIncomplete = incomplete
+        totalBytes = totals.values.reduce(0, +)
+        recount()
+    }
     private(set) var scanning = false
     private(set) var trashing: Bool {
         get { removal.isRunning }
@@ -42,7 +58,7 @@ final class DeepCleanModel {
         didSet {
             previewBytes = preview.reduce(0) { $0 + $1.bytes }
             if !preview.isEmpty { rowsRevision &+= 1 }
-            else if !oldValue.isEmpty { invalidateRows() }
+            else if !oldValue.isEmpty && candidates.isEmpty { invalidateRows() }
         }
     }
     private(set) var previewBytes: Int64 = 0
@@ -69,13 +85,13 @@ final class DeepCleanModel {
     /// Full Disk Access: what's there isn't listed.
     private(set) var unreadablePlaces: [String] = []
     private(set) var keepFile: KeepListFile {
-        didSet { if keepFile.list != oldValue.list { dashboardRevision &+= 1 } }
+        didSet { if keepFile.list != oldValue.list { dashboardRevision &+= 1; invalidateRows() } }
     }
     var keep: CleanKeepList { keepFile.list }
     /// Paths kept in Projects, as last read: shown as kept and never chosen.
     /// The move reads the project rules again itself.
     private(set) var keptInProjects = CleanKeepList() {
-        didSet { if keptInProjects != oldValue { dashboardRevision &+= 1 } }
+        didSet { if keptInProjects != oldValue { dashboardRevision &+= 1; invalidateRows() } }
     }
     /// Kept here or in Projects: itself, inside something kept, or holding it.
     func isKept(_ path: String) -> Bool { keep.protects(path) || keptInProjects.protects(path) }
@@ -217,7 +233,7 @@ final class DeepCleanModel {
     /// that scan's result, or its stop, decides what's shown.
     private func restore(_ saved: CleanStore.Saved?) {
         guard let saved, !scannedThisLaunch, scannedAt == nil else { return }
-        candidates = saved.candidates
+        replaceCandidates(saved.candidates)
         scannedAt = saved.date
         isStale = true
     }
@@ -230,6 +246,11 @@ final class DeepCleanModel {
         didSet { fileScans.track(scanJob) }
     }
 
+    var needsScan: Bool {
+        guard scannedThisLaunch, !isStale, let at = scannedAt else { return true }
+        return Date().timeIntervalSince(at) >= Self.freshFor
+    }
+
     func scanIfNeeded() {
         guard !scanning else { return }
         // A scan started ahead of need left the temporary folders for when
@@ -238,8 +259,7 @@ final class DeepCleanModel {
             temporaryDeferred = false
             lookInTemporary(background: false)
         }
-        if scannedThisLaunch, !isStale, let at = scannedAt, Date().timeIntervalSince(at) < Self.freshFor { return }
-        scan()
+        if needsScan { scan() }
     }
 
     func scan(background: Bool = false) {
@@ -310,7 +330,8 @@ final class DeepCleanModel {
             return
         }
         temporaryInUse = found.inUseBytes
-        candidates = CleanScanner.ordered(candidates.filter { $0.category != .temporary } + found.candidates)
+        guard !candidates.lazy.filter({ $0.category == .temporary }).elementsEqual(found.candidates) else { return }
+        replaceCandidates(CleanScanner.ordered(candidates.filter { $0.category != .temporary } + found.candidates), refreshing: true)
         let paths = Set(candidates.map(\.path))
         chosen.formIntersection(paths)
         selection.formIntersection(paths)
@@ -348,13 +369,13 @@ final class DeepCleanModel {
         scanning = false
         progress = nil
         scanFraction = nil
-        preview = []
-        guard !run.isCancelled, let listing else { return }
+        guard !run.isCancelled, let listing else { preview = []; return }
         if let kept { keptInProjects = CleanKeepList(paths: kept) }
         // What the last look in the temporary folders found stays listed until the next one is in.
         let found = CleanScanner.ordered(listing.candidates + candidates.filter { $0.category == .temporary })
         let firstResult = scannedAt == nil || isStale
-        candidates = found
+        replaceCandidates(found, refreshing: true)
+        preview = []
         unreadablePlaces = listing.unreadable
         scannedAt = .now
         isStale = false
@@ -403,24 +424,31 @@ final class DeepCleanModel {
 
     func refreshActivity() async {
         guard !trashing else { return }
-        let before = Set(candidates.filter(isRunning).map(\.path))
         let current = runningApps()
-        if running != current { running = current }
-        unchooseNewlyActive(before: before)
+        if running != current {
+            let before = activeChoices()
+            running = current
+            unchooseNewlyActive(before: before)
+        }
         guard !scanning else { return }
         let revision = activityRevision
         let read = runningTools
         let found = await Task.detached(priority: .utility) { read() }.value
         guard !Task.isCancelled, revision == activityRevision, !scanning, !trashing else { return }
-        let beforeTools = Set(candidates.filter(isRunning).map(\.path))
-        if tools != found { tools = found }
+        guard tools != found else { return }
+        let beforeTools = activeChoices()
+        tools = found
         unchooseNewlyActive(before: beforeTools)
     }
 
+    private func activeChoices() -> Set<String> {
+        guard !chosen.isEmpty else { return [] }
+        return Set(candidates.lazy.filter { self.chosen.contains($0.path) && self.isRunning($0) }.map(\.path))
+    }
+
     private func unchooseNewlyActive(before: Set<String>) {
-        let active = Set(candidates.filter(isRunning).map(\.path))
-        let opening = active.subtracting(before)
-        if !opening.isDisjoint(with: chosen) { chosen.subtract(opening) }
+        let opening = activeChoices().subtracting(before)
+        if !opening.isEmpty { chosen.subtract(opening) }
     }
 
     nonisolated static func inUse(_ c: CleanCandidate, home: String, apps: Set<String>, tools: Set<String>?) -> Bool {
@@ -430,6 +458,8 @@ final class DeepCleanModel {
     // MARK: Reading
 
     private(set) var totalBytes: Int64 = 0
+    private(set) var hasIncomplete = false
+    private var categoryBytes: [CleanCategory: Int64] = [:]
     var chosenCandidates: [CleanCandidate] { candidates.filter { chosen.contains($0.path) } }
     private(set) var chosenBytes: Int64 = 0
     private func recount() {
@@ -438,7 +468,7 @@ final class DeepCleanModel {
     }
 
     func bytes(_ category: CleanCategory) -> Int64 {
-        candidates.filter { $0.category == category }.reduce(0) { $0 + $1.bytes }
+        categoryBytes[category] ?? 0
     }
 
     // MARK: Choosing
@@ -612,7 +642,7 @@ final class DeepCleanModel {
         }.map(\.0)
         let partly = plan.filter { _, paths in paths.contains(where: moved.contains) }.map(\.0.path)
         let goneSet = Set(gone.map(\.path))
-        candidates.removeAll { goneSet.contains($0.path) }
+        replaceCandidates(candidates.filter { !goneSet.contains($0.path) })
         if partly.count > gone.count { isStale = true }
         chosen.subtract(picked.map(\.path))
         let freed = sizes.values.reduce(0, +)
@@ -655,7 +685,7 @@ final class DeepCleanModel {
         let back = Set(result.restoredPaths)
         // Only what really came back returns to the list.
         let returned = run.candidates.filter { c in back.contains { $0 == c.path || $0.hasPrefix(c.path + "/") } }
-        candidates = (candidates + returned).sorted { $0.bytes != $1.bytes ? $0.bytes > $1.bytes : $0.path < $1.path }
+        replaceCandidates((candidates + returned).sorted { $0.bytes != $1.bytes ? $0.bytes > $1.bytes : $0.path < $1.path })
         result.record(bytes: back.reduce(0) { $0 + (run.sizes[$1] ?? 0) }, in: logURL)
         // Emptied folders were never removed from the list; their sizes are
         // right again only once measured.

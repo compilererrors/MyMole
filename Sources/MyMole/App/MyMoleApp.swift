@@ -11,6 +11,9 @@ struct MyMoleApp: App {
     @AppStorage(MenuBarSettings.showKey) private var showMenuBar = MenuBarSettings.showStandard
 
     init() {
+        #if SMOKE && UI_EXERCISES
+        UIExercise.initializing()
+        #endif
         let model = AppModel()
         AppModel.live = model
         _app = State(initialValue: model)
@@ -156,18 +159,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private var spillCleanup: Task<Void, Never>?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        #if SMOKE
-        HitchLog.start()
+        #if SMOKE && UI_EXERCISES
+        UIExercise.launching()
         #endif
         spillCleanup = Task.detached(priority: .background) { SpillTable.removeAbandoned() }
         DialogKeyboardRegistry.shared.start()
         NSApp.servicesProvider = self
+        let menuBarLaunch = LoginItem.startsInMenuBar(openedAtLogin: LoginItem.wasOpenedAtLogin(), menuBar: MenuBarSettings.show())
         if let app = AppModel.live {
+            if !menuBarLaunch { app.prepareDashboard() }
             let window = MainWindow(app: app)
             MainWindow.shared = window
             app.openWindow = { window.show() }
+            #if SMOKE && UI_EXERCISES
+            UIExercise.ready(app, window: window.window)
+            #endif
         }
-        if LoginItem.startsInMenuBar(openedAtLogin: LoginItem.wasOpenedAtLogin(), menuBar: MenuBarSettings.show()) {
+        if menuBarLaunch {
             startInMenuBar()
         } else {
             NSApp.setActivationPolicy(.regular)
@@ -395,8 +403,12 @@ struct RootView: View {
             FolderAccessGate(app: app, place: place)
                 .paneToolbar("\(app.pane.title)", subtitle: "Needs access to \(place.inSentence)")
         } else if app.pane.waitsForFullDiskAccess(granted: app.fullDiskAccess, limitedMap: app.limitedMap) {
-            FullDiskAccessGate(app: app)
-                .paneToolbar("\(app.pane.title)", subtitle: "Needs Full Disk Access")
+            if app.diskAccess.awaitingFirstResult {
+                DSLoading().paneToolbar("\(app.pane.title)", subtitle: "Loading…")
+            } else {
+                FullDiskAccessGate(app: app)
+                    .paneToolbar("\(app.pane.title)", subtitle: "Needs Full Disk Access")
+            }
         } else {
             app.pane.descriptor.view(app).id(app.pane)
         }
@@ -442,6 +454,8 @@ struct RootView: View {
         }
         .padding(.horizontal, DS.Space.lg)
         .padding(.vertical, DS.Space.sm)
+        .opacity(app.diskAccess.awaitingFirstResult ? 0 : 1)
+        .accessibilityHidden(app.diskAccess.awaitingFirstResult)
     }
 }
 

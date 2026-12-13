@@ -12,6 +12,9 @@ import StorageKit
 struct SharedKeep: Sendable {
     var protections: UserProtections
     private(set) var kept = CleanKeepList()
+    // Only the presentation snapshot uses this index. The move gate reads
+    // fresh protections and resolves links independently.
+    private var containers: Set<String>?
     /// The paths on Deep Clean's own list, which Stop Keeping can take off.
     /// The rest is kept in Projects and is changed there.
     private(set) var ownPaths = Set<String>()
@@ -24,7 +27,36 @@ struct SharedKeep: Sendable {
     init(protections: UserProtections) { self.protections = protections }
 
     /// Kept itself, inside something kept, or holding something kept.
-    func protects(_ path: String) -> Bool { kept.protects(path) }
+    func protects(_ path: String) -> Bool {
+        guard let containers else { return kept.protects(path) }
+        if kept.paths.contains(path) || containers.contains(path) { return true }
+        return Self.anyParent(of: path) { kept.paths.contains($0) }
+    }
+
+    // Use the same literal slash boundaries as CleanKeepList, without
+    // standardizing paths, resolving links or touching the filesystem.
+    private static func anyParent(of path: String, matches: (String) -> Bool) -> Bool {
+        var rest = path.utf8[...]
+        while let slash = rest.lastIndex(of: UInt8(ascii: "/")) {
+            rest = rest[..<slash]
+            let parent = String(decoding: rest, as: UTF8.self)
+            if path.hasPrefix(parent + "/"), matches(parent) { return true }
+        }
+        return false
+    }
+
+    private mutating func indexContainers() {
+        guard kept.paths.count > 8 else { containers = nil; return }
+        var parents = Set<String>()
+        for path in kept.paths {
+            _ = Self.anyParent(of: path) { parent in
+                // Once a parent is known, its ancestors were indexed too.
+                !parents.insert(parent).inserted
+            }
+        }
+        containers = parents
+    }
+
     func isOnOwnList(_ path: String) -> Bool { ownPaths.contains(path) }
 
     /// Why nothing may move now, or nil.
@@ -41,6 +73,7 @@ struct SharedKeep: Sendable {
             pendingKeep.subtract(own.paths)
             pendingStop.formIntersection(own.paths)
             kept.paths.formUnion(pendingKeep)
+            indexContainers()
             if pendingKeep.isEmpty && pendingStop.isEmpty { saveProblem = nil }
             problem = nil
         } catch {
@@ -98,7 +131,7 @@ extension SharedKeep {
     func mark(_ row: inout FileRow) {
         guard protects(row.id) else { return }
         row.badge = String(localized: "Kept")
-        row.badgeTint = .secondaryLabelColor
+        row.useSecondaryBadgeTint()
         row.canChoose = false
         row.badgeHelp =
             isOnOwnList(row.id)

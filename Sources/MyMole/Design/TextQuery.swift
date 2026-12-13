@@ -33,7 +33,12 @@ package struct TextQuery: Sendable {
     }
 
     /// As `matches(texts:)`, with the conditions checked against `facts`.
-    package func matches(texts: [String], facts: SearchQuery.Facts) -> Bool { query.matches(texts: texts, facts: facts) }
+    /// Plain words and text misses never need file type, date or path metadata.
+    package func matches(texts: [String], facts: @autoclosure () -> SearchQuery.Facts) -> Bool {
+        guard query.problems.isEmpty else { return false }
+        let matches = texts.count == 2 ? query.text.matches(texts[0], texts[1]) : query.text.matches(anyOf: texts)
+        return matches && (!query.hasConditions || query.passes(facts()))
+    }
 
     /// The conditions alone, for a search that matches the words itself.
     package func passes(_ facts: SearchQuery.Facts) -> Bool { query.passes(facts) }

@@ -1,6 +1,7 @@
 {
   "version": 1,
   "benchmarkTests": [
+    "deepCleanEntry",
     "continuousNativeHeaderResize",
     "scanSpeedSliderInputAndRendering",
     "dragDropTransportAndVisibleReorder",
@@ -8,6 +9,7 @@
     "nativeStatusAndStorageResizeInput",
     "editableStatusControlsAndPersistence",
     "nativeHeaderAdjustmentsAndDensity",
+    "diskMapSectionSwitches",
     "tableResizeScrollAndMenuService",
     "projectInspectorResize",
     "filterMenuScrollingAndComponentLoading",
@@ -19,6 +21,42 @@
     "diskMapNavigation"
   ],
   "benchmarks": {
+    "clean.entry.first.2k": {
+      "budgetMilliseconds": 750,
+      "minimumSamples": 1
+    },
+    "clean.entry.layout.2k": {
+      "budgetMilliseconds": 100,
+      "minimumSamples": 24
+    },
+    "clean.entry.fresh.2k": {
+      "budgetMilliseconds": 150,
+      "minimumSamples": 24
+    },
+    "clean.entry.prepared.2k": {
+      "budgetMilliseconds": 80,
+      "minimumSamples": 24
+    },
+    "clean.entry.preparation.2k": {
+      "budgetMilliseconds": 250,
+      "minimumSamples": 24
+    },
+    "disk.tabs.first.10k": {
+      "budgetMilliseconds": 500,
+      "minimumSamples": 1
+    },
+    "disk.tabs.action": {
+      "budgetMilliseconds": 16.7,
+      "minimumSamples": 120
+    },
+    "disk.tabs.revisit.10k": {
+      "budgetMilliseconds": 66.7,
+      "minimumSamples": 60
+    },
+    "disk.tabs.leave.10k": {
+      "budgetMilliseconds": 50,
+      "minimumSamples": 60
+    },
     "table.load.10000": {
       "budgetMilliseconds": 1000,
       "minimumSamples": 1
@@ -828,9 +866,11 @@
     "everyStatusCardResizesAndNarrowWindowsDisableWidthEdits": "status.all-cards.resize-narrow-identity",
     "cancellingNativeResizeRestoresPreferences": "resize.escape-cancels-without-saving",
     "uninstallConfirmationMovesOnlyOwnedFixtureAndUndoRestoresBytes": "uninstall.confirm-cancel-owned-trash-restore",
+    "maximumPerformanceRestoresCustomChoicesAcrossReopen": "settings.maximum-performance.restore",
     "scanSpeedAccessibilityResetAndPersistence": "settings.scan-speed.accessibility-reset-persistence",
     "resizeReturningToOriginDoesNotClickAndShortDragsDoNotLeakState": "resize.return-and-short-drag-state",
     "paneFilterFieldsFilterAndKeepTheirText": "pane.filter.type-filter-keep",
+    "deepCleanKeepsItsTableWhenOpenedFromAnOverview": "deep-clean.overview-to-results",
     "chooseUnusedFollowsTheSettingAndOnlyTicksRows": "storage.choose-unused.setting-and-ticks"
   },
   "sourcePatterns": {

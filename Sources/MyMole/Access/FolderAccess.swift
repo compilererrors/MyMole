@@ -133,10 +133,8 @@ final class FolderAccess {
         self.defaults = defaults
         self.bookmarks = bookmarks ?? .live
         granted = sandboxed ? [] : Set(Place.allCases)
-        #if SMOKE
-        // The screenshot run's own build shows the App Store edition with
-        // its folders already chosen; shipping builds have no such switch.
-        if ProcessInfo.processInfo.environment["MYMOLE_SMOKE_GRANTED"] == "1" {
+        #if SMOKE && UI_EXERCISES
+        if UIExercise.usesSyntheticAccess {
             granted = Set(Place.allCases)
             return
         }

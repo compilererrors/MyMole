@@ -1,4 +1,5 @@
 import TestSupport
+import MyMoleDesign
 import Foundation
 import StorageKit
 import Synchronization
@@ -66,11 +67,89 @@ private final class ToolNames: @unchecked Sendable {
         let home = try Home()
         let model = home.model()
         await model.restoreJob?.value
-        model.scan()
+        #expect(model.needsScan)
+        model.scanIfNeeded()
         #expect(model.scanning && model.scanFraction == 0 && model.candidates.isEmpty)
         await model.scanJob?.value
         #expect(!model.scanning && model.scanFraction == nil && model.preview.isEmpty)
         #expect(!model.candidates.isEmpty)
+        #expect(!model.needsScan)
+    }
+
+    @Test func preparingAnOverviewUsesOnlyTheExistingResultAndCurrentFilter() async throws {
+        let home = try Home()
+        let model = home.model(running: ["com.vendor.Player"])
+        await model.restoreJob?.value
+        await DeepCleanView.prewarm(model, query: "")
+        #expect(!model.filtered.settled && model.scanJob == nil)
+        model.scan()
+        await DeepCleanView.prewarm(model, query: "")
+        #expect(!model.filtered.settled)
+        await model.scanJob?.value
+        let choices = model.chosen
+        let revision = model.rowsRevision
+        let editor = home.path + "/Library/Caches/com.vendor.Editor"
+        let player = home.path + "/Library/Caches/com.vendor.Player"
+        model.selection = [editor]
+        await DeepCleanView.prewarm(model, query: "com.vendor.Editor")
+        #expect(model.filtered.value.rows.map(\.id) == [editor])
+        #expect(model.filtered.value.runningCount == 1)
+        let sort = try #require(model.filtered.value.sortCache)
+        await DeepCleanView.prewarm(model, query: "com.vendor.Editor")
+        #expect(model.filtered.value.sortCache === sort)
+        await DeepCleanView.prewarm(model, query: "com.vendor.Player")
+        #expect(model.filtered.value.sortCache !== sort)
+        #expect(model.filtered.value.rows.map(\.id) == [player])
+        #expect(model.rowsRevision == revision && model.chosen == choices && model.selection == [editor])
+        for category in CleanCategory.allCases {
+            #expect(model.bytes(category) == model.candidates.filter { $0.category == category }.reduce(0) { $0 + $1.bytes })
+        }
+        home.running = []
+        await model.refreshActivity()
+        await DeepCleanView.prewarm(model, query: "com.vendor.Player")
+        #expect(model.filtered.value.runningCount == 0 && !model.chosen.contains(player))
+        model.keepAlways([player])
+        #expect(!model.filtered.settled && model.filtered.value.sortCache == nil)
+        await DeepCleanView.prewarm(model, query: "com.vendor.Player")
+        #expect(model.filtered.value.rows.first?.canChoose == false)
+    }
+
+    @Test func openingAfterBackgroundScanKeepsRowsThroughTheTemporaryCheck() async throws {
+        let home = try Home()
+        let model = DeepCleanModel(
+            home: home.path, temporary: ["/synthetic/temp"], base: home.url.appending(path: "store"),
+            keepURL: home.url.appending(path: "keep.json"), logURL: home.url.appending(path: "history.json"),
+            runningApps: { [] }, runningTools: { [] }, trash: testBin(home.url), projectRules: home.projectRules, quietFor: 0)
+        await model.restoreJob?.value
+        model.scan(background: true)
+        await model.scanJob?.value
+        let items = model.candidates
+        try #require(!items.isEmpty)
+        let revision = model.rowsRevision
+        await DeepCleanView.prewarm(model, query: "")
+        try #require(model.filtered.settled && model.filtered.value.rows.count == items.count)
+        let rows = model.filtered.value.rows
+        model.findTemporary = { _, _ in TemporaryListing(candidates: [], inUseBytes: 123) }
+        model.scanIfNeeded()
+        await model.temporaryJob?.value
+        #expect(model.temporaryInUse == 123)
+        #expect(model.rowsRevision == revision && model.filtered.settled)
+        #expect(model.filtered.value.rows == rows)
+
+        model.scan(background: true)
+        await model.scanJob?.value
+        #expect(!model.filtered.settled)
+        #expect(model.filtered.value.rows == rows)
+        model.findTemporary = { roots, _ in
+            TemporaryListing(candidates: [CleanCandidate(path: roots[0] + "/entry", bytes: 42, modified: .distantPast,
+                                                         category: .temporary, safety: .review, owner: nil, reason: "Synthetic")])
+        }
+        model.scanIfNeeded()
+        await model.temporaryJob?.value
+        #expect(model.candidates.count == items.count + 1)
+        #expect(!model.filtered.settled && model.filtered.value.rows == rows)
+        model.keepAlways([items[0].path])
+        #expect(model.filtered.value.rows.isEmpty)
     }
 
     /// The temporary folders hold far more than the caches. The scan itself

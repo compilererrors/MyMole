@@ -63,8 +63,10 @@ package enum DS {
         package static var sm: CGFloat { Density.pick(8, 10) }
         package static var md: CGFloat { Density.pick(12, 15) }
         package static var lg: CGFloat { Density.pick(16, 20) }
-        /// Margin between the window edge and content, on every pane.
+        /// Minimum side margin. Bounded pages also give a small share of
+        /// each additional point to each side before reaching the width cap.
         package static var page: CGFloat { Density.pick(24, 32) }
+        package static var pageMarginGrowth: CGFloat { Density.pick(1 / 24, 1 / 16) }
         package static var xl: CGFloat { Density.pick(24, 30) }
         /// Between sections of a page.
         package static var section: CGFloat { Density.pick(20, 28) }

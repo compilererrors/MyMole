@@ -201,6 +201,72 @@ struct UIInteractionEndToEndTests {
         #expect(abs(diskState.width - 477) < 0.5)
         print("ui-e2e resize.return-and-short-drag-state")
     }
+    @Test func maximumPerformanceRestoresCustomChoicesAcrossReopen() async throws {
+        let files = try EndToEndFixture()
+        let defaults = testDefaults(in: files.root)
+        defaults.set(false, forKey: LoadingSettings.prefetchKey)
+        defaults.set(true, forKey: MemoryRelief.defaultsKey)
+        func window() -> UIInteractionWindow {
+            UIInteractionWindow(DSFormGrid {
+                MaximumPerformanceControl()
+                ListPreparationControl()
+            }.padding(24).defaultAppStorage(defaults), width: 660, height: 330)
+        }
+        let first = window()
+        defer { first.close() }
+        try await first.settle()
+        let mode = "settings.maximum-performance"
+        let preparation = "settings.prepare-deep-clean"
+        try #require(try first.element(mode).accessibilityPerformPress())
+        try await first.settle()
+        #expect(PerformanceLevel.current(in: defaults) == .balanced)
+        #expect(Responsiveness.saved(in: defaults) == .balanced)
+        #expect(ResultSize.current(in: defaults) == .balanced)
+        #expect(defaults.object(forKey: PerformancePreset.preparationKey) as? Bool == false)
+        defaults.set(PerformanceLevel.light.rawValue, forKey: PerformanceLevel.defaultsKey)
+        defaults.set(Responsiveness.automatic.rawValue, forKey: Responsiveness.defaultsKey)
+        try await first.settle()
+        try #require(try first.element(mode).accessibilityPerformPress())
+        try await first.settle()
+        #expect(PerformanceLevel.current(in: defaults) == .full)
+        #expect(PerformanceLevel.inEffect(in: defaults, lowPower: false, thermal: .serious) == .balanced)
+        #expect(Responsiveness.saved(in: defaults) == .maximum)
+        #expect(ResultSize.current(in: defaults) == .maximum)
+        #expect(defaults.bool(forKey: PerformancePreset.preparationKey))
+        #expect(MemoryRelief.isOn(in: defaults) && !LoadingSettings.prefetch(in: defaults))
+        first.window.orderOut(nil)
+        let reopened = window()
+        defer { reopened.close() }
+        try await reopened.settle()
+        try #require(try reopened.element(mode).accessibilityPerformPress())
+        try await reopened.settle()
+        #expect(PerformanceLevel.current(in: defaults) == .light)
+        #expect(Responsiveness.saved(in: defaults) == .automatic)
+        #expect(ResultSize.current(in: defaults) == .balanced)
+        #expect(!defaults.bool(forKey: PerformancePreset.preparationKey))
+        try #require(try reopened.element(preparation).accessibilityPerformPress())
+        try await reopened.settle()
+        #expect(defaults.bool(forKey: PerformancePreset.preparationKey))
+        #expect(PerformanceLevel.current(in: defaults) == .light)
+        try #require(try reopened.element(mode).accessibilityPerformPress())
+        try await reopened.settle()
+        #expect(defaults.data(forKey: PerformancePreset.returnKey) != nil)
+        try #require(try reopened.element(preparation).accessibilityPerformPress())
+        try await reopened.settle()
+        #expect(defaults.data(forKey: PerformancePreset.returnKey) == nil)
+        #expect(!defaults.bool(forKey: PerformancePreset.preparationKey))
+        for _ in 0..<2 {
+            try #require(try reopened.element(mode).accessibilityPerformPress())
+            try await reopened.settle()
+        }
+        #expect(!defaults.bool(forKey: PerformancePreset.preparationKey))
+        #expect(PerformanceLevel.current(in: defaults) == .full)
+        #expect(ResultSize.current(in: defaults) == .maximum)
+        #expect(Responsiveness.saved(in: defaults) == .maximum)
+        #expect(MemoryRelief.isOn(in: defaults) && !LoadingSettings.prefetch(in: defaults))
+        print("ui-e2e settings.maximum-performance.restore")
+    }
+
     @Test func scanSpeedAccessibilityResetAndPersistence() async throws {
         let files = try EndToEndFixture()
         let before = try files.contents()
@@ -707,6 +773,85 @@ struct UIInteractionEndToEndTests {
         #expect(state.width == Double(ListSplitController.listWidth(saved: 0, total: ui.host.bounds.width)))
         #expect(try files.contents() == untouched)
         print("ui-e2e storage.divider.mouse-clamping")
+    }
+
+    private struct CleanEntry: View {
+        let model: DeepCleanModel
+        @State private var opened = false
+
+        var body: some View {
+            if opened {
+                DeepCleanView(model: model)
+            } else {
+                DSPage(width: .readable) {
+                    Button("Deep Clean") { opened = true }
+                        .accessibilityIdentifier("synthetic.open-clean")
+                }
+            }
+        }
+    }
+
+    @Test func deepCleanKeepsItsTableWhenOpenedFromAnOverview() async throws {
+        let f = try EndToEndFixture()
+        let defaults = testDefaults(in: f.root)
+        _ = try f.file("Library/Caches/com.example.Alpha/blob")
+        _ = try f.file("Library/Caches/com.example.Beta/blob")
+        for warm in [false, true] {
+            let model = DeepCleanModel(home: f.home, temporary: [f.home + "/Temp"],
+                base: f.root.appending(path: warm ? "warm" : "cold"), keepURL: f.protections.keepList,
+                logURL: f.log, runningApps: { [] }, runningTools: { [] }, trash: f.backend,
+                projectRules: f.protections.projectBase, quietFor: 0)
+            model.jobs = f.jobs
+            await model.restoreJob?.value
+            let release = DispatchSemaphore(value: 0)
+            defer { release.signal() }
+            model.findTemporary = { roots, _ in
+                release.wait()
+                let extra = CleanCandidate(path: roots[0] + "/entry", bytes: 42, modified: .distantPast,
+                                           category: .temporary, safety: .review, owner: nil, reason: "Synthetic")
+                return TemporaryListing(candidates: [extra])
+            }
+            if warm {
+                model.scan(background: true)
+                await model.scanJob?.value
+            }
+            let ui = UIInteractionWindow(CleanEntry(model: model).defaultAppStorage(defaults))
+            defer { ui.close() }
+            try await ui.settle()
+            try #require(try ui.element("synthetic.open-clean").accessibilityPerformPress())
+            var mounted: FileTableView?
+            var topEdge: CGFloat?
+            var counts: [Int] = []
+            for _ in 0..<300 {
+                ui.host.layoutSubtreeIfNeeded()
+                ui.window.displayIfNeeded()
+                if let table = ui.views(FileTableView.self).first {
+                    if let mounted { try #require(table === mounted) }
+                    else { mounted = table }
+                    table.coordinator?.setPresentationActive(true)
+                    if let scroll = table.enclosingScrollView, !scroll.bounds.isEmpty {
+                        let frame = scroll.convert(scroll.bounds, to: ui.host)
+                        let top = ui.host.isFlipped ? frame.minY : frame.maxY
+                        if let topEdge { try #require(abs(topEdge - top) <= 1) }
+                        else { topEdge = top }
+                    }
+                    if counts.last != table.numberOfRows {
+                        counts.append(table.numberOfRows)
+                        #expect(!ui.elements().contains { $0.accessibilityIdentifier() == "deep-clean.start" })
+                        if table.numberOfRows == 2 { release.signal() }
+                        if table.numberOfRows == 3 { break }
+                    }
+                } else {
+                    #expect(mounted == nil)
+                }
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            #expect(topEdge != nil)
+            #expect(counts.filter { $0 > 0 }.suffix(2) == [2, 3])
+            #expect(!counts.drop(while: { $0 == 0 }).contains(0))
+            #expect(model.filtered.settled && model.candidates.count == 3)
+        }
+        print("ui-e2e deep-clean.overview-to-results")
     }
 
     /// The window is AppKit's, as in the app: a pane's filter must change the

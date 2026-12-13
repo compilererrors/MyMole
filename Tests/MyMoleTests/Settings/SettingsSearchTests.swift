@@ -8,6 +8,8 @@ import Testing
     }
 
     @Test func findsControlsByTheirWordsAndPurpose() {
+        #expect(find("Maximum performance").contains(.performance))
+        #expect(find("Prepare Deep Clean").contains(.performance))
         #expect(find("dark theme") == [.appearance])
         #expect(find("ask again").contains(.confirmations))
         #expect(find("Open at login").contains(.menuBar))

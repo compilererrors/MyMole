@@ -234,23 +234,23 @@ struct ChangesView: View {
 
     nonisolated static func listed(_ changes: [Change], root: String, filter: Filter, showFiles: Bool) -> Listed {
         var counts = [Change.Kind: Int]()
+        var styles: [Change.Kind: (title: String, symbol: String, tint: NSColor)] = [:]
         let table = CandidateRows(changes) { change in
-            counts[change.kind, default: 0] += 1
-            guard filter.matches(change.kind), showFiles || !change.isFile else { return nil }
-            return fileRow(change, root: root)
+            let kind = change.kind
+            counts[kind, default: 0] += 1
+            guard filter.matches(kind), showFiles || !change.isFile else { return nil }
+            if styles[kind] == nil {
+                let (symbol, color) = style(kind)
+                styles[kind] = (name(kind).capitalized, symbol, NSColor(color))
+            }
+            guard let look = styles[kind] else { return nil }
+            let absolute = absolutePath(change, root: root)
+            return FileRow(
+                id: absolute, name: (change.path as NSString).lastPathComponent,
+                size: change.after, change: change.delta, kind: look.title,
+                location: (absolute as NSString).deletingLastPathComponent, symbol: look.symbol, tint: look.tint)
         }
         return Listed(table: table, counts: counts)
-    }
-
-    nonisolated private static func fileRow(_ c: Change, root: String) -> FileRow {
-        let (symbol, color) = style(c.kind)
-        let absolute = absolutePath(c, root: root)
-        var r = FileRow(
-            id: absolute, name: (c.path as NSString).lastPathComponent, size: c.after, kind: name(c.kind).capitalized,
-            location: (absolute as NSString).deletingLastPathComponent, symbol: symbol, tint: NSColor(color))
-        r.change = c.delta
-        r.changeHelp = "\(bytes(c.before)) → \(bytes(c.after))"
-        return r
     }
 
     private func menu(_ picked: [Change]) -> [TableMenuEntry] {
@@ -292,7 +292,6 @@ struct ChangesView: View {
         model.tab = .browse
     }
 
-    nonisolated private static func bytes(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
 
     private func signed(_ n: Int64) -> String {
         (n >= 0 ? "+" : "−") + ByteCountFormatter.string(fromByteCount: abs(n), countStyle: .file)

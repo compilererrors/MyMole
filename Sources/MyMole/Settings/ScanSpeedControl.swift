@@ -53,3 +53,61 @@ struct ScanSpeedControl: View {
         }
     }
 }
+
+/// Changing an individual control leaves the preset automatically. No
+/// separate mode flag can disagree with the values used by the workers.
+struct MaximumPerformanceControl: View {
+    @AppStorage(PerformanceLevel.defaultsKey) private var scan = PerformanceLevel.standard.rawValue
+    @AppStorage(ResultSize.defaultsKey) private var results = ResultSize.byDefault.rawValue
+    @AppStorage(Responsiveness.defaultsKey) private var responsiveness = Responsiveness.byDefault.rawValue
+    @AppStorage(PerformancePreset.preparationKey) private var prepare = true
+    @AppStorage(PerformancePreset.returnKey) private var previous: Data?
+
+    private var current: PerformancePreset {
+        PerformancePreset(scan: scan, results: results, responsiveness: responsiveness, prepare: prepare)
+    }
+
+    var body: some View {
+        DSFormRow(nil, checkbox: true) {
+            Toggle("Maximum performance", isOn: Binding(get: { current == .maximum }, set: setMaximum))
+                .accessibilityIdentifier("settings.maximum-performance")
+        } help: {
+            Text("Sets all three controls to Maximum and prepares Deep Clean. Turn off to restore your choices, or use Balanced the first time.")
+            if current == .maximum, PerformancePreset.restore(previous).hasUnlimitedLevel {
+                Text("Turning this off restores a Hyperspeed setting with no limits.")
+            }
+        }
+        .onChange(of: current == .maximum) { _, active in
+            if !active { previous = nil }
+        }
+    }
+
+    private func setMaximum(_ enabled: Bool) {
+        guard enabled != (current == .maximum) else { return }
+        let next: PerformancePreset
+        if enabled {
+            guard let saved = try? JSONEncoder().encode(current) else { return }
+            previous = saved
+            next = .maximum
+        } else {
+            next = .restore(previous)
+            previous = nil
+        }
+        scan = next.scan
+        results = next.results
+        responsiveness = next.responsiveness
+        prepare = next.prepare
+        Responsiveness.apply(Responsiveness(rawValue: next.responsiveness) ?? .byDefault)
+    }
+}
+
+struct ListPreparationControl: View {
+    @AppStorage(PerformancePreset.preparationKey) private var prepare = true
+
+    var body: some View {
+        DSFormRow("Dashboard", checkbox: true, help: "Uses existing results without starting a scan. Pauses at Gentle and in Low Power Mode.") {
+            Toggle("Prepare Deep Clean in advance", isOn: $prepare)
+                .accessibilityIdentifier("settings.prepare-deep-clean")
+        }
+    }
+}

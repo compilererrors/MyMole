@@ -67,6 +67,21 @@ struct LargeFilesView: View {
     struct Listed: Sendable {
         var files: [LargeFile] = []
         var rows: [FileRow] = []
+        // Limit one reusable presentation per map, including the sorted order.
+        static let cacheLimit = 10_000
+        private(set) var sortCache = FileTable.SortCache()
+
+        // Each published list owns its order. A menu can outlive that list,
+        // even if the user has since returned to the same filter.
+        @MainActor func isCurrent(in cache: OffMain<Listed>, key: AnyHashable) -> Bool {
+            cache.matches(key) && cache.value.sortCache === sortCache
+        }
+
+        fileprivate nonisolated mutating func prepareOrder(_ order: (column: FileColumn, ascending: Bool)) {
+            guard !rows.isEmpty, rows.count <= Self.cacheLimit else { return }
+            sortCache = FileTable.SortCache(rows: rows, column: order.column, ascending: order.ascending)
+        }
+
         /// Where a row's file is in `files`.
         var index: [String: Int] = [:]
         var bytes: Int64 = 0
@@ -93,7 +108,8 @@ struct LargeFilesView: View {
         })
     }
 
-    nonisolated static func listed(_ files: [LargeFile], looks: [FileKind: Look]) -> Listed {
+    nonisolated static func listed(_ files: [LargeFile], looks: [FileKind: Look],
+                                    firstOrder: (column: FileColumn, ascending: Bool)? = nil) -> Listed {
         var out = Listed(files: files)
         out.rows.reserveCapacity(files.count)
         out.index.reserveCapacity(files.count)
@@ -103,13 +119,18 @@ struct LargeFilesView: View {
                 id: f.path, name: f.name, size: f.size, modified: f.modified, kind: look?.title,
                 location: f.folder, symbol: look?.symbol ?? "doc", tint: look?.tint))
             // The first of two rows with one path answers for it, as the table shows it.
-            if out.index[f.path] == nil { out.index[f.path] = i }
+            if let first = out.index.updateValue(i, forKey: f.path) { out.index[f.path] = first }
             out.bytes += f.size
         }
         if files.contains(where: { $0.reclaim != nil }) {
             out.frees = files.reduce(into: Reclaim()) { $0.add($1.reclaim ?? Reclaim(bytes: $1.size)) }.bytes
         }
+        if let firstOrder { out.prepareOrder(firstOrder) }
         return out
+    }
+
+    private func isCurrent(_ list: Listed) -> Bool {
+        model.largeFilesSpill == nil && list.isCurrent(in: filtered, key: filterKey)
     }
 
     private var filterKey: FilterKey {
@@ -124,27 +145,33 @@ struct LargeFilesView: View {
         let query: String
     }
 
-    private func refilter() async {
-        let key = filterKey
+    private func refilter(_ key: FilterKey) async {
+        guard key == filterKey, !Task.isCancelled, model.largeFilesSpill == nil else { return }
+        guard filtered.working || !filtered.matches(key) else { return }
         let (files, kind, place, date, query) = (model.largeFiles, kind, place, date.prepared(), query)
         let search = TextQuery(query)
         let looks = Self.looks()
         let unfiltered = kind == nil && place == .anywhere && !self.date.isActive && search.isEmpty
         let home = Home.path
+        // Combine the first order with filtering in the same worker. Later
+        // changes need the table's previous rows for incremental updates.
+        let first = files.count > 64 && filtered.value.rows.isEmpty && !model.scanning
+        let order = first ? (FileTable.savedSort(for: "diskMap.largeFiles") ?? (column: .size, ascending: false)) : nil
         await filtered.update(count: files.count, inlineLimit: 64, key: key) {
-            if unfiltered { return Self.listed(files, looks: looks) }
+            if unfiltered { return Self.listed(files, looks: looks, firstOrder: order) }
             return Self.listed(files.filter { f in
                 (kind == nil || f.kind == kind)
                     && (place == .anywhere || place.contains(f, home: home))
                     && date.matches(f.modified)
                     && (search.isEmpty || search.matches(texts: [f.name, f.folder], facts: Self.facts(name: f.name, folder: f.folder, size: f.size, modified: f.modified, kind: f.kind)))
-            }, looks: looks)
+            }, looks: looks, firstOrder: order)
         }
     }
 
     var body: some View {
         let listed = listed
-        let ready = filtered.matches(filterKey)
+        let key = filterKey
+        let ready = filtered.matches(key)
         let shown = listed.files
         let picked = selection.compactMap { listed.file($0) }
         VStack(spacing: 0) {
@@ -178,20 +205,29 @@ struct LargeFilesView: View {
                     columns: [.name, .size, .modified, .kind, .location],
                     hiddenByDefault: [.kind],
                     autosave: "diskMap.largeFiles",
+                    sortCache: listed.rows.count <= Listed.cacheLimit ? listed.sortCache : nil,
                     selection: $selection,
                     marks: model.opened == nil ? model.markedPaths : nil,
-                    onToggleMark: { id in listed.file(id).map { model.toggle($0.marked) } },
-                    onOpen: { ids in FileActions.reveal(ids) },
+                    onToggleMark: { id in
+                        guard canChoose, isCurrent(listed), let file = listed.file(id) else { return }
+                        model.toggle(file.marked)
+                    },
+                    onOpen: { ids in if isCurrent(listed) { FileActions.reveal(ids) } },
                     onMark: { ids in
-                        guard ready && canChoose else { return }
+                        guard canChoose, isCurrent(listed) else { return }
                         model.mark(ids.compactMap { listed.file($0) }.map(\.marked))
                     },
                     onSetMarks: { ids, checked in
+                        guard canChoose, isCurrent(listed) else { return }
                         if checked { model.mark(ids.compactMap { listed.file($0) }.map(\.marked)) }
                         else { model.unmark(ids) }
                     },
                     bulkChoicesEnabled: ready && canChoose,
-                    menu: { ids in menu(ids.compactMap { listed.file($0) }, rows: shown) })
+                    menu: { ids in
+                        guard isCurrent(listed) else { return [] }
+                        return menu(ids.compactMap { listed.file($0) }, listed: listed)
+                    })
+                    .disabled(!ready || model.trashing)
                     .dsEmptyOverlay(showing: shown.isEmpty) { emptyState.allowsHitTesting(false) }
                 Divider()
                 listFooter(
@@ -199,16 +235,16 @@ struct LargeFilesView: View {
                     busy: model.scanning || filtered.working,
                     canCheckAll: ready && !shown.isEmpty && (model.marked.count < shown.count || shown.contains { model.marked[$0.path] == nil }),
                     canCheckSelection: ready && !picked.isEmpty,
-                    checkAll: { model.mark(shown.map(\.marked)) },
-                    checkSelection: { model.mark(picked.map(\.marked)) }
+                    checkAll: { if canChoose, isCurrent(listed) { model.mark(shown.map(\.marked)) } },
+                    checkSelection: { if canChoose, isCurrent(listed) { model.mark(picked.map(\.marked)) } }
                 )
             }
         }
-        .task(id: filterKey) { await refilter() }
+        .task(id: key) { await refilter(key) }
         .onDisappear {
-            // A relative date needs a fresh cutoff. Keep only a small, complete
-            // presentation for a quick return, never the paged ordering.
-            if date.isActive || model.largeFiles.count > OffMain<Listed>.inline || model.scanning {
+            // Only reuse a completed projection of the current filter and scan.
+            if date.isActive || model.largeFiles.count > Listed.cacheLimit || model.scanning ||
+                model.largeFilesSpill != nil || !filtered.matches(key) {
                 filtered.reset(to: .init())
             }
         }
@@ -319,7 +355,8 @@ struct LargeFilesView: View {
                 DSLoading("Preparing the list…")
             } else {
                 if model.scanning {
-                    CenterCard(symbol: nil, title: "Looking for large files…", subtitle: "They appear here as the scan finds them.") {}
+                    DSLoading("Looking for large files…")
+                        .accessibilityHint("They appear here as the scan finds them.")
                 } else {
                     ContentUnavailableView(
                         "No Large Files", systemImage: "doc.badge.ellipsis",
@@ -378,7 +415,8 @@ struct LargeFilesView: View {
             ? String(localized: "\(count) files · \(total) so far") : String(localized: "\(count) files · \(total)")
     }
 
-    private func menu(_ chosen: [LargeFile], rows: [LargeFile]) -> [TableMenuEntry] {
+    private func menu(_ chosen: [LargeFile], listed: Listed) -> [TableMenuEntry] {
+        let rows = listed.files
         guard !chosen.isEmpty else { return [] }
         var out: [TableMenuEntry] = [.quickLook]
         if chosen.count == 1, !model.scanning {
@@ -388,11 +426,15 @@ struct LargeFilesView: View {
         let unmarked = chosen.filter { !model.isMarked($0.path) }
         if canChoose, !unmarked.isEmpty {
             out.append(.action(unmarked.count == 1 ? String(localized: "Choose for Removal") : String(localized: "Choose \(unmarked.count) for Removal")) {
+                guard canChoose, isCurrent(listed) else { return }
                 model.mark(unmarked.map(\.marked))
             })
         }
         if canChoose, unmarked.count < chosen.count {
-            out.append(.action(String(localized: "Unchoose")) { model.unmark(chosen.map(\.path)) })
+            out.append(.action(String(localized: "Unchoose")) {
+                guard canChoose, isCurrent(listed) else { return }
+                model.unmark(chosen.map(\.path))
+            })
         }
         if chosen.count == 1 {
             let d = chosen[0].modified

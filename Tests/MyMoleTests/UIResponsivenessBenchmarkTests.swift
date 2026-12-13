@@ -13,6 +13,91 @@ import Testing
 @MainActor
 @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["MYMOLE_UI_BENCHMARK"] == "1"))
 struct UIResponsivenessBenchmarkTests {
+    /// Alternate equally sized fresh and prepared visits. The scan is
+    /// complete before timing begins. Display here is AppKit, not the GPU.
+    @Test func deepCleanEntry() async throws {
+        let root = try uiFixtureDirectory()
+        let defaults = testDefaults(in: root)
+        let home = root.appending(path: "Home")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        let model = DeepCleanModel(home: home.path, temporary: [root.appending(path: "Temp").path],
+                                   base: root.appending(path: "store"), keepURL: root.appending(path: "keep"),
+                                   logURL: root.appending(path: "log"), runningApps: { [] }, runningTools: { [] },
+                                   trash: testBin(root), projectRules: root.appending(path: "rules"), quietFor: 0)
+        await model.restoreJob?.value
+        let count = 2_000
+        model.findTemporary = { roots, _ in
+            TemporaryListing(candidates: (0..<count).map {
+                CleanCandidate(path: roots[0] + "/item-\($0)", bytes: Int64(1_000 + $0), modified: .distantPast,
+                               category: .temporary, safety: .review, owner: nil, reason: "Synthetic")
+            })
+        }
+        model.scan()
+        await model.scanJob?.value
+        await model.temporaryJob?.value
+        try #require(model.candidates.count == count)
+        UIInteractionWindow.prepareApplication()
+        let overview = AnyView(DSPage(width: .readable) { Text("Overview") })
+        let host = NSHostingView(rootView: overview)
+        host.sizingOptions = []
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 720),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.ignoresMouseEvents = true
+        window.contentView = host
+        defer { window.close() }
+        window.makeKeyAndOrderFront(nil)
+        func draw() { host.layoutSubtreeIfNeeded(); window.displayIfNeeded() }
+        var fresh: [Double] = [], prepared: [Double] = [], firstLayout: [Double] = [], warming: [Double] = []
+        var forced = 0
+        for step in 0...48 {
+            host.rootView = overview
+            draw()
+            try await Task.sleep(for: .milliseconds(20))
+            model.filtered.reset(to: .init())
+            let warm = step.isMultiple(of: 2) && step > 0
+            if warm {
+                let ahead = UIWorkStamp()
+                await DeepCleanView.prewarm(model, query: "")
+                warming.append(ahead.sample().wall)
+                try #require(model.filtered.value.rows.count == count && model.filtered.value.sortCache != nil)
+            }
+            let start = UIWorkStamp()
+            host.rootView = AnyView(DeepCleanView(model: model).defaultAppStorage(defaults))
+            draw()
+            let layout = start.sample().wall
+            let deadline = ContinuousClock.now + .seconds(3)
+            var ready = false
+            repeat {
+                if let table = descendants(of: FileTableView.self, in: host).first {
+                    if let coordinator = table.coordinator, !coordinator.presentationActive,
+                       !window.occlusionState.contains(.visible) {
+                        coordinator.bindWindow(nil)
+                        coordinator.setPresentationActive(true)
+                        forced += 1
+                    }
+                    if table.numberOfRows == count, table.view(atColumn: 0, row: 0, makeIfNecessary: false) != nil {
+                        table.displayIfNeeded()
+                        ready = true
+                        break
+                    }
+                }
+                try await Task.sleep(for: .milliseconds(1))
+                draw()
+            } while ContinuousClock.now < deadline
+            let elapsed = start.sample().wall
+            try #require(ready && model.filtered.settled)
+            if step == 0 { report("clean.entry.first.2k", [elapsed], budget: 750) }
+            else if warm { prepared.append(elapsed) }
+            else { fresh.append(elapsed); firstLayout.append(layout) }
+        }
+        print("ui-clean forced_presentations=\(forced)")
+        report("clean.entry.layout.2k", firstLayout, budget: 100)
+        report("clean.entry.preparation.2k", warming, budget: 250)
+        report("clean.entry.fresh.2k", fresh, budget: 150)
+        report("clean.entry.prepared.2k", prepared, budget: 80)
+    }
+
     @Test func continuousNativeHeaderResize() async throws {
         let root = try uiFixtureDirectory()
         let f = try await UINativeTableFixture(defaults: testDefaults(in: root), count: 10_000)
@@ -566,6 +651,109 @@ struct UIResponsivenessBenchmarkTests {
         report("appearance.density.table", Array(density.dropFirst(4)), budget: 16.7)
     }
 
+    /// Time the native section action separately from the first populated
+    /// table. Layout and display are not a timestamp from the compositor.
+    @Test func diskMapSectionSwitches() async throws {
+        let root = try uiFixtureDirectory()
+        UIInteractionWindow.prepareApplication()
+        let model = syntheticNavigationModel(.tiny, in: root)
+        let tree = try #require(model.root)
+        let files = (0..<10_000).map { i in
+            LargeFile(path: "/synthetic/home/item-\(i).bin", name: "item-\(i).bin", folder: "/synthetic/home",
+                      size: 2_010_000 - Int64(i), modified: .distantPast, kind: .other)
+        }
+        model.present(tree, rootPath: tree.path, index: ScanIndex(tree), large: files, opened: ("synthetic", .distantPast))
+        model.tab = .changes
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1_300, height: 800),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.ignoresMouseEvents = true
+        let toolbar = MainToolbar.shared
+        toolbar.attach(to: window)
+        let host = NSHostingView(rootView: StorageView(model: model, places: PlacesModel(read: { [] })))
+        host.sizingOptions = []
+        window.contentView = host
+        defer {
+            window.contentView = nil
+            toolbar.show(PaneChrome(title: "", subtitle: "", tools: []), environment: EnvironmentValues())
+            window.toolbar = nil
+            window.close()
+        }
+        window.makeKeyAndOrderFront(nil)
+        func draw() { host.layoutSubtreeIfNeeded(); window.displayIfNeeded() }
+        draw()
+        try await Task.sleep(for: .milliseconds(50))
+        draw()
+        let section = try #require(toolbar.toolbar.items.first { $0.itemIdentifier.rawValue == "tool.disk-map.section" } as? NSToolbarItemGroup)
+        let tables = NSHashTable<FileTableView>.weakObjects()
+        func allocated() -> Int {
+            var stats = malloc_statistics_t()
+            malloc_zone_statistics(nil, &stats)
+            return stats.size_in_use
+        }
+        var input: [UISample] = []
+        var visits: [Double] = []
+        var departures: [Double] = []
+        var settledBytes = 0
+        var forcedPresentations = 0
+        for cycle in 0...60 {
+            for index in [1, 2] {
+                let start = UIWorkStamp()
+                section.selectedIndex = index
+                _ = section.target?.perform(section.action, with: section)
+                let callback = start.sample()
+                let deadline = ContinuousClock.now + .seconds(3)
+                var ready = false
+                repeat {
+                    draw()
+                    let table = descendants(of: FileTableView.self, in: host).first
+                    // An occluded test window normally defers presentation. Keep
+                    // this synthetic table active as in the scroll benchmark.
+                    if index == 1, let table, let coordinator = table.coordinator,
+                       !coordinator.presentationActive, !window.occlusionState.contains(.visible) {
+                        coordinator.bindWindow(nil)
+                        coordinator.setPresentationActive(true)
+                        forcedPresentations += 1
+                    }
+                    if index == 1, let table, !table.isHiddenOrHasHiddenAncestor,
+                       table.numberOfRows == files.count, table.view(atColumn: 0, row: 0, makeIfNecessary: false) != nil {
+                        table.displayIfNeeded()
+                        tables.add(table)
+                        ready = true
+                    } else if index == 2, table == nil {
+                        ready = true
+                    }
+                    if !ready { try await Task.sleep(for: .milliseconds(1)) }
+                } while !ready && ContinuousClock.now < deadline
+                let visible = start.sample().wall
+                if !ready {
+                    let table = descendants(of: FileTableView.self, in: host).first
+                    print("disk-tabs timeout cycle=\(cycle) target=\(index) current=\(model.tab) highlight=\(section.selectedIndex) rows=\(table?.numberOfRows ?? -1) hidden=\(table?.isHiddenOrHasHiddenAncestor ?? true) active=\(table?.coordinator?.presentationActive ?? false) prepared=\(model.largeFileRows.value.rows.count) visible=\(window.occlusionState.contains(.visible))")
+                }
+                try #require(ready)
+                try #require(model.tab == (index == 1 ? .largeFiles : .changes))
+                try #require(section.selectedIndex == index)
+                if cycle == 0 {
+                    if index == 1 { report("disk.tabs.first.10k", [visible], budget: 500) }
+                } else {
+                    input.append(callback)
+                    if index == 1 { visits.append(visible) } else { departures.append(visible) }
+                }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            if cycle == 10 { settledBytes = allocated() }
+        }
+        report("disk.tabs.action", input, budget: 16.7)
+        report("disk.tabs.revisit.10k", visits, budget: 66.7)
+        report("disk.tabs.leave.10k", departures, budget: 50)
+        let finalBytes = allocated()
+        model.relieveMemory(critical: false, onScreen: true)
+        try await Task.sleep(for: .milliseconds(100))
+        print("ui-memory disk.tabs forced_presentations=\(forcedPresentations) allocated_after_10=\(settledBytes) allocated_after_60=\(finalBytes) allocated_after_release=\(allocated()) live_tables=\(tables.allObjects.count)")
+        #expect(tables.allObjects.count <= 1)
+        #expect(model.largeFileRows.value.rows.isEmpty)
+    }
+
     @Test func tableResizeScrollAndMenuService() async throws {
         UIInteractionWindow.prepareApplication()
         let root = try uiFixtureDirectory()
@@ -1029,7 +1217,7 @@ private struct BenchmarkStatusPanel: View {
         if loading {
             DSLoading("Synthetic loading")
         } else {
-            DSPage {
+            DSPage(width: .readable) {
                 StatusGridView(cards: StatusLayout().visible, spacing: 15) { card in
                     StatusCard(card: card.id) {
                         StatusTelemetry(card: card.id, snapshot: SyntheticStatusReadings.snapshot(reading: reading),

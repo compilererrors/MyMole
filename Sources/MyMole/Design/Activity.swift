@@ -22,6 +22,7 @@ package struct PulseBar: View {
     /// Nil: the theme's accent.
     package var tint: Color?
     package var active = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.palette) private var palette
 
     package var body: some View {
@@ -43,7 +44,8 @@ package struct PulseBar: View {
             }
         }
         .frame(height: 6)
-        .animation(.easeOut(duration: 0.3), value: value)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.3), value: value)
+        .transaction(value: value == nil) { $0.disablesAnimations = true }
         .accessibilityElement()
         .accessibilityLabel(value.map { String(localized: "\(Int($0 * 100)) percent") } ?? String(localized: "In progress"))
     }
@@ -106,6 +108,7 @@ extension View {
 
 /// A whole area that's loading: the pulse with a line saying what.
 package struct DSLoading: View {
+    package static let delay: Duration = .milliseconds(120)
     package var text: Phrase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var visible = false
@@ -124,10 +127,12 @@ package struct DSLoading: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .opacity(visible ? 1 : 0)
+        .accessibilityHidden(!visible)
+        .allowsHitTesting(false)
         .task {
             // Delay only the placeholder. A warm view never mounts a sweep.
             guard !visible else { return }
-            do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+            do { try await Task.sleep(for: Self.delay) } catch { return }
             guard !Task.isCancelled else { return }
             withAnimation(reduceMotion ? nil : Motion.content) { visible = true }
         }

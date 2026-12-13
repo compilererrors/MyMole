@@ -41,13 +41,16 @@ import Testing
         }
         let first = monitor.request(scope: 1)
         try #require(await wait { started.withLock { $0 } })
+        #expect(monitor.awaitingFirstResult)
         for _ in 0..<100 { monitor.request(scope: 1) }
         #expect(calls.withLock { $0 } == 1 && monitor.checking)
         gate.signal()
         await first?.value
         #expect(monitor.state == .denied && monitor.hasResult)
         granted.withLock { $0 = true }
-        await monitor.request(scope: 1)?.value
+        let next = monitor.request(scope: 1)
+        #expect(!monitor.awaitingFirstResult && monitor.state == .denied)
+        await next?.value
         #expect(monitor.state == .granted && calls.withLock { $0 } == 2)
     }
 

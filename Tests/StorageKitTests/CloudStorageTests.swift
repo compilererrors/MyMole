@@ -13,8 +13,7 @@ import StorageKit
 /// Drive, OneDrive and Proton Drive: a File Provider domain in
 /// ~/Library/CloudStorage, where a file that's only in the cloud has its
 /// size, no blocks and the dataless flag, and reading it downloads it. The
-/// service is the test cloud in scripts/cloud-mock, set up and removed by
-/// `scripts/cloud-tests.sh`; it logs every request for a file's content.
+/// synthetic provider logs every request for a file's content.
 /// In each folder, `Copies/one.bin`, `two.bin` and `other.bin` and the
 /// photos have been downloaded, as if opened; everything else is only in
 /// the cloud. Nothing MyMole does on its own may download a file.

@@ -98,6 +98,7 @@ struct HistoryView: View {
                 }
             }
         }
+        .environment(\.dsPageWidth, .readable)
         .paneToolbar("History", subtitle: "Every cleanup run on this Mac") {
             PaneTool.button("history.refresh", "Refresh", symbol: "arrow.clockwise", help: "Reload history") {
                 Task { await app.refreshHistory() }

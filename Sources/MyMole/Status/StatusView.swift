@@ -43,7 +43,7 @@ struct StatusView: View {
                 DSNotice(.warning, actionProblem) {
                     Button("Dismiss") { self.actionProblem = nil }
                 }
-                .padding(.horizontal, DS.Space.page)
+                .dsPageColumn()
                 .padding(.bottom, DS.Space.sm)
             }
             Divider()
@@ -108,6 +108,7 @@ struct StatusView: View {
                 }
             }
         }
+        .environment(\.dsPageWidth, .readable)
         .paneToolbar("Live Status", subtitle: "\(meta)") {
             PaneTool.button("status.arrange", editingLayout ? "Done Arranging" : "Edit Layout",
                             symbol: editingLayout ? "checkmark" : "rectangle.3.group",
@@ -195,10 +196,8 @@ struct StatusView: View {
                 .help("Show one hidden card or bring them all back")
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, DS.Space.page)
+        .dsPageColumn()
         .padding(.bottom, DS.Space.md)
-        .frame(maxWidth: .infinity)
     }
 
     private var endDropTarget: some View {
@@ -334,10 +333,8 @@ struct StatusOverviewStrip: View {
                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             }
         }
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, DS.Space.page)
+        .dsPageColumn()
         .padding(.vertical, DS.Space.md)
-        .frame(maxWidth: .infinity)
     }
 }
 

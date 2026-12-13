@@ -36,6 +36,55 @@ import Testing
 
     }
 
+    @Test func combinedFiltersMatchTheReferenceForFoldersAndUnicodePaths() throws {
+        let box = try Box()
+        let keep = SharedKeep(protections: UserProtections(root: box.url))
+        let paths = ["/one.pkg", "/synthetic/.hidden/two.pkg", "/synthetic/Övrigt/three.dmg",
+                     "/synthetic/四/Install.app", "/synthetic/backup//old.pkg", "/synthetic/bundle.pkg/"]
+        let files = paths.enumerated().map { i, path in
+            InstallerFile(path: path, bytes: Int64(i + 1) * 500_000, modified: .distantPast,
+                          kind: .package, isFolder: i == 3 || i == 5)
+        }
+        let queries = ["", "övrigt THREE", "pkg -old", "size:>1MB ext:pkg", "size:invalid", "kind:apps",
+                       "kind:folder", "-kind:folder hidden:no", "hidden:yes", "kind:archives -ext:dmg"]
+        for query in queries {
+            let search = TextQuery(query)
+            let expected = files.filter { file in
+                search.query.matches(texts: [file.name, file.path],
+                                     facts: SearchQuery.facts(path: file.path, size: file.bytes, modified: file.modified, isFolder: file.isFolder))
+            }
+            let listed = InstallersView.listed(files, query: query, keep: keep)
+            #expect(listed.rows.map(\.id) == expected.map(\.path))
+            #expect(listed.rows.map(\.name) == expected.map(\.name))
+            #expect(listed.rows.compactMap(\.location) == expected.map(\.folder))
+        }
+    }
+
+    @Test func aLargeKeepListMatchesTheOriginalRulesAcrossReloads() throws {
+        let box = try Box()
+        let rules = UserProtections(root: box.url)
+        var keep = SharedKeep(protections: rules)
+        var paths = Set((0..<250).map { "/synthetic/group-\($0)/child/item" })
+        paths.formUnion(["/synthetic/ä", "/synthetic/文/件", "/synthetic//double", "/synthetic/trailing/"])
+        let reference = CleanKeepList(paths: paths)
+        try reference.save(to: rules.keepList)
+        keep.reload()
+        try #require(keep.blocker == nil)
+        let probes = ["/", "/synthetic", "/synthetic/group", "/synthetic/group-1/children", "/synthetic/group-250",
+                      "/synthetic/a\u{308}/file", "/synthetic/文", "/synthetic//double/new", "/synthetic/trailing/file"]
+        for path in probes + paths.flatMap({ [$0, $0 + "/child", $0 + "-sibling", ($0 as NSString).deletingLastPathComponent] }) {
+            #expect(keep.protects(path) == reference.protects(path))
+        }
+        let snapshot = keep
+        try Data("invalid".utf8).write(to: rules.keepList)
+        keep.reload()
+        #expect(keep.blocker != nil && keep.protects("/synthetic/group-1"))
+        try CleanKeepList(paths: ["/synthetic/new"]).save(to: rules.keepList)
+        keep.reload()
+        #expect(keep.blocker == nil && keep.protects("/synthetic/new"))
+        #expect(!keep.protects("/synthetic/group-1") && snapshot.protects("/synthetic/group-1"))
+    }
+
     @Test func selectionReusesRowsAndKeepAndScanInvalidateThem() async throws {
         let box = try Box()
         let path = try box.file("Sample.pkg")

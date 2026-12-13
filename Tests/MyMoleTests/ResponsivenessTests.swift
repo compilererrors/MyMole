@@ -8,6 +8,19 @@ import Testing
 @MainActor @Suite struct ResponsivenessTests {
     private let gigabyte: UInt64 = 1 << 30
 
+    @Test func maximumHasFiniteLimitsAndInvalidReturnChoicesFallBackToBalanced() throws {
+        #expect(!PerformancePreset.maximum.hasUnlimitedLevel)
+        #expect(PerformancePreset.restore(nil) == .balanced)
+        #expect(PerformancePreset.restore(Data([0])) == .balanced)
+        let invalid = PerformancePreset(scan: 99, results: 5, responsiveness: 0, prepare: false)
+        let custom = PerformancePreset(scan: 1, results: 6, responsiveness: 0, prepare: true)
+        let encoder = JSONEncoder()
+        #expect(try PerformancePreset.restore(encoder.encode(invalid)) == .balanced)
+        #expect(try PerformancePreset.restore(encoder.encode(PerformancePreset.maximum)) == .balanced)
+        #expect(try PerformancePreset.restore(encoder.encode(custom)) == custom)
+        #expect(custom.hasUnlimitedLevel)
+    }
+
     @Test func automaticFollowsPowerAndMemory() {
         #expect(Responsiveness.automatic.resolved(lowPower: true, memory: 64 * gigabyte) == .gentle)
         #expect(Responsiveness.automatic.resolved(lowPower: false, memory: 8 * gigabyte) == .gentle)

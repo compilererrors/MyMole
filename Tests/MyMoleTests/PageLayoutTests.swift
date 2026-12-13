@@ -5,6 +5,22 @@ import Testing
 
 @testable import MyMole
 
+@MainActor func loadingSweeps(in host: NSView, type: CAGradientLayerType) -> [CAGradientLayer] {
+    host.layoutSubtreeIfNeeded()
+    var layers = [CALayer]()
+    var pending = [host as NSView]
+    while let view = pending.popLast() {
+        if let layer = view.layer { layers.append(layer) }
+        pending += view.subviews
+    }
+    var found = Set<CAGradientLayer>()
+    while let layer = layers.popLast() {
+        if let gradient = layer as? CAGradientLayer, gradient.type == type { found.insert(gradient) }
+        layers += layer.sublayers ?? []
+    }
+    return Array(found)
+}
+
 @MainActor @Suite struct PageLayoutTests {
     @Test func lazySectionStartsWithVisibleRowsAndCanReachTheEnd() async throws {
         final class Visits { var rows = Set<Int>() }
@@ -43,20 +59,30 @@ import Testing
         #expect(visits.rows.contains(499))
     }
 
-    private func sweeps(in host: NSView, type: CAGradientLayerType) -> [CAGradientLayer] {
+    @Test func progressKeepsItsSizeWhenTheTotalBecomesKnown() {
+        let sizes = [nil, 0.0, 0.5, 1.0].map { fraction in
+            NSHostingView(rootView: DSScanProgress(fraction: fraction)).fittingSize
+        }
+        #expect(sizes.allSatisfy { $0 == sizes.first })
+    }
+
+    @Test func quickResultCancelsThePendingSweep() async throws {
+        func page(loading: Bool) -> some View {
+            Color.clear.dsEmptyOverlay(showing: loading) { DSLoading("Loading…") }
+        }
+        let host = NSHostingView(rootView: page(loading: true))
+        host.sizingOptions = []
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 440, height: 320),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
         host.layoutSubtreeIfNeeded()
-        var layers = [CALayer]()
-        var pending = [host as NSView]
-        while let view = pending.popLast() {
-            if let layer = view.layer { layers.append(layer) }
-            pending += view.subviews
-        }
-        var found = Set<CAGradientLayer>()
-        while let layer = layers.popLast() {
-            if let gradient = layer as? CAGradientLayer, gradient.type == type { found.insert(gradient) }
-            layers += layer.sublayers ?? []
-        }
-        return Array(found)
+        #expect(loadingSweeps(in: host, type: .axial).isEmpty)
+        host.rootView = page(loading: false)
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: DSLoading.delay + .milliseconds(90))
+        #expect(loadingSweeps(in: host, type: .axial).isEmpty)
     }
 
     @Test func slowLoadingWaitsBeforeMountingASingleSweep() async throws {
@@ -67,7 +93,7 @@ import Testing
         window.isReleasedWhenClosed = false
         window.contentView = host
         defer { window.close() }
-        func bars() -> [CAGradientLayer] { sweeps(in: host, type: .axial) }
+        func bars() -> [CAGradientLayer] { loadingSweeps(in: host, type: .axial) }
         #expect(bars().isEmpty)
         try await Task.sleep(for: .milliseconds(210))
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
@@ -87,7 +113,7 @@ import Testing
         window.isReleasedWhenClosed = false
         window.contentView = host
         defer { window.close() }
-        func rings() -> [CAGradientLayer] { sweeps(in: host, type: .conic) }
+        func rings() -> [CAGradientLayer] { loadingSweeps(in: host, type: .conic) }
         for _ in 0..<40 where rings().isEmpty { try await Task.sleep(for: .milliseconds(5)) }
         let sweep = try #require(rings().first)
         #expect(sweep.bounds.width > 0)
@@ -130,6 +156,82 @@ import Testing
         let readable = await contentWidth(readable: true)
         #expect(full > 1800)
         #expect(readable >= 1199 && readable <= 1201)
+    }
+
+    @Test func paneEdgesStayAlignedAcrossTheWidthLimit() async throws {
+        final class Bounds {
+            var header = CGRect.zero
+            var page = CGRect.zero
+            var action = CGRect.zero
+        }
+        for style in [DSPageWidth.readable, .form, .full] {
+            let bounds = Bounds()
+            let host = NSHostingView(rootView: VStack(spacing: 0) {
+                DSPaneHeader {
+                    Text("Summary")
+                } actions: {} strip: {} detail: {
+                    Color.clear.frame(height: 8)
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("pane")) } action: { bounds.header = $0 }
+                }
+                DSPage {
+                    Color.clear.frame(height: 40)
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("pane")) } action: { bounds.page = $0 }
+                }
+                DSActionBar {
+                    Text("Selection")
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("pane")) } action: { bounds.action = $0 }
+                } trailing: { Text("Review") }
+            }
+            .environment(\.dsPageWidth, style)
+            .coordinateSpace(name: "pane"))
+            host.sizingOptions = []
+            let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 760, height: 560),
+                                  styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            defer { window.close() }
+            for width in [CGFloat(760), 856, 960, 1200, 2000, 1104, 760] {
+                window.setContentSize(.init(width: width, height: 560))
+                let expected = style.metrics.contentWidth(in: width)
+                let margin = (width - expected) / 2
+                for _ in 0..<40 {
+                    host.layoutSubtreeIfNeeded()
+                    if abs(bounds.page.minX - margin) < 1 && abs(bounds.header.minX - margin) < 1 &&
+                        abs(bounds.action.minX - margin) < 1 && abs(bounds.page.width - expected) < 1 { break }
+                    try await Task.sleep(for: .milliseconds(5))
+                }
+                #expect(abs(bounds.page.width - expected) < 1)
+                #expect(abs(bounds.page.midX - width / 2) < 1)
+                #expect(abs(bounds.header.width - expected) < 1)
+                #expect(abs(bounds.header.minX - margin) < 1)
+                #expect(abs(bounds.action.minX - margin) < 1)
+            }
+        }
+    }
+
+    @Test func adaptiveMarginsGrowWithoutShrinkingContentOrLosingStatusColumns() {
+        let previous = Density.current
+        defer { Density.current = previous }
+        for density in Density.allCases {
+            Density.current = density
+            let overview = DSPageWidth.readable.metrics
+            let form = DSPageWidth.form.metrics
+            let workspace = DSPageWidth.full.metrics
+            let compact = density == .compact
+            #expect(overview.contentWidth(in: 960) == (compact ? 912 : 896))
+            #expect(overview.contentWidth(in: 1200) == (compact ? 1132 : 1106))
+            #expect(form.contentWidth(in: 856) == (compact ? 800 : 780))
+            #expect(overview.contentWidth(in: 2000) == 1200)
+            #expect(form.contentWidth(in: 2000) == 860)
+            #expect(workspace.contentWidth(in: 2000) == (compact ? 1952 : 1936))
+            let spacing = DS.Space.md
+            let threeColumns = 3 * 280 + 2 * spacing + 2 * DS.Space.page
+            #expect(StatusGrid.columnCount(width: overview.contentWidth(in: threeColumns), spacing: spacing) == 3)
+            for metrics in [overview, form, workspace] {
+                let widths = (760...1500).map { metrics.contentWidth(in: CGFloat($0)) }
+                #expect(zip(widths, widths.dropFirst()).allSatisfy { $1 >= $0 && $1 - $0 <= 1.001 })
+            }
+        }
     }
 
     @Test func densityChangesCardsAndSpacingWithoutChangingTextRoles() {

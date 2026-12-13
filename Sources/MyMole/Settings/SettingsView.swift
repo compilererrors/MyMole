@@ -62,7 +62,6 @@ struct SettingsView: View {
                     DSFilterField(String(localized: "Search by name or purpose"), text: $app.settingsQuery)
                         .accessibilityIdentifier("settings.search")
                 }
-                .frame(maxWidth: DS.Size.formMaxWidth, alignment: .leading)
             } actions: {
                 EmptyView()
             } strip: {
@@ -90,10 +89,10 @@ struct SettingsView: View {
                                 .accessibilityIdentifier("settings.section." + section.rawValue)
                         }
                     }
-                    .frame(maxWidth: DS.Size.formMaxWidth, alignment: .leading)
                 }
             }
         }
+        .environment(\.dsPageWidth, .form)
         .paneToolbar("Settings", subtitle: "Appearance, behavior and safety")
         .sheet(isPresented: $showingSelfRemoval, onDismiss: { Task { await readLoginItem() } }) {
             SelfRemovalSheet(model: app.selfRemoval)
@@ -260,6 +259,7 @@ struct SettingsView: View {
     var performanceSection: some View {
         DSSection("Performance", footer: "Each control has six steps, from Gentle to Hyperspeed, and starts at Maximum. Hyperspeed removes every limit and can use a lot of memory and disk. Results are complete at every step. If MyMole makes this Mac sluggish, lower a control. Scans can always be stopped, and a change applies from the next scan.", rows: false) {
             DSFormGrid {
+                MaximumPerformanceControl()
                 ScanSpeedControl(performance: $performance)
                 DSFormRow("Large results") {
                     Picker("Large results", selection: Binding(
@@ -297,6 +297,7 @@ struct SettingsView: View {
                         Text(PerformanceSummary.responsiveness(Responsiveness(rawValue: responsiveness) ?? Responsiveness.byDefault))
                     }
                 }
+                ListPreparationControl()
                 DSFormRow("Memory", checkbox: true, help: "When macOS warns that memory is short, scans started ahead of time stop and icon and chart caches empty; when it's critical, a disk map that isn't on screen goes too. Nothing you're looking at, have chosen or can undo is touched. Until you choose, it follows Large results: on up to Fast, off at Maximum and Hyperspeed.") {
                     Toggle("Free memory when macOS runs low", isOn: Binding(
                         get: { memoryRelief ?? MemoryRelief.byDefault(ResultSize(saved: results)) },

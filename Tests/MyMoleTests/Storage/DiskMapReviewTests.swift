@@ -64,6 +64,92 @@ import Testing
         #expect(try CleanKeepList.load(from: list).paths == [child])
     }
 
+    @Test func togglingKeepsOnlyOutermostChoicesAndRecountsOverlaps() throws {
+        let box = try Box()
+        let model = box.model()
+        let parent = Marked(path: box.home + "/build", name: "Build", size: 10, isFolder: true)
+        let child = Marked(path: parent.path + "/large.bin", name: "File", size: 4, isFolder: false)
+        let other = Marked(path: box.home + "/build2", name: "Other", size: 3, isFolder: false)
+        model.mark([child, other])
+        model.toggle(parent)
+        #expect(model.markedPaths == [parent.path, other.path] && model.markedBytes == 13)
+        model.toggle(child)
+        #expect(model.markedPaths == [parent.path, other.path] && model.markedBytes == 13)
+        model.toggle(Marked(path: other.path, name: "Outdated", size: 100, isFolder: false))
+        #expect(model.markedPaths == [parent.path] && model.markedBytes == 10)
+        model.toggle(other)
+        #expect(model.markedBytes == 13)
+        model.marked[child.path] = child
+        #expect(model.markedBytes == 13)
+        model.toggle(parent)
+        #expect(model.markedPaths == [child.path, other.path] && model.markedBytes == 7)
+    }
+
+    @Test func bulkSelectionMatchesRemovalRulesForNestedPathsAndSiblings() throws {
+        let box = try Box()
+        let model = box.model()
+        let names = ["a", "a/b/c", "abc", "abc/file", "d/e/f", "d//e", "ä", "ä/å", "文/件", "文", "folder/", "folder/x"]
+        let items = names.map { Marked(path: box.home + "/" + $0, name: $0, size: 1, isFolder: true) }
+        model.mark(items + items)
+        let expected = Set(Trasher.outermost(items.map(\.path)))
+        #expect(model.markedPaths == expected)
+        #expect(model.markedBytes == Int64(expected.count))
+    }
+
+    @Test func returningToLargeFilesRetainsFiltersOnlyForTheSameRoot() throws {
+        let box = try Box()
+        let model = box.model()
+        func present(_ path: String) {
+            let root = Folder(name: "Map", parent: nil, rootPath: path)
+            root.finish()
+            model.present(root, rootPath: path, index: ScanIndex(root), large: [], opened: ("fixture", .distantPast))
+        }
+        present(box.home)
+        model.tab = .largeFiles
+        model.largeFileFilters.kind = .archives
+        model.largeFileFilters.place = .downloads
+        model.tab = .browse
+        model.tab = .largeFiles
+        present(box.home)
+        #expect(model.largeFileFilters.kind == .archives && model.largeFileFilters.place == .downloads)
+        present(box.home + "/build")
+        #expect(model.largeFileFilters.kind == nil && model.largeFileFilters.place == .anywhere)
+    }
+
+    @Test func clearingBranchesMatchesParentLookupForUnicodeAndUnusualSeparators() throws {
+        let box = try Box()
+        let model = box.model()
+        let paths = [
+            "/synthetic/café/item", "/synthetic/cafe\u{301}/nested/file", "/synthetic/café-other/item",
+            "/synthetic//folder/item", "/synthetic/folder//nested/item", "/synthetic/folder/",
+            "/synthetic/📁/file", "/synthetic/file", "relative/child", "relative-other/child"
+        ]
+        let files = paths.map { Marked(path: $0, name: "Item", size: 1, isFolder: false) }
+        for folder in ["/synthetic/cafe\u{301}", "/synthetic/folder", "/synthetic/📁", "relative", "/"] {
+            model.marked = Dictionary(uniqueKeysWithValues: files.map { ($0.path, $0) })
+            let remaining = Set(paths.filter { $0 != folder && Marked.parent(of: $0, in: [folder]) == nil })
+            model.setListedMarks([Marked(path: folder, name: "Folder", size: 1, isFolder: true)], checked: false)
+            #expect(model.markedPaths == remaining)
+        }
+    }
+
+    @Test func bulkUnmarkRevealsNestedChoicesAndClearsOnlyListedBranches() throws {
+        let box = try Box()
+        let model = box.model()
+        let parent = Marked(path: box.home + "/build", name: "Build", size: 12, isFolder: true)
+        let child = Marked(path: parent.path + "/file", name: "File", size: 3, isFolder: false)
+        let sibling = Marked(path: box.home + "/build-old", name: "Other", size: 2, isFolder: false)
+        model.marked = [parent.path: parent, child.path: child, sibling.path: sibling]
+        #expect(model.markedBytes == 14)
+        model.unmark([parent.path, parent.path])
+        #expect(model.markedBytes == 5 && model.markedPaths == [child.path, sibling.path])
+        model.setListedMarks([parent], checked: false)
+        #expect(model.markedBytes == 2 && model.markedPaths == [sibling.path])
+        let root = Marked(path: "/", name: "Root", size: 20, isFolder: true)
+        model.setListedMarks([root], checked: false)
+        #expect(model.markedBytes == 0 && model.markedPaths.isEmpty)
+    }
+
     @Test func uncheckingListedFoldersClearsTheirPartsAndPreservesChoicesElsewhere() throws {
         let box = try Box()
         let model = box.model()

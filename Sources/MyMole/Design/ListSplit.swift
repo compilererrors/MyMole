@@ -72,8 +72,13 @@ package final class ListSplitController: NSViewController {
     package override func viewDidLoad() {
         super.viewDidLoad()
         // The split owns the frames; SwiftUI never measures either pane for it.
-        chart.sizingOptions = []
-        list.sizingOptions = []
+        // The parent has already inset both panes below the native toolbar.
+        // Neither embedded host owns window chrome or needs another sizing pass.
+        for host in [chart, list] {
+            host.sizingOptions = []
+            host.sceneBridgingOptions = []
+            host.safeAreaRegions = []
+        }
         addChild(chart)
         addChild(list)
         view.addSubview(chart.view)

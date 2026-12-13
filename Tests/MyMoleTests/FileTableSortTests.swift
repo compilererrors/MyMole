@@ -7,6 +7,17 @@ import Testing
 
 @MainActor
 @Suite struct FileTableSortTests {
+    @Test func aDeferredBadgeTintCanBeReplacedAndReset() {
+        var row = FileRow(id: "/synthetic/kept", name: "Kept", badgeTint: .systemOrange)
+        #expect(row.badgeTint == .systemOrange)
+        row.useSecondaryBadgeTint()
+        #expect(row.badgeTint == .secondaryLabelColor)
+        row.badgeTint = .systemBlue
+        #expect(row.badgeTint == .systemBlue)
+        row.badgeTint = nil
+        #expect(row.badgeTint == nil)
+    }
+
     /// Sorting by a value, then each run of equal values by name, gives the
     /// order of one sort with the name as tie-break: pinned rows first,
     /// whatever the direction.
@@ -58,6 +69,66 @@ import Testing
 
     private func rows(_ prefix: String, count: Int = 20_000) -> [FileRow] {
         (0..<count).map { FileRow(id: "/synthetic/\(prefix)/\($0)", name: "file-\($0)", size: Int64($0)) }
+    }
+
+    @Test func anOrderPreparedBeforeMountingHasNoSelectionOrMarks() async throws {
+        let input = rows("prewarmed", count: 2_000)
+        let cache = await Task.detached {
+            FileTable.SortCache(rows: input, column: .size, ascending: false)
+        }.value
+        let (first, table) = fixture()
+        first.parent.sortCache = cache
+        first.load(input, marks: [input[0].id], selection: [input[1].id])
+        #expect(first.sortJob == nil && table.numberOfRows == input.count)
+        #expect(first.shown.first?.id == input.last?.id)
+        let (second, other) = fixture()
+        second.parent.sortCache = cache
+        second.load(input, marks: [], selection: [])
+        #expect(other.selectedRowIndexes.isEmpty && second.sortJob == nil)
+        var checked = Set<String>()
+        second.parent.onSetMarks = { ids, _ in checked = Set(ids) }
+        second.setListedMarks(true)
+        #expect(checked == Set(input.map(\.id)))
+    }
+
+    @Test func returningToATableReusesOnlyItsExactInputAndOrder() async throws {
+        let cache = FileTable.SortCache()
+        let input = rows("original", count: 1_000)
+        let (first, original) = fixture()
+        first.parent.sortCache = cache
+        first.load(input, marks: [], selection: [])
+        await first.sortJob?.value
+        #expect(original.numberOfRows == input.count)
+
+        let (second, warm) = fixture()
+        second.parent.sortCache = cache
+        second.load(input, marks: [], selection: [])
+        #expect(second.sortJob == nil && warm.numberOfRows == input.count)
+        #expect(second.shown.first?.id == input.last?.id)
+        var picked = [String]()
+        second.parent.onSetMarks = { ids, _ in picked = ids }
+        second.setListedMarks(true)
+        #expect(Set(picked) == Set(input.map(\.id)))
+
+        let (third, differentSort) = fixture()
+        third.parent.sortCache = cache
+        differentSort.sortDescriptors = [NSSortDescriptor(key: "size", ascending: true)]
+        third.load(input, marks: [], selection: [])
+        #expect(third.sortJob != nil)
+        await third.sortJob?.value
+        #expect(third.shown.first?.id == input.first?.id)
+
+        var changed = input
+        changed[0].canChoose = false
+        let (fourth, replacement) = fixture()
+        replacement.sortDescriptors = differentSort.sortDescriptors
+        fourth.parent.sortCache = cache
+        fourth.parent.onSetMarks = { ids, _ in picked = ids }
+        fourth.load(changed, marks: [], selection: [])
+        #expect(fourth.sortJob != nil)
+        await fourth.sortJob?.value
+        fourth.setListedMarks(true)
+        #expect(picked.count == input.count - 1 && !picked.contains(changed[0].id))
     }
 
     @Test func largeSortKeepsEarlierRowsUsableAndRestoresSelection() async throws {

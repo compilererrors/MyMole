@@ -1,4 +1,7 @@
 import Foundation
+import AppKit
+import SwiftUI
+import MyMoleDesign
 import Synchronization
 import Testing
 
@@ -29,6 +32,41 @@ import StorageKit
             model.scanBudget = ScanBudget(slots: 1)
             return model
         }
+    }
+
+    @Test func delayedMapIndicatorAppearsOnlyWhileTheChartIsPending() async throws {
+        let box = try Box()
+        let model = box.model()
+        let held = DispatchSemaphore(value: 0)
+        defer { held.signal() }
+        model.scanFolder = { path, progress, workers, root, subtree, skip in
+            held.wait()
+            return StorageScanner.scan(path: path, progress: progress, workers: workers, onRoot: root, onSubtree: subtree, skip: skip)
+        }
+        model.scan(path: box.home)
+        try #require(model.awaitingChart)
+        let host = NSHostingView(rootView: DeferredMapActivity(model: model))
+        host.sizingOptions = []
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 440, height: 480),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+        func rings() -> [CAGradientLayer] { loadingSweeps(in: host, type: .conic) }
+        #expect(rings().isEmpty)
+        let size = host.bounds.size
+        for _ in 0..<250 where rings().isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(rings().count == 1 && host.bounds.size == size)
+        held.signal()
+        await model.scanJob?.value
+        try #require(!model.awaitingChart)
+        // Simulate a queued placeholder that enters after the scan finished.
+        let late = NSHostingView(rootView: DeferredMapActivity(model: model))
+        late.sizingOptions = []
+        window.contentView = late
+        late.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: DSLoading.delay + .milliseconds(90))
+        #expect(loadingSweeps(in: late, type: .conic).isEmpty)
     }
 
     @Test func theFirstPublishedBytesRevealTheChartBeforeTheScanEnds() async throws {

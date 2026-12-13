@@ -2,6 +2,16 @@ import MyMoleDesign
 import StorageKit
 import SwiftUI
 
+/// Header facts describe the whole result even when a query hides rows.
+struct DeepCleanRows: Sendable {
+    var table = CandidateRows<CleanCandidate>()
+    var rows: [FileRow] { table.rows }
+    var byPath: [String: CleanCandidate] { table.byPath }
+    var runningCount = 0
+    var busyCount = 0
+    var sortCache: FileTable.SortCache?
+}
+
 /// The Deep Clean pane: caches, logs and tool downloads found by MyMole's
 /// own rules, in one table. Safe items of apps that aren't running start
 /// chosen; Review items, running apps' caches and kept items don't.
@@ -14,6 +24,10 @@ struct DeepCleanView: View {
     @State private var developerTools = DevToolsModel()
     @State private var showCloud = false
     @State private var explaining: CleanCandidate?
+    @State private var opening = true
+    // The toolbar, status strip and empty state must agree even on the
+    // layout pass before onAppear starts the automatic scan.
+    private var showsScan: Bool { model.scanning || (opening && !model.trashing && model.needsScan) }
     /// Kept between panes and launches.
     @AppStorage("deepClean.filter") private var query = ""
 
@@ -45,9 +59,13 @@ struct DeepCleanView: View {
         .actionConfirmation(
             String(localized: "Move \(fmt(model.chosenBytes)) to the Trash?"),
             isPresented: $confirming, action: .deepClean,
-            big: ConfirmationSettings.isBig(bytes: model.chosenBytes, count: model.chosenCandidates.count), message: confirmationText
+            big: confirming && ConfirmationSettings.isBig(bytes: model.chosenBytes, count: model.chosenCandidates.count),
+            message: confirming ? confirmationText : ""
         ) { model.trashChosen() }
-        .onAppear { model.scanIfNeeded() }
+        .onAppear {
+            model.scanIfNeeded()
+            opening = false
+        }
         .liveRefresh(every: .seconds(5)) { await model.refreshActivity() }
         .onChange(of: model.chosen) { _, _ in confirming = false }
         .sheet(isPresented: $showDevTools) { DevToolsSheet(model: developerTools) }
@@ -70,7 +88,7 @@ struct DeepCleanView: View {
                         help: "Docker, simulator runtimes, Android devices and virtual machines, as each tool lists them") { showDevTools = true }
         PaneTool.button("deep-clean.icloud", "iCloud Downloads…", symbol: "icloud.and.arrow.down",
                         help: "Files in iCloud Drive that are also downloaded to this Mac; removing a download keeps the file in iCloud") { showCloud = true }
-        if model.scanning {
+        if showsScan {
             PaneTool.button("deep-clean.scan", "Stop", symbol: "stop.fill", help: "Stop scanning; the last complete result stays") { model.stop() }
         } else {
             PaneTool.button("deep-clean.scan", "Rescan", symbol: "arrow.clockwise", help: "Scan again") { model.scan() }
@@ -104,13 +122,13 @@ struct DeepCleanView: View {
                     Button("Unchoose All") { model.chosen = [] }
                 }
                 .fixedSize()
-                .disabled(model.candidates.isEmpty)
+                .disabled(model.candidates.isEmpty || !model.filtered.settled)
             }
         } strip: {
-            if model.scanning {
+            if showsScan {
                 DSRunningCapsule(
                     text: model.candidates.isEmpty ? String(localized: "Scanning") : String(localized: "Scanning again"),
-                    since: model.startedAt)
+                    since: model.scanning ? model.startedAt : nil)
                 DSScanProgress(fraction: model.scanFraction)
                 if model.isStale, let ago {
                     DSCapsule("Showing results from \(ago)", symbol: "clock")
@@ -132,17 +150,17 @@ struct DeepCleanView: View {
             } else if let ago {
                 DSCapsule("Scanned \(ago)", symbol: "clock")
             }
-            if !model.scanning, model.temporaryInUse >= 100 << 20 {
+            if !showsScan, model.temporaryInUse >= 100 << 20 {
                 DSCapsule("\(fmt(model.temporaryInUse)) in temporary folders is in use", symbol: "hourglass")
                     .help(CleanRules.temporaryDays() == 0 ? "A running program is at work there. It's offered here once the program has left it alone."
                         : "Changed within the last \(CleanRules.temporaryDaysText()), or a running program is at work there. It's offered here once it has been left alone.")
             }
-            let runningCount = model.candidates.filter(model.isRunning).count
+            let runningCount = model.filtered.value.runningCount
             if runningCount > 0 {
                 DSStatusFact("\(runningCount) in use by running apps or tools", symbol: "app.badge")
                     .help("Not chosen automatically. Quit the app first for a clean result.")
             }
-            let busy = model.candidates.filter { !model.isRunning($0) && model.isJustWritten($0) }.count
+            let busy = model.filtered.value.busyCount
             if busy > 0 {
                 DSStatusFact("\(busy) recently written", symbol: "clock")
                     .help("Not chosen automatically because something may still be using them.")
@@ -150,7 +168,7 @@ struct DeepCleanView: View {
             if !model.keep.paths.isEmpty {
                 DSStatusFact("\(model.keep.paths.count) kept", symbol: "lock")
             }
-            if model.candidates.contains(where: \.incomplete) {
+            if model.hasIncomplete {
                 DSCapsule("Some folders couldn't be read; sizes are at least this", symbol: "exclamationmark.triangle.fill", tint: .orange)
                     .help(
                         "Part of a cache couldn't be read. The result isn't saved as complete; give MyMole Full Disk Access or scan again.")
@@ -204,53 +222,111 @@ struct DeepCleanView: View {
         let preview: Bool
     }
 
+    private struct RowKind: Hashable {
+        let category: CleanCategory
+        let safety: CleanSafety
+    }
+
+    private static let tableID = "deepClean.list"
+    nonisolated static let warmLimit = 10_000
+
+    /// Only prepare an existing in-memory result. This never starts a scan,
+    /// creates a hidden view, reads running apps or changes choices.
+    static func prewarm(_ model: DeepCleanModel, query: String) async {
+        guard !Task.isCancelled, !model.scanning, !model.trashing, !model.lookingInTemporary,
+              (1...warmLimit).contains(model.candidates.count), !model.filtered.working else { return }
+        let key = FilterKey(revision: model.rowsRevision, query: query, preview: false)
+        guard !model.filtered.matches(key) else { return }
+        await prepare(model, key: key, warming: true)
+        guard !Task.isCancelled, model.rowsRevision == key.revision, model.filtered.matches(key) else { return }
+        await model.filtered.value.sortCache?.warmVisibleResources()
+    }
+
+    private static func prepare(_ model: DeepCleanModel, key: FilterKey, warming: Bool) async {
+        guard !Task.isCancelled, key.revision == model.rowsRevision else { return }
+        let filtered = model.filtered
+        guard filtered.working || !filtered.matches(key) else { return }
+        let items = key.preview ? model.preview : model.candidates
+        let (keep, projects) = (model.keep, model.keptInProjects)
+        let (home, apps, tools) = (model.home, model.running, model.tools)
+        let (at, quiet) = (model.scannedAt ?? .now, model.quiet)
+        let order = FileTable.savedSort(for: tableID) ?? (column: .size, ascending: false)
+        // On first entry, sort in the same worker as the projection. For
+        // updates the coordinator needs the old rows to compute a diff.
+        let prepareOrder = warming || (filtered.value.rows.isEmpty && items.count > 32)
+        await filtered.update(count: items.count, inlineLimit: warming ? 0 : 32, key: key,
+                              priority: warming ? .utility : .userInitiated) {
+            let search = TextQuery(key.query)
+            var result = DeepCleanRows()
+            var labels: [RowKind: (title: String, consequence: String)] = [:]
+            let review = String(localized: "Review")
+            let table = CandidateRows(items, preview: key.preview) { item in
+                let running = DeepCleanModel.inUse(item, home: home, apps: apps, tools: tools)
+                let busy = at.timeIntervalSince(item.modified) < quiet
+                if !key.preview {
+                    if running { result.runningCount += 1 }
+                    else if busy { result.busyCount += 1 }
+                }
+                guard search.isEmpty || search.matches(
+                    texts: [item.name, item.path],
+                    facts: SearchQuery.facts(path: item.path, size: item.bytes, modified: item.modified, isFolder: nil)
+                ) else { return nil }
+                let kind = RowKind(category: item.category, safety: item.safety)
+                let text = labels[kind] ?? (title: item.category.title, consequence: item.consequence)
+                if labels[kind] == nil { labels[kind] = text }
+                return Self.row(item, keep: keep, projects: projects, running: running, justWritten: busy,
+                                title: text.title, consequence: text.consequence, review: review)
+            }
+            result.table = table
+            if !key.preview, !table.rows.isEmpty, table.rows.count <= warmLimit {
+                result.sortCache = prepareOrder
+                    ? FileTable.SortCache(rows: table.rows, column: order.column, ascending: order.ascending)
+                    : FileTable.SortCache()
+            }
+            return result
+        }
+    }
+
     private var table: some View {
         let key = FilterKey(revision: model.rowsRevision, query: query, preview: showsPreview)
         let filtered = model.filtered
+        let ready = filtered.matches(key)
         return FileTable(
             rows: filtered.value.rows,
             columns: [.name, .size, .modified, .kind, .location],
             titles: [.kind: String(localized: "Category")],
-            autosave: "deepClean.list",
+            autosave: Self.tableID,
+            sortCache: filtered.value.sortCache,
             selection: $model.selection,
             // Found so far isn't offered for choosing: the list is complete first.
             marks: showsPreview ? nil : model.chosen,
-            onToggleMark: { model.toggle($0) },
-            onOpen: { FileActions.reveal($0) },
-            onMark: showsPreview ? nil : { model.choose($0) },
+            onToggleMark: { id in
+                guard filtered.matches(key), filtered.value.byPath[id] != nil else { return }
+                model.toggle(id)
+            },
+            onOpen: { if filtered.matches(key) { FileActions.reveal($0) } },
+            onMark: showsPreview ? nil : { ids in
+                guard filtered.matches(key) else { return }
+                model.choose(ids.filter { filtered.value.byPath[$0] != nil })
+            },
             onSetMarks: { paths, checked in
-                guard !model.trashing else { return }
+                guard !model.trashing, filtered.matches(key) else { return }
                 if checked { model.choose(paths) } else { model.chosen.subtract(paths) }
             },
-            bulkChoicesEnabled: !showsPreview && !model.trashing && filtered.matches(key),
-            menu: { ids in menu(ids.compactMap { filtered.value.byPath[$0] }) })
-        .task(id: key) {
-            guard key.revision == model.rowsRevision else { return }
-            let items = listed
-            let (keep, projects) = (model.keep, model.keptInProjects)
-            let (home, apps, tools) = (model.home, model.running, model.tools)
-            let (at, quiet) = (model.scannedAt ?? .now, model.quiet)
-            await filtered.update(count: items.count, inlineLimit: 32, key: key) {
-                let search = TextQuery(key.query)
-                return CandidateRows(items, preview: key.preview) { item in
-                    guard search.isEmpty || search.matches(
-                        texts: [item.name, item.path],
-                        facts: SearchQuery.facts(path: item.path, size: item.bytes, modified: item.modified, isFolder: nil)
-                    ) else { return nil }
-                    return Self.row(item, keep: keep, projects: projects,
-                                    running: DeepCleanModel.inUse(item, home: home, apps: apps, tools: tools),
-                                    justWritten: at.timeIntervalSince(item.modified) < quiet)
-                }
-            }
-        }
+            bulkChoicesEnabled: !showsPreview && !model.trashing && ready,
+            menu: { ids in
+                guard filtered.matches(key) else { return [] }
+                return menu(ids.compactMap { filtered.value.byPath[$0] })
+            })
+        .disabled(!filtered.settled)
+        .task(id: key) { await Self.prepare(model, key: key, warming: false) }
         .dsEmptyOverlay(showing: filtered.value.rows.isEmpty) {
-            if !listed.isEmpty {
-                if filtered.matches(key) { ContentUnavailableView.search(text: query) }
-                else { DSLoading("Preparing the list…") }
+            if !listed.isEmpty && ready {
+                ContentUnavailableView.search(text: query)
+            } else if showsScan || !listed.isEmpty {
+                DSLoading(showsScan ? String(localized: "Looking through caches and logs…") : String(localized: "Preparing the list…"))
             } else {
-                if model.scanning {
-                    DSLoading("Looking through caches and logs…")
-                } else if model.scannedAt != nil, !model.unreadablePlaces.isEmpty {
+                if model.scannedAt != nil, !model.unreadablePlaces.isEmpty {
                     DSIncompleteEmpty(what: String(localized: "Caches or Logs"), unreadable: model.unreadablePlaces) { model.scan() }
                 } else if model.scannedAt != nil {
                     ContentUnavailableView(
@@ -259,6 +335,7 @@ struct DeepCleanView: View {
                 } else {
                     CenterCard(symbol: "sparkles", title: "Deep Clean", subtitle: "Finds caches, logs and tool downloads that apps rebuild by themselves.") {
                         Button("Start Scan") { model.scan() }.primaryAction()
+                            .accessibilityIdentifier("deep-clean.start")
                     }
                 }
             }
@@ -266,22 +343,23 @@ struct DeepCleanView: View {
     }
 
     nonisolated private static func row(_ c: CleanCandidate, keep: CleanKeepList, projects: CleanKeepList,
-                                        running: Bool, justWritten: Bool) -> FileRow {
+                                        running: Bool, justWritten: Bool, title: String, consequence: String, review: String) -> FileRow {
+        let path = c.path as NSString
         var r = FileRow(
-            id: c.path, name: c.name, size: c.bytes, modified: c.modified > .distantPast ? c.modified : nil,
-            kind: c.category.title, location: (c.path as NSString).deletingLastPathComponent, symbol: c.category.symbol,
-            subtitle: c.consequence,
+            id: c.path, name: c.title ?? path.lastPathComponent, size: c.bytes, modified: c.modified > .distantPast ? c.modified : nil,
+            kind: title, location: path.deletingLastPathComponent, symbol: c.category.symbol,
+            subtitle: consequence,
             tint: c.safety == .safe ? .systemGreen : .systemOrange)
         if keep.protects(c.path) {
             r.badge = String(localized: "Kept")
             r.badgeHelp = String(localized: "On your keep list; never cleaned")
-            r.badgeTint = .secondaryLabelColor
+            r.useSecondaryBadgeTint()
             r.canChoose = false
             r.choiceHelp = r.badgeHelp
         } else if projects.protects(c.path) {
             r.badge = String(localized: "Kept")
             r.badgeHelp = String(localized: "Kept in Projects, or holds something that is; never cleaned from here")
-            r.badgeTint = .secondaryLabelColor
+            r.useSecondaryBadgeTint()
             r.canChoose = false
             r.choiceHelp = r.badgeHelp
         } else if running {
@@ -296,7 +374,7 @@ struct DeepCleanView: View {
             )
             r.badgeTint = .systemOrange
         } else if c.safety == .review {
-            r.badge = String(localized: "Review")
+            r.badge = review
             r.badgeHelp = c.reason
             r.badgeTint = .systemOrange
         }
@@ -333,7 +411,7 @@ struct DeepCleanView: View {
             VStack(alignment: .leading, spacing: DS.Space.xxs) {
                 HStack(spacing: DS.Space.sm) {
                     DSText(String(localized: "\(model.chosen.count.formatted()) chosen · \(fmt(model.chosenBytes))")
-                        + DSFilterField.hiddenNote(chosen: model.chosen, shown: model.filtered.value.byPath.keys), .lead)
+                        + (model.filtered.settled ? DSFilterField.hiddenNote(chosen: model.chosen, shown: model.filtered.value.byPath.keys) : ""), .lead)
                         .keepWhole()
                     Button(DS.clearChoice) { model.chosen = [] }
                         .accessibilityLabel("Clear the choice")
@@ -346,7 +424,7 @@ struct DeepCleanView: View {
         } trailing: {
             Button("Move to Trash…") { confirming = true }
                 .primaryAction()
-                .disabled(model.trashBlocker != nil || model.keepError != nil)
+                .disabled(!model.filtered.settled || model.trashBlocker != nil || model.keepError != nil)
                 .help(model.keepError != nil ? String(localized: "The keep list couldn't be read") : model.trashBlocker ?? "")
         }
     }
@@ -378,7 +456,7 @@ extension PaneDescriptor {
         scanState: { app in
             let model = app.deepClean
             return resultState(running: model.scanning, scannedAt: model.scannedAt,
-                               partial: !model.unreadablePlaces.isEmpty || model.candidates.contains(where: \.incomplete))
+                               partial: !model.unreadablePlaces.isEmpty || model.hasIncomplete)
         },
         found: { $0.deepClean.totalBytes }, notificationOrder: 1, menuBarOrder: 0,
         dashboardFinds: { app in

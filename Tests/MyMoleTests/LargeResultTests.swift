@@ -167,6 +167,10 @@ import Testing
         }
         let table = try SpillTable(writing: rows, in: box.root.appending(path: "spill"))
         let order: [UInt32] = [512, 3, 1040]
+        let pending = model.chooseSpilled(table, order: order, paths: nil, replacing: nil) { true }
+        model.unmark([rows[3].path])
+        await pending.value
+        #expect(model.markedPaths.isEmpty)
         let previous = model.chooseSpilled(table, order: order, paths: nil, replacing: nil) { true }
         let other = Marked(path: "/synthetic/other", name: "other", size: 42, isFolder: false)
         model.mark([other])

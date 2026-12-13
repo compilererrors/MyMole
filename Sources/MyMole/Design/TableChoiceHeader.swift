@@ -7,9 +7,20 @@ package struct ListedChoices: Sendable {
     package let clearable: Set<String>
 
     package nonisolated init(_ rows: [FileRow]) {
-        let editable = rows.filter(\.isChoiceEditable)
-        checkable = Set(editable.filter { ($0.bulkCheckable ?? ($0.size != nil)) && !$0.reviewBeforeChoosing }.map(\.id))
-        clearable = Set(editable.map(\.id))
+        // Most tables allow the same rows to be checked and cleared. Share
+        // their set until the first exception, without copying full FileRows.
+        var editable = Set<String>()
+        var allowed: Set<String>?
+        for row in rows where row.isChoiceEditable {
+            if (row.bulkCheckable ?? (row.size != nil)) && !row.reviewBeforeChoosing {
+                allowed?.insert(row.id)
+            } else if allowed == nil {
+                allowed = editable
+            }
+            editable.insert(row.id)
+        }
+        checkable = allowed ?? editable
+        clearable = editable
     }
 
     package nonisolated func state(_ marks: Set<String>) -> State {

@@ -36,7 +36,7 @@ struct AppPresentation: Sendable {
                 location: (app.path as NSString).deletingLastPathComponent, symbol: "macwindow")
             if app.isProtected {
                 row.badge = String(localized: "Part of macOS")
-                row.badgeTint = .secondaryLabelColor
+                row.useSecondaryBadgeTint()
             } else if ownPath == app.path {
                 row.badge = String(localized: "This app")
                 row.badgeHelp = String(localized: "Review this copy and its data before it goes to the Trash.")

@@ -51,3 +51,31 @@ enum PerformanceDefaults {
         defaults.set(version, forKey: versionKey)
     }
 }
+
+/// The four live preferences are the source of truth. Only the return
+/// values need separate storage while the Maximum preset is active.
+struct PerformancePreset: Codable, Equatable {
+    static let returnKey = "performance.beforeMaximum"
+    static let preparationKey = "performance.prepareDeepClean"
+    static let maximum = Self(scan: PerformanceLevel.full.rawValue, results: ResultSize.maximum.rawValue,
+                              responsiveness: Responsiveness.maximum.rawValue, prepare: true)
+    static let balanced = Self(scan: PerformanceLevel.balanced.rawValue, results: ResultSize.balanced.rawValue,
+                               responsiveness: Responsiveness.balanced.rawValue, prepare: false)
+
+    let scan: Int
+    let results: Int
+    let responsiveness: Int
+    let prepare: Bool
+
+    static func restore(_ data: Data?) -> Self {
+        guard let data, let value = try? JSONDecoder().decode(Self.self, from: data),
+              PerformanceLevel(rawValue: value.scan) != nil, ResultSize(rawValue: value.results) != nil,
+              Responsiveness(rawValue: value.responsiveness) != nil, value != maximum else { return balanced }
+        return value
+    }
+
+    var hasUnlimitedLevel: Bool {
+        scan == PerformanceLevel.hyperspeed.rawValue || results == ResultSize.hyperspeed.rawValue ||
+            responsiveness == Responsiveness.hyperspeed.rawValue
+    }
+}

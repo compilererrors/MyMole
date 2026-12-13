@@ -31,6 +31,19 @@ import Testing
         #expect(hidden.table.rows.isEmpty && hidden.table.byPath.isEmpty)
     }
 
+    @Test func visibleChangesExplainBothSizesAndRetainCustomHelp() throws {
+        for (old, new) in [(0, 100), (100, 0), (100, 250), (250, 100)] {
+            let from = Int64(old), to = Int64(new)
+            let changes = StorageModel.comparison(scan(900, docs: from), scan(1_000, docs: to, day: 1)).changes
+            let result = ChangesView.listed(changes, root: "/", filter: .all, showFiles: true)
+            var row = try #require(result.table.rows.first)
+            #expect(row.changeHelp == "\(ByteSize.format(from * mib)) → \(ByteSize.format(to * mib))")
+            #expect(row.id == "/Documents" && row.location == "/")
+            row.changeHelp = "Custom"
+            #expect(row.changeHelp == "Custom")
+        }
+    }
+
     @Test func anIncompleteScanLeavesTheTotalUnknown() {
         // Complete 900 MiB, then a partial 500 MiB: not a 400 MiB drop.
         let shrink = StorageModel.comparison(scan(900, docs: 400), scan(500, docs: 100, incomplete: true, day: 1))

@@ -8,6 +8,9 @@ final class DiskAccessMonitor {
     private(set) var state: FullDiskAccess.State = .unknown
     private(set) var hasResult = false
     private(set) var checking = false
+    /// A first probe in a new scope is not a refusal. Later polls retain
+    /// the current answer while the worker is in flight.
+    var awaitingFirstResult: Bool { !hasResult && checking }
     @ObservationIgnored var didChange: (() -> Void)?
     @ObservationIgnored private(set) var job: Task<Void, Never>?
     private let probe: @Sendable () -> FullDiskAccess.State

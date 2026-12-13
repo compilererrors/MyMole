@@ -13,6 +13,7 @@ struct UninstallView: View {
     @FocusState private var focusedApp: String?
     /// Tiles per row, not the grid's width: a width kept here changed on
     /// every frame of a resize and evaluated the pane again.
+    @State private var opening = true
     @State private var gridColumns = 5
     @Environment(\.palette) private var palette
     @Bindable var model: AppsModel
@@ -97,7 +98,7 @@ struct UninstallView: View {
 
     private func header(_ filtered: [AppBundle]) -> some View {
         DSPaneHeader {
-            if model.apps.isEmpty && model.loading {
+            if model.apps.isEmpty && (opening || model.loading) {
                 DSMetric("—", "apps · finding the first results…")
             } else if projected.value.measuring {
                 DSMetric(filtered.count.formatted(), "\(filtered.count) apps · measuring sizes…")
@@ -202,7 +203,7 @@ struct UninstallView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .dsEmptyOverlay(showing: filtered.isEmpty || (asList && projected.value.rows.isEmpty)) {
-                if model.apps.isEmpty && model.loading {
+                if model.apps.isEmpty && (opening || model.loading) {
                     DSLoading("Finding your apps…")
                 } else if !projected.matches(filterKey) {
                     DSLoading("Preparing the list…")
@@ -257,7 +258,8 @@ struct UninstallView: View {
                 DSUndoToast(text: n.text, canUndo: model.canUndo(n), undo: { model.undoLatest(target: n.undoTarget) }, dismiss: { model.dismissNotice() })
             }
         }
-        .onAppear { pins.refresh(); model.loadIfNeeded() }
+        .environment(\.dsPageWidth, asList ? .full : .readable)
+        .onAppear { pins.refresh(); model.loadIfNeeded(); opening = false }
         .task(id: filterKey) {
             let key = filterKey
             let apps = model.apps
@@ -394,9 +396,8 @@ struct UninstallView: View {
                     click(item)
                     return .handled
                 }
-                .padding(.horizontal, DS.Space.page)
+                .dsPageColumn()
                 .padding(.vertical, DS.Space.lg)
-                .frame(maxWidth: .infinity)
             }
         }
     }
@@ -1095,7 +1096,7 @@ struct UninstallSheet: View {
         var r = row
         if kept.contains(row.id) {
             r.badge = String(localized: "Kept")
-            r.badgeTint = .secondaryLabelColor
+            r.useSecondaryBadgeTint()
             r.canChoose = false
             r.badgeHelp = String(localized: "On one of your keep lists, or holds something that is; it stays")
             r.choiceHelp = r.badgeHelp

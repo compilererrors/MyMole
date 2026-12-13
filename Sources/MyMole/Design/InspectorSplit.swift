@@ -80,8 +80,13 @@ package final class InspectorSplitController: NSViewController, NSSplitViewDeleg
         splitView.delegate = self
         // The split owns its frames. SwiftUI intrinsic sizing
         // would otherwise remeasure both entire panes during every drag.
-        content.sizingOptions = []
-        inspector.sizingOptions = []
+        // The parent has already inset both panes below the native toolbar.
+        // Neither embedded host owns window chrome or needs another sizing pass.
+        for host in [content, inspector] {
+            host.sizingOptions = []
+            host.sceneBridgingOptions = []
+            host.safeAreaRegions = []
+        }
         addChild(content)
         addChild(inspector)
         splitView.addSubview(content.view)

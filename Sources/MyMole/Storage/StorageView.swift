@@ -13,8 +13,10 @@ struct StorageView: View {
     var limited = false
     /// Opens another pane, where a place in System Data can be cleaned.
     var open: (Pane) -> Void = { _ in }
-    @State private var places = PlacesModel()
-    @State private var fileFilters = LargeFilesView.Filters()
+    @State var places = PlacesModel()
+    @State private var opening = true
+    // Keep the first layout in sync with the scan started by onAppear.
+    private var startingMap: Bool { opening && model.root == nil && !model.trashing }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -29,7 +31,7 @@ struct StorageView: View {
             Group {
                 switch model.tab {
                 case .browse: browse
-                case .largeFiles: LargeFilesView(model: model, filters: $fileFilters)
+                case .largeFiles: LargeFilesView(model: model, filters: $model.largeFileFilters)
                 case .changes: ChangesView(model: model)
                 case .skipped: SkippedView(model: model)
                 }
@@ -55,8 +57,8 @@ struct StorageView: View {
             if model.root == nil && !model.scanning {
                 model.scan(path: model.mapsOnOpen)
             }
+            opening = false
         }
-        .onChange(of: model.rootPath) { fileFilters = .init() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didMountNotification)) { _ in places.refresh() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didUnmountNotification)) { _ in places.refresh() }
     }
@@ -66,7 +68,7 @@ struct StorageView: View {
             return String(localized: "Saved scan \(opened.file), made \(opened.date.formatted(date: .abbreviated, time: .shortened)) · only to look at")
         }
         if model.exportingReport { return String(localized: "Saving the report…") }
-        if model.scanning {
+        if model.scanning || startingMap {
             return String(localized: "Scanning… \(model.liveFiles) files · \(ByteCountFormatter.string(fromByteCount: model.liveBytes, countStyle: .file))")
         }
         guard let r = model.root else { return String(localized: "Where your space went") }
@@ -106,7 +108,7 @@ struct StorageView: View {
                                 help: "Color by file kind instead of by folder", isOn: $model.colorByKind)
             }
         }
-        if model.scanning {
+        if model.scanning || startingMap {
             PaneTool.button("disk-map.stop", "Stop Scan", symbol: "stop.fill", help: "Stop scanning") { model.cancelScan() }
         } else {
             PaneTool.menu("disk-map.refresh", "\(model.refreshTitle)", symbol: "arrow.clockwise",
@@ -130,7 +132,7 @@ struct StorageView: View {
     /// wide as the pane. Neither ever runs past the window, whatever its size.
     private var browse: some View {
         Group {
-            if model.root == nil && !model.scanning {
+            if model.root == nil && !model.scanning && !startingMap {
                 ContentUnavailableView {
                     Label("No Mapped Contents", systemImage: "internaldrive")
                 } actions: {
@@ -138,7 +140,7 @@ struct StorageView: View {
                         .disabled(model.trashing)
                 }
             } else if chartHidden && model.root == nil {
-                DiskMapLoading(files: model.liveFiles)
+                DeferredMapActivity(model: model)
             } else if chartHidden {
                 InspectorList(model: model)
             } else {
@@ -148,16 +150,14 @@ struct StorageView: View {
     }
 
     private var chart: some View {
-        let waiting = model.awaitingChart
+        let waiting = startingMap || model.awaitingChart
         return ZStack {
             if waiting {
-                DiskMapLoading(files: model.liveFiles)
-                    .transition(.opacity)
+                DeferredMapActivity(model: model)
             } else {
-                mappedChart.transition(.opacity)
+                mappedChart
             }
         }
-        .animation(reduceMotion ? nil : Motion.content, value: waiting)
     }
 
     private var mappedChart: some View {
@@ -214,6 +214,27 @@ struct StorageView: View {
     }
 }
 
+/// Keep the same split while the first bytes arrive. A quick scan never
+/// builds the rings or fades the new map in from a blank background.
+struct DeferredMapActivity: View {
+    let model: StorageModel
+    @State private var visible = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Color.clear.overlay {
+            if visible { DiskMapLoading(files: model.liveFiles).transition(.opacity) }
+        }
+        .allowsHitTesting(false)
+        .task {
+            guard !visible else { return }
+            do { try await Task.sleep(for: DSLoading.delay) } catch { return }
+            guard !Task.isCancelled, model.awaitingChart else { return }
+            withAnimation(reduceMotion ? nil : Motion.content) { visible = true }
+        }
+    }
+}
+
 /// Fixed bounds keep the sweep steady as the file count changes. There
 /// is no estimated percentage until the disk has actually been measured.
 struct DiskMapLoading: View {
@@ -236,6 +257,8 @@ struct DiskMapLoading: View {
                         .font(.headline)
                     Text("\(files) files so far")
                         .font(.callout.monospacedDigit())
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                         .foregroundStyle(.secondary)
                 }
                 .multilineTextAlignment(.center)

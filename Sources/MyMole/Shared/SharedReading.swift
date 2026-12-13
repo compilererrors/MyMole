@@ -25,15 +25,29 @@ final class SharedReading<Value: Sendable> {
             let age = now().timeIntervalSince(last.at)
             if age >= 0, age < maxAge { return last.value }
         }
-        let read = read
-        let job = Task(priority: .utility) { [self] in
+        return await start().value
+    }
+
+    /// Begin the first sample during synchronous window construction.
+    /// The first visible consumer joins it through the normal freshness check.
+    func prepareFirstReading() {
+        guard last == nil, running == nil else { return }
+        _ = start()
+    }
+
+    private func start() -> Task<Value, Never> {
+        let job = Task.detached(priority: .utility) { [self, read] in
             let value = await ScanBudget.onOwnThread(read)
-            last = (value, now())
-            count += 1
-            running = nil
+            await finish(value)
             return value
         }
         running = job
-        return await job.value
+        return job
+    }
+
+    private func finish(_ value: Value) {
+        last = (value, now())
+        count += 1
+        running = nil
     }
 }
