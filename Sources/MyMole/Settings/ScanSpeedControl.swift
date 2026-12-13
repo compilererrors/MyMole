@@ -69,7 +69,7 @@ struct MaximumPerformanceControl: View {
 
     var body: some View {
         DSFormRow(nil, checkbox: true) {
-            Toggle("Maximum performance", isOn: Binding(get: { current == .maximum }, set: setMaximum))
+            Toggle("Maximum performance", isOn: Binding(get: { current == .maximum }, set: { setMaximum($0) }))
                 .accessibilityIdentifier("settings.maximum-performance")
         } help: {
             Text("Sets all three controls to Maximum and prepares Deep Clean. Turn off to restore your choices, or use Balanced the first time.")
