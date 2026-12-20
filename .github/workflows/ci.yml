@@ -6,7 +6,7 @@ on:
   pull_request:
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}-${{ github.actor_id }}-${{ github.triggering_actor }}
   cancel-in-progress: true
 
 # CI has read access only.
@@ -21,6 +21,7 @@ defaults:
 
 jobs:
   build:
+    if: github.actor_id == github.repository_owner_id && github.triggering_actor == github.repository_owner
     # The package targets macOS 26 with Swift 6.2 tools.
     runs-on: macos-26
     timeout-minutes: 30
@@ -102,6 +103,7 @@ jobs:
           scripts/check-no-strings.sh "$bin/MyMole" 'MYMOLE_SMOKE_|MYMOLE_E2E_|mymole-synthetic-run|Refusing to launch without a verified synthetic home'
 
   ui-performance:
+    if: github.actor_id == github.repository_owner_id && github.triggering_actor == github.repository_owner
     # Each edition is built and run on a runner of its own, every scenario
     # in each, so both fit in the time.
     strategy:
@@ -126,6 +128,7 @@ jobs:
           if [ "$EDITION" = appstore ]; then scripts/test-ui-benchmarks.sh --appstore; else scripts/test-ui-benchmarks.sh; fi
 
   thread-sanitizer:
+    if: github.actor_id == github.repository_owner_id && github.triggering_actor == github.repository_owner
     # Shared state across threads in one process: the cleanup log's queue
     # and lock, staging, the sampler, per-move checks, the privileged
     # client's one job at a time and the model jobs that must not run
