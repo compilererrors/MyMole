@@ -20,19 +20,15 @@ system readings.
 
 ## Install with Homebrew
 
-On Apple silicon, install the GitHub edition with Homebrew:
+On Apple silicon, run this command in Terminal to install the GitHub edition.
 
 ```sh
-brew tap compilererrors/mymole https://github.com/compilererrors/MyMole.git
-brew install --cask compilererrors/mymole/mymole
+brew install --cask compilererrors/tap/mymole
 ```
 
-To get a newer build through Homebrew, run:
+If Homebrew asks for confirmation, check that it names `compilererrors/tap/mymole` before you approve.
 
-```sh
-brew update
-brew upgrade --cask compilererrors/mymole/mymole
-```
+To update this installation, run `brew update` followed by `brew upgrade --cask compilererrors/tap/mymole`. If you installed from the original app tap, use `brew upgrade --cask compilererrors/mymole/mymole` instead.
 
 ## Dashboard and Smart Scan
 
