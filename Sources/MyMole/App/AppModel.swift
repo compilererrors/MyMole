@@ -13,6 +13,8 @@ import SystemKit
 @Observable
 final class AppModel {
     var settingsQuery = ""
+    /// The tab Settings shows while nothing is searched for.
+    var settingsGroup = SettingsGroup.general
     private(set) var leaving = false
     @ObservationIgnored private let selfRemovalAccess = AppBundleAccess()
     @ObservationIgnored lazy var selfRemoval = SelfRemovalModel(apps: apps) { [weak self] in

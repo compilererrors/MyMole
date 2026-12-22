@@ -213,7 +213,10 @@ final class MainToolbar: NSObject, NSToolbarDelegate, NSMenuDelegate {
         setTitleWidth(full)
         guard full > Self.compactTitleWidth else { return }
         window.layoutIfNeeded()
-        if let visible = toolbar.visibleItems, visible.count < items.count {
+        // Only the pane's tools count: AppKit never lists a space or the
+        // sidebar's separator as visible, whatever room there is.
+        if let visible = toolbar.visibleItems.map({ Set($0.map(\.itemIdentifier)) }),
+           items.contains(where: { $0.rawValue.hasPrefix("tool.") && !visible.contains($0) }) {
             setTitleWidth(Self.compactTitleWidth)
         }
     }
@@ -330,6 +333,21 @@ final class MainToolbar: NSObject, NSToolbarDelegate, NSMenuDelegate {
         symbol.isEmpty ? nil : NSImage(systemSymbolName: symbol, accessibilityDescription: title)
     }
 
+    /// Setting an index of -1 leaves the last segment looking chosen; a
+    /// choice with no value, such as Settings' tabs during a search, turns
+    /// it off by itself.
+    private static func select(_ index: Int, in group: NSToolbarItemGroup) {
+        if group.subitems.indices.contains(index) {
+            group.selectedIndex = index
+        } else {
+            // A group that selects one never lets its last segment go.
+            let mode = group.selectionMode
+            group.selectionMode = .selectAny
+            for i in group.subitems.indices where group.isSelected(at: i) { group.setSelected(false, at: i) }
+            group.selectionMode = mode
+        }
+    }
+
     private func update(_ id: NSToolbarItem.Identifier, with tool: PaneTool) {
         guard let item = items[id] else { return }
         var state = 0, titles: [String] = []
@@ -342,8 +360,8 @@ final class MainToolbar: NSObject, NSToolbarDelegate, NSMenuDelegate {
         // AppKit can reset selection while inserting an item or adapting
         // the toolbar. Compare the actual control as well as our last render.
         if shown[id] == now {
-            if let group = item as? NSToolbarItemGroup, tool.isChoice, group.selectedIndex != state {
-                group.selectedIndex = state
+            if let group = item as? NSToolbarItemGroup, tool.isChoice, (titles.indices.contains(state) ? group.selectedIndex != state : titles.indices.contains { group.isSelected(at: $0) }) {
+                Self.select(state, in: group)
             }
             return
         }
@@ -374,7 +392,7 @@ final class MainToolbar: NSObject, NSToolbarDelegate, NSMenuDelegate {
                     }
                     return
                 }
-                group.selectedIndex = selected
+                Self.select(selected, in: group)
                 if t.indices.contains(selected) { group.toolTip = "\(tool.help) · \(t[selected])" }
             default: break
             }

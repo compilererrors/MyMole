@@ -25,8 +25,6 @@ struct DiskEntry: Identifiable, Sendable {
 /// ⇧-arrows or ⌘A, and act on the selection from the context menu. Selected
 /// folders light up in the chart; hover a row and its segment does too.
 struct InspectorList: View {
-    /// The narrowest a choose button gets: room for "Reading Contents…".
-    static let choiceMinimum: CGFloat = 170
     @Environment(\.palette) private var palette
     @AppStorage("diskMap.folderView") private var folderView = DiskFolderView.tree
     @AppStorage(UnusedChoice.daysKey) private var unusedDays = UnusedChoice.daysStandard
@@ -206,9 +204,12 @@ struct InspectorList: View {
                     DSFilterChip(title: String(localized: "Modified: \(model.browseFilter.date.summary)")) { model.browseFilter.date = DateFilter() }
                 }
             }
-            Label(searchingWholeScan ? String(localized: "Results from the entire scan") : String(localized: "Results in this folder"),
-                  systemImage: searchingWholeScan ? "internaldrive" : "folder")
-                .font(.caption).foregroundStyle(.secondary)
+            // Where results come from matters only while something narrows them.
+            if model.browseFilter.isActive || searchingWholeScan {
+                Label(searchingWholeScan ? String(localized: "Results from the entire scan") : String(localized: "Results in this folder"),
+                      systemImage: searchingWholeScan ? "internaldrive" : "folder")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             if folderView == .tree, model.browseFilter.isActive || searchingWholeScan {
                 DSText("Filtered results use a list. Clear the filters and choose This Folder to return to the tree.", .metadata)
             }
@@ -437,39 +438,37 @@ struct InspectorList: View {
                     }
                 }
             }
-            // Equal widths in an even grid, two or four to a row, rather than
-            // a ragged wrap that leaves one button alone on a line.
-            DSTiles(minimum: Self.choiceMinimum, spacing: DS.Space.sm) {
-                Button {
-                    Task { await model.chooseAllContents() }
-                } label: {
-                    Text(model.choosingContents ? "Reading Contents…" : "Choose All Contents").frame(maxWidth: .infinity)
+            // Choosing ticks rows for the Trash; selecting (⌘A, ⇧-click) only
+            // highlights them. Choose Selected is there only while rows are.
+            DSFlow(spacing: DS.Space.sm) {
+                if !selected.isEmpty {
+                    Button("Choose \(selected.count) Selected") {
+                        // ⌘⌫ in the filter field deletes the text, as everywhere else.
+                        if MyMoleApp.sendToTextField(#selector(NSResponder.deleteToBeginningOfLine(_:))) { return }
+                        model.mark(selected.filter { !$0.pending }.map(\.marked))
+                    }
+                    .keyboardShortcut(.delete, modifiers: .command)
+                    .disabled(model.opened != nil || selected.allSatisfy(\.pending))
+                    .help("Tick the highlighted rows for the Trash (⌘⌫). Select rows with a click, ⇧ or ⌘, or ⌘A for all.")
+                    .fixedSize()
                 }
-                .disabled(model.opened != nil || model.choosingContents || model.trashing)
-                .help("Choose every direct item in this folder, including hidden and smaller files. Filters don't limit this choice. The folder itself stays; nothing moves until you review and confirm.")
-                // Choosing ticks rows for the Trash; selecting (⌘A, ⇧-click) only highlights them.
-                Button { model.mark(rows.filter { !$0.pending }.map(\.marked)) } label: {
-                    Text("Check All Listed").frame(maxWidth: .infinity)
-                }
-                    .disabled(model.opened != nil || (allChosen ?? rows.allSatisfy { $0.pending || model.isMarked($0.path) }))
-                    .help("Tick every item listed here for the Trash. Nothing moves until you review and confirm.")
                 let days = UnusedChoice.days(saved: unusedDays)
-                Button { Task { await model.chooseUnused(rows, days: days) } } label: {
-                    Text("Choose Unused").frame(maxWidth: .infinity)
-                }
+                Button("Choose Unused") { Task { await model.chooseUnused(rows, days: days) } }
                     .disabled(model.opened != nil || model.choosingUnused || model.trashing || rows.allSatisfy(\.pending))
                     .help(UnusedChoice.help(days: days))
                     .accessibilityIdentifier("disk.choose-unused")
-                Button {
-                    // ⌘⌫ in the filter field deletes the text, as everywhere else.
-                    if MyMoleApp.sendToTextField(#selector(NSResponder.deleteToBeginningOfLine(_:))) { return }
-                    model.mark(selected.filter { !$0.pending }.map(\.marked))
-                } label: {
-                    Text(selected.isEmpty ? "Choose Selected" : "Choose \(selected.count) Selected").frame(maxWidth: .infinity)
+                    .fixedSize()
+                Menu(model.choosingContents ? "Reading Contents…" : "Choose Items…") {
+                    Button("Choose All Contents") { Task { await model.chooseAllContents() } }
+                        .disabled(model.choosingContents || model.trashing)
+                        .help("Choose every direct item in this folder, including hidden and smaller files. Filters don't limit this choice. The folder itself stays; nothing moves until you review and confirm.")
+                    Button("Check All Listed") { model.mark(rows.filter { !$0.pending }.map(\.marked)) }
+                        .disabled(allChosen ?? rows.allSatisfy { $0.pending || model.isMarked($0.path) })
+                        .help("Tick every item listed here for the Trash. Nothing moves until you review and confirm.")
                 }
-                .keyboardShortcut(.delete, modifiers: .command)
-                .disabled(model.opened != nil || selected.allSatisfy(\.pending))
-                .help("Tick the highlighted rows for the Trash (⌘⌫). Select rows with a click, ⇧ or ⌘, or ⌘A for all.")
+                .disabled(model.opened != nil)
+                .accessibilityIdentifier("disk.choose-items")
+                .fixedSize()
             }
         }
         .compactControls()

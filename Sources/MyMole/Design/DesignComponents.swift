@@ -133,7 +133,7 @@ package enum DS {
         package static let splitHandle: CGFloat = 7
         /// Widest a page's content gets; wider windows centre it.
         package static let pageMaxWidth: CGFloat = 1200
-        package static let reviewWidth: CGFloat = 720
+        package static let reviewWidth: CGFloat = 820
         /// Long reviews scroll their body and keep the action footer reachable.
         package static let reviewBodyMaxHeight: CGFloat = 640
         /// The status strip under a pane header: fixed, so nothing jumps.

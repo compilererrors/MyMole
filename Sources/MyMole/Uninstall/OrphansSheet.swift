@@ -43,6 +43,11 @@ struct OrphansSheet: View {
         }
     }
 
+    /// A finished search that found nothing: no list to filter, count or move.
+    private var foundNothing: Bool {
+        model.items.isEmpty && !model.loading && !model.trashing && (model.loadedAt != nil || model.stopped)
+    }
+
     var body: some View {
         DSDialog(
             "Left by Removed Apps",
@@ -61,30 +66,34 @@ struct OrphansSheet: View {
                     "\(model.unreadable.count) folders in your Library couldn't be read, so what's in them isn't listed: \(model.unreadable.map { ($0 as NSString).abbreviatingWithTildeInPath }.joined(separator: ", "))."
                 )
             }
-            VStack(alignment: .leading, spacing: DS.Space.sm) {
-                HStack(spacing: DS.Space.sm) {
-                    DSFilterField(String(localized: "App ID, name or folder"), text: $query).frame(minWidth: 160, maxWidth: .infinity)
-                    DSFilterButton("Filter leftover files", detail: "Narrow the leftovers listed below by category. This does not run another search or change your removal choices.",
-                                   count: (query.isEmpty ? 0 : 1) + (kind == -1 ? 0 : 1), clear: { query = ""; kind = -1 }) {
-                        DSControlField("Leftover category") {
-                            Picker("Leftover category", selection: $kind) {
-                                Text("All Categories").tag(-1)
-                                Text("Caches and logs").tag(Leftover.Kind.rebuildable.rawValue)
-                                Text("App components").tag(Leftover.Kind.appPart.rawValue)
-                                Text("Settings").tag(Leftover.Kind.settings.rawValue)
-                                Text("App data").tag(Leftover.Kind.data.rawValue)
-                            }.labelsHidden().frame(maxWidth: .infinity, alignment: .leading)
+            if !foundNothing {
+                VStack(alignment: .leading, spacing: DS.Space.sm) {
+                    HStack(spacing: DS.Space.sm) {
+                        DSFilterField(String(localized: "App ID, name or folder"), text: $query).frame(minWidth: 160, maxWidth: .infinity)
+                        DSFilterButton("Filter leftover files", detail: "Narrow the leftovers listed below by category. This does not run another search or change your removal choices.",
+                                       count: (query.isEmpty ? 0 : 1) + (kind == -1 ? 0 : 1), clear: { query = ""; kind = -1 }) {
+                            DSControlField("Leftover category") {
+                                Picker("Leftover category", selection: $kind) {
+                                    Text("All Categories").tag(-1)
+                                    Text("Caches and logs").tag(Leftover.Kind.rebuildable.rawValue)
+                                    Text("App components").tag(Leftover.Kind.appPart.rawValue)
+                                    Text("Settings").tag(Leftover.Kind.settings.rawValue)
+                                    Text("App data").tag(Leftover.Kind.data.rawValue)
+                                }.labelsHidden().frame(maxWidth: .infinity, alignment: .leading)
+                            }
                         }
+                        TableColumnsButton(scope: "uninstall.orphans").fixedSize()
                     }
-                    TableColumnsButton(scope: "uninstall.orphans").fixedSize()
-                }
-                if kind != -1 {
-                    DSFilterChip(title: String(localized: "Category: \(Leftover.Kind(rawValue: kind)?.title ?? String(localized: "All types"))")) { kind = -1 }
+                    if kind != -1 {
+                        DSFilterChip(title: String(localized: "Category: \(Leftover.Kind(rawValue: kind)?.title ?? String(localized: "All types"))")) { kind = -1 }
+                    }
                 }
             }
             VStack(alignment: .leading, spacing: DS.Space.xs) {
                 HStack {
-                    DSText("\(visible.count) of \(model.items.count) found · choices include hidden results", .metadata)
+                    if !foundNothing {
+                        DSText("\(visible.count) of \(model.items.count) found · choices include hidden results", .metadata)
+                    }
                     Spacer()
                     if model.loading || choosing || filtered.working { ProgressView().controlSize(.small) }
                     if let at = model.loadedAt {
@@ -107,11 +116,14 @@ struct OrphansSheet: View {
         } actions: {
             Button("Close") { dismiss() }
                 .keyboardShortcut(.cancelAction)
+                .primaryAction(when: foundNothing)
                 .disabled(model.trashing || apps.uninstalling)
-            Button(model.trashing ? String(localized: "Moving…") : String(localized: "Move to Trash…")) { confirm = true }
-                .primaryAction()
-                .disabled(model.trashBlocker != nil)
-                .help(model.trashBlocker ?? String(localized: "Move the chosen leftovers to the Trash"))
+            if !foundNothing {
+                Button(model.trashing ? String(localized: "Moving…") : String(localized: "Move to Trash…")) { confirm = true }
+                    .primaryAction()
+                    .disabled(model.trashBlocker != nil)
+                    .help(model.trashBlocker ?? String(localized: "Move the chosen leftovers to the Trash"))
+            }
         }
         .accessory {
             Group {
@@ -133,7 +145,7 @@ struct OrphansSheet: View {
                     DSItemProgress(done: progress.done, total: progress.total)
                         .accessibilityIdentifier("orphans.progress")
                 }
-            } else {
+            } else if !foundNothing {
                 DSText(
                     String(localized: "\(model.chosen.count.formatted()) chosen · \(ByteSize.format(model.chosenBytes)) to the Trash"),
                     .lead)

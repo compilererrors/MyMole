@@ -51,31 +51,40 @@ struct SettingsView: View {
         }
     }
 
+    private var searching: Bool { !TextQuery(app.settingsQuery).isEmpty }
+
     private var matches: [SettingsSection] {
-        SettingsSection.matching(app.settingsQuery, sandboxed: app.edition.isSandboxed, systemTasks: app.edition.hasSystemTasks)
+        SettingsSection.shown(app.settingsQuery, in: app.settingsGroup,
+                              sandboxed: app.edition.isSandboxed, systemTasks: app.edition.hasSystemTasks)
+    }
+
+    /// No tab is chosen while a search shows sections from all of them;
+    /// choosing one ends the search.
+    private var tab: Binding<SettingsGroup?> {
+        Binding {
+            searching ? nil : app.settingsGroup
+        } set: { group in
+            guard let group else { return }
+            app.settingsQuery = ""
+            app.settingsGroup = group
+        }
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            DSPaneHeader {
-                DSControlField("Search settings") {
-                    DSFilterField(String(localized: "Search by name or purpose"), text: $app.settingsQuery)
-                        .accessibilityIdentifier("settings.search")
-                }
-            } actions: {
-                EmptyView()
-            } strip: {
-                if app.settingsQuery.isEmpty {
-                    DSStatusFact("Changes apply as you make them", symbol: "checkmark")
-                } else {
+            HStack(spacing: DS.Space.md) {
+                DSFilterField(String(localized: "Search settings"), text: $app.settingsQuery)
+                    .accessibilityIdentifier("settings.search")
+                if searching {
                     if matches.count == 1 {
                         DSCountCapsule(1, "matching section")
                     } else {
                         DSCountCapsule(matches.count, "matching sections")
                     }
-                    DSStripButton("Show All", symbol: "xmark") { app.settingsQuery = "" }
                 }
             }
+            .dsPageColumn()
+            .padding(.vertical, DS.Space.md)
             Divider()
             if matches.isEmpty {
                 ContentUnavailableView.search(text: app.settingsQuery)
@@ -90,10 +99,14 @@ struct SettingsView: View {
                         }
                     }
                 }
+                // Each tab opens at its top.
+                .id(searching ? nil : app.settingsGroup)
             }
         }
         .environment(\.dsPageWidth, .form)
-        .paneToolbar("Settings", subtitle: "Appearance, behavior and safety")
+        .paneToolbar("Settings", subtitle: "Appearance, behavior and safety") {
+            PaneTool.choice("settings.group", "Section", selection: tab, options: SettingsGroup.allCases.map { ($0, $0.title) })
+        }
         .sheet(isPresented: $showingSelfRemoval, onDismiss: { Task { await readLoginItem() } }) {
             SelfRemovalSheet(model: app.selfRemoval)
         }

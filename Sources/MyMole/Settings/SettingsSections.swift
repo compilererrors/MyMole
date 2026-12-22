@@ -1,10 +1,31 @@
 import MyMoleDesign
 import SwiftUI
 
+/// The tabs of Settings. Every section belongs to exactly one, so a page
+/// holds one subject; search looks in all of them.
+enum SettingsGroup: String, CaseIterable, Identifiable {
+    case general, performance, cleanup, permissions, about
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .general: String(localized: "General")
+        case .performance: String(localized: "Performance")
+        case .cleanup: String(localized: "Cleanup")
+        case .permissions: String(localized: "Permissions")
+        case .about: String(localized: "About")
+        }
+    }
+}
+
 /// Search describes controls, rather than indexing private paths in their values.
 enum SettingsSection: String, CaseIterable, Identifiable {
-    case appearance, menuBar, background, performance, loading, diskMap, unused, confirmations
-    case diskAccess, appManagement, timings, folderAccess, systemTasks, keep, temporary, systemKeep, privacy, about, uninstall
+    case appearance, menuBar, background
+    case performance, loading, timings
+    case keep, systemKeep, diskMap, unused, temporary, confirmations
+    case diskAccess, folderAccess, appManagement, systemTasks, privacy
+    case about, uninstall
 
     var id: String { rawValue }
 
@@ -132,6 +153,22 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     }
 
     var title: String { descriptor.title }
+
+    var group: SettingsGroup {
+        switch self {
+        case .appearance, .menuBar, .background: .general
+        case .performance, .loading, .timings: .performance
+        case .confirmations, .keep, .systemKeep, .unused, .temporary, .diskMap: .cleanup
+        case .diskAccess, .appManagement, .folderAccess, .systemTasks, .privacy: .permissions
+        case .about, .uninstall: .about
+        }
+    }
+
+    /// What the page shows: a tab's sections, or every match while searching.
+    static func shown(_ query: String, in group: SettingsGroup, sandboxed: Bool, systemTasks: Bool) -> [Self] {
+        let matches = matching(query, sandboxed: sandboxed, systemTasks: systemTasks)
+        return TextQuery(query).isEmpty ? matches.filter { $0.group == group } : matches
+    }
 
     static func matching(_ query: String, sandboxed: Bool, systemTasks: Bool) -> [Self] {
         let search = TextQuery(query)
