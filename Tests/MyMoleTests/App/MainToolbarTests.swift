@@ -129,6 +129,55 @@ struct MainToolbarTests {
         #expect(label.frame.width >= label.intrinsicContentSize.width - 1, "subtitle \(label.frame.width) of \(label.intrinsicContentSize.width)")
     }
 
+    /// Settings' tabs while a search shows sections from all of them.
+    @Test func aChoiceWithoutAValueShowsNoSegmentAsChosen() throws {
+        let toolbar = MainToolbar()
+        let window = window()
+        defer { window.close() }
+        toolbar.attach(to: window)
+        func show(_ value: Int?) {
+            toolbar.show(PaneChrome(title: "Pane", subtitle: "", tools: [
+                .choice("test.tab", "Section", selection: .constant(value), options: [(Optional(0), "First"), (Optional(1), "Second")]),
+            ]), environment: EnvironmentValues())
+        }
+        show(1)
+        let group = try #require(toolbar.toolbar.items.first { $0.itemIdentifier.rawValue == "tool.test.tab" } as? NSToolbarItemGroup)
+        #expect(group.isSelected(at: 1))
+        show(nil)
+        #expect(!group.isSelected(at: 0) && !group.isSelected(at: 1))
+        show(0)
+        #expect(group.isSelected(at: 0) && !group.isSelected(at: 1))
+    }
+
+    /// The window's own toolbar has the sidebar's separator over a real split
+    /// and a centred choice; neither may count as a tool without a place.
+    @Test func aSubtitleShowsInFullBesideASidebarAndACentredChoice() async throws {
+        let toolbar = MainToolbar()
+        let window = window()
+        defer { window.close() }
+        let split = NSSplitViewController()
+        split.addSplitViewItem(NSSplitViewItem(sidebarWithViewController: NSHostingController(rootView: Color.clear.frame(minWidth: 210))))
+        split.addSplitViewItem(NSSplitViewItem(viewController: NSHostingController(rootView: Color.clear)))
+        window.contentViewController = split
+        window.setFrame(NSRect(x: 0, y: 0, width: 1_440, height: 700), display: false)
+        toolbar.attach(to: window)
+        let box = Box()
+        let tab = Binding(get: { box.tab }, set: { box.tab = $0 })
+        let subtitle = "What starts by itself, and the plug-ins that apps added"
+        toolbar.show(PaneChrome(title: "Pane", subtitle: subtitle, tools: [
+            .choice("test.tab", "Section", selection: tab, options: [(0, "First"), (1, "Second")]),
+            .button("test.run", "Run", symbol: "arrow.clockwise", help: "Run it") { box.ran.append("run") },
+        ]), environment: EnvironmentValues())
+        window.orderFrontRegardless()
+        window.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(50))
+        window.layoutIfNeeded()
+        let labels = try #require((toolbar.toolbar.items.first { $0.itemIdentifier.rawValue == "pane.title" }?.view as? NSStackView)?
+            .arrangedSubviews.compactMap { $0 as? NSTextField })
+        let label = try #require(labels.first { $0.stringValue == subtitle })
+        #expect(label.frame.width >= label.intrinsicContentSize.width - 1, "subtitle \(label.frame.width) of \(label.intrinsicContentSize.width)")
+    }
+
     /// In a crowded toolbar the subtitle gives way before any tool leaves
     /// for the overflow menu, and the title stays whole.
     @Test func aCrowdedToolbarKeepsItsToolsAndCutsTheSubtitle() async throws {

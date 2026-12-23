@@ -42,10 +42,14 @@ struct SystemCleanView: View {
         DSPaneHeader {
             DSMetric(fmt(model.totalBytes), "found in \(model.candidates.count) items")
         } actions: {
-            DSControlField("Choose for permanent deletion", kind: .selfLabelled) {
-                Button("Choose Safe Items") { model.chooseSafe() }
-                    .disabled(model.candidates.isEmpty)
-                    .fixedSize()
+            HStack(spacing: DS.Space.sm) {
+                DSInfoButton(
+                    title: String(localized: "Review system cleanup"),
+                    detail: String(localized: "Choosing only ticks items. Delete for Good permanently removes your choice after confirmation and an administrator's password."))
+                if !model.candidates.isEmpty {
+                    Button("Choose Safe Items") { model.chooseSafe() }
+                        .fixedSize()
+                }
             }
         } strip: {
             if model.scanning {
@@ -76,7 +80,6 @@ struct SystemCleanView: View {
             if !model.keep.paths.isEmpty {
                 DSCountCapsule(model.keep.paths.count, "kept")
             }
-            Spacer(minLength: 0)
         } detail: {
             if let error = model.keepError {
                 DSNotice(.critical, "Your keep list couldn't be read (\(error.description)). Nothing is removed until it can be.") {
@@ -108,11 +111,6 @@ struct SystemCleanView: View {
                 }
             }
         }
-        .contextualControls(
-            "Review system cleanup",
-            detail:
-                "Choosing only ticks items. Delete for Good permanently removes your choice after confirmation and an administrator's password."
-        )
     }
 
     private var table: some View {

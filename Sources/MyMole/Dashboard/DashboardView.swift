@@ -207,7 +207,7 @@ struct DashboardView: View {
     /// tasks that would change something, or a dash before its first scan.
     private func moduleValue(_ pane: Pane, _ state: ModuleState) -> String {
         let scanned = state == .done || state == .partial || state == .earlier
-        if pane == .optimize { return scanned || app.maintenance.willChange > 0 ? app.maintenance.willChange.formatted() : "—" }
+        if pane == .optimize { return scanned || app.maintenance.willChange > 0 ? String(localized: "\(app.maintenance.willChange) tasks") : "—" }
         let bytes = app.found(pane)
         return bytes > 0 || scanned ? ByteSize.format(bytes) : "—"
     }

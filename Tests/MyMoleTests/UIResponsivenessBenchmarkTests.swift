@@ -470,8 +470,9 @@ struct UIResponsivenessBenchmarkTests {
                 draw()
             }
             let visible = start.sample().wall
-            // Let the change finish before the next one.
-            for _ in 0..<12 { try? await Task.sleep(for: .milliseconds(10)); draw() }
+            // Let the change finish before the next one. A chart switched back
+            // to while it still fades out is only shown again, not laid out.
+            for _ in 0..<(shown.1 == model.chart ? 12 : 30) { try? await Task.sleep(for: .milliseconds(10)); draw() }
             return (input, visible, worst.value)
         }
         func largestChild(_ f: Folder) -> Folder? { chartParts(of: f).lazy.compactMap { if case .folder(let c) = $0 { c } else { nil } }.first }

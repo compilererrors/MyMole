@@ -31,6 +31,28 @@ struct KPIBenchmarkTests {
             try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             FileManager.default.createFile(atPath: url.path, contents: Data(repeating: 1, count: bytes))
         }
+
+        /// Many small files in many folders, several folders at a time:
+        /// making them isn't measured, and one by one it took longer than
+        /// everything that is.
+        func files(_ folders: [String], each names: [String], bytes: Int) {
+            let base = path, contents = [UInt8](repeating: 1, count: bytes)
+            DispatchQueue.concurrentPerform(iterations: folders.count) { i in
+                let folder = base + "/" + folders[i]
+                try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+                for name in names {
+                    let fd = open(folder + "/" + name, O_CREAT | O_WRONLY | O_TRUNC | O_CLOEXEC, 0o644)
+                    guard fd >= 0 else { continue }
+                    _ = contents.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+                    close(fd)
+                }
+            }
+        }
+
+        /// 10,000 folders four deep with one small file in each of the last.
+        static let deepFolders = (0..<20).flatMap { b in (0..<20).flatMap { t in (0..<25).map { "deep/branch-\(b)/twig-\(t)/leaf-\($0)" } } }
+        /// 30,000 files in 300 folders.
+        func wideTree() { files((0..<300).map { "tree/f\($0)" }, each: (0..<100).map { "file-\($0).bin" }, bytes: 64) }
     }
 
     // MARK: Budget gate
@@ -233,6 +255,24 @@ struct KPIBenchmarkTests {
             Self.gate("ram.filter.\(label)", Self.ms { matched = rows.filter { query.matches($0.name, $0.location ?? "") }.count })
             #expect(matched > 0)
         }
+        // Names as a disk holds them, in no order and not all ASCII: a list
+        // already in order is sorted in one pass and says little of these.
+        let mixed = Self.mixedNames(100_000).enumerated().map { i, name in
+            FileRow(id: "/synthetic/\(i)", name: name, location: "/synthetic/\(Self.stems[i % Self.stems.count])folder \((i &* 7_919) % 997)")
+        }
+        Self.gate("ram.sort-name-mixed.100k", Self.ms { _ = FileTable.sorted(mixed, by: .name, ascending: true) })
+        Self.gate("ram.sort-location-mixed.100k", Self.ms { _ = FileTable.sorted(mixed, by: .location, ascending: true) })
+    }
+
+    private static let stems = ["IMG_", "Räkning ", "lib", "Skärmavbild 2026-", "a", "Ångström "]
+
+    /// The same names in every run, so two runs compare the same work.
+    private static func mixedNames(_ n: Int) -> [String] {
+        var state: UInt64 = 0x9E37_79B9_7F4A_7C15
+        return (0..<n).map { _ in
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return "\(stems[Int((state >> 33) % UInt64(stems.count))])\((state >> 40) % 99_991).bin"
+        }
     }
 
     @Test func spilledListsWriteReadSortAndFilterQuickly() throws {
@@ -256,17 +296,20 @@ struct KPIBenchmarkTests {
             Self.gate("spill.disk-mb.\(label)", Double(spilled.diskBytes) / 1_048_576, unit: "MB")
             spilled.remove()
         }
+        let mixed = try SpillTable(writing: Self.mixedNames(100_000).enumerated().map { i, name in
+            SpillTable.Row(path: "/synthetic/\(i % 997)/\(name)", size: 1, modified: .distantPast, kind: .other)
+        }, in: box.root)
+        Self.gate("spill.sort-name-mixed.100k", Self.ms { _ = mixed.ordered(by: .name, ascending: true) })
+        mixed.remove()
     }
 
     // MARK: Scans
 
     @Test func diskMapAndProjectsScanSyntheticTreesQuickly() throws {
         let box = try Box()
-        for folder in 0..<200 { for file in 0..<100 { box.file("tree/f\(folder)/file-\(file).bin", bytes: 64) } }
-        for project in 0..<100 {
-            box.file("work/p\(project)/Package.swift", bytes: 32)
-            for file in 0..<50 { box.file("work/p\(project)/.build/obj-\(file).o", bytes: 64) }
-        }
+        box.files((0..<200).map { "tree/f\($0)" }, each: (0..<100).map { "file-\($0).bin" }, bytes: 64)
+        box.files((0..<100).map { "work/p\($0)" }, each: ["Package.swift"], bytes: 32)
+        box.files((0..<100).map { "work/p\($0)/.build" }, each: (0..<50).map { "obj-\($0).o" }, bytes: 64)
         let tree = box.path + "/tree"
         _ = StorageScanner.scan(path: tree)
         Self.gate("scan.disk-map.20k-files", Self.ms { _ = StorageScanner.scan(path: tree, workers: PerformanceLevel.full.workers(background: false)) })
@@ -279,7 +322,7 @@ struct KPIBenchmarkTests {
     /// walker, so that work isn't spread over the cores.
     @Test func diskMapWalksManyFoldersQuickly() throws {
         let box = try Box()
-        for branch in 0..<20 { for twig in 0..<20 { for leaf in 0..<25 { box.file("deep/branch-\(branch)/twig-\(twig)/leaf-\(leaf)/a.txt", bytes: 1) } } }
+        box.files(Box.deepFolders, each: ["a.txt"], bytes: 1)
         let tree = box.path + "/deep"
         _ = StorageScanner.scan(path: tree)
         Self.gate("scan.disk-map.10k-folders.one-walker", Self.ms { _ = StorageScanner.scan(path: tree, workers: 1) })
@@ -288,7 +331,7 @@ struct KPIBenchmarkTests {
     /// How soon a walk under way ends once it's asked to.
     @Test func aWalkUnderWayStopsAtOnce() throws {
         let box = try Box()
-        for branch in 0..<20 { for twig in 0..<20 { for leaf in 0..<25 { box.file("deep/branch-\(branch)/twig-\(twig)/leaf-\(leaf)/a.txt", bytes: 1) } } }
+        box.files(Box.deepFolders, each: ["a.txt"], bytes: 1)
         let tree = box.path + "/deep"
         _ = StorageScanner.scan(path: tree)
         let progress = ScanProgress()
@@ -417,14 +460,19 @@ struct KPIBenchmarkTests {
         let box = try Box()
         for i in 0..<100 { box.file("w/f\(i)/seed.bin", bytes: 1) }
         try await Task.sleep(for: .seconds(1))
-        let watcher = try #require(ChangedFolders.Watcher(root: box.path + "/w", since: ChangedFolders.now()))
-        for i in 0..<1_000 { box.file("w/f\(i % 100)/n\(i).bin", bytes: 1) }
-        // The events reach the system's history a moment later; the flush that finds them is timed.
-        var found: [String]? = []
+        var found: [String]?
         var took = 0.0
-        for _ in 0..<40 where found?.isEmpty == true {
-            try await Task.sleep(for: .milliseconds(250))
-            took = Self.ms { found = watcher.flush() }
+        // Nil is the watcher's right answer when macOS dropped events, as it
+        // does on a busy Mac; what's timed is a flush that has them all.
+        for attempt in 0..<5 where found == nil {
+            let watcher = try #require(ChangedFolders.Watcher(root: box.path + "/w", since: ChangedFolders.now()))
+            for i in 0..<1_000 { box.file("w/f\(i % 100)/n\(attempt)-\(i).bin", bytes: 1) }
+            // The events reach the system's history a moment later; the flush that finds them is timed.
+            found = []
+            for _ in 0..<40 where found?.isEmpty == true {
+                try await Task.sleep(for: .milliseconds(250))
+                took = Self.ms { found = watcher.flush() }
+            }
         }
         Self.gate("disk-map.watcher-flush.1k-changes", took)
         #expect(found?.isEmpty == false)
@@ -456,7 +504,7 @@ struct KPIBenchmarkTests {
     /// own: 300 at once finish, and how many threads that takes is measured.
     @Test func hyperspeedRunsHundredsOfScansAtOnce() async throws {
         let box = try Box()
-        for i in 0..<300 { for j in 0..<20 { box.file("s\(i)/f\(j).bin", bytes: 1) } }
+        box.files((0..<300).map { "s\($0)" }, each: (0..<20).map { "f\($0).bin" }, bytes: 1)
         let budget = ScanBudget(slots: Int.max)
         let peak = Atomic(0)
         let sampling = Atomic(true)
@@ -536,12 +584,11 @@ struct KPIBenchmarkTests {
 
     @Test func appsAndCachesAreListedQuickly() throws {
         let box = try Box()
+        box.files((0..<100).map { "Applications/Canvas\($0).app/Contents/Resources" }, each: (0..<100).map { "item\($0)" }, bytes: 0)
         for i in 0..<100 {
             let contents = "Applications/Canvas\(i).app/Contents"
-            box.file(contents + "/Resources/item0", bytes: 0)
             let info: NSDictionary = ["CFBundleIdentifier": "org.example.Canvas\(i)", "CFBundleName": "Canvas\(i)"]
             try info.write(to: box.root.appending(path: contents + "/Info.plist"))
-            for f in 1..<100 { box.file(contents + "/Resources/item\(f)", bytes: 0) }
         }
         let places = [box.path + "/Applications"]
         _ = AppFinder.list(in: places)
@@ -554,7 +601,7 @@ struct KPIBenchmarkTests {
         Self.gate("apps.sizes.100", Self.ms { measured = AppFinder.list(in: places).apps.count })
         #expect(measured == 100)
 
-        for cache in 0..<200 { for f in 0..<20 { box.file("home/Library/Caches/org.example.cache\(cache)/part-\(f)", bytes: 64) } }
+        box.files((0..<200).map { "home/Library/Caches/org.example.cache\($0)" }, each: (0..<20).map { "part-\($0)" }, bytes: 64)
         for log in 0..<50 { box.file("home/Library/Logs/Example\(log)/run.log", bytes: 64) }
         _ = CleanScanner.list(home: box.path + "/home")
         var candidates = 0
@@ -563,7 +610,8 @@ struct KPIBenchmarkTests {
 
         // Temporary folders as tools leave them: a folder for each tool, one
         // in it for each project and one in that for each run.
-        for tool in 0..<20 { for project in 0..<10 { for run in 0..<20 { box.file("temp/tool\(tool)-501/project\(project)/run\(run)/out.bin", bytes: 64) } } }
+        let runs = (0..<20).flatMap { tool in (0..<10).flatMap { project in (0..<20).map { "temp/tool\(tool)-501/project\(project)/run\($0)" } } }
+        box.files(runs, each: ["out.bin"], bytes: 64)
         let temp = try #require(Trasher.realPath(box.path + "/temp"))
         _ = CleanScanner.temporary(in: [temp], inUse: [])
         var inUse: Int64 = 0
@@ -680,7 +728,7 @@ struct KPIBenchmarkTests {
 
     @Test func aDiskMapScanNeverStallsTheMainThread() async throws {
         let box = try Box()
-        for folder in 0..<300 { for file in 0..<100 { box.file("tree/f\(folder)/file-\(file).bin", bytes: 64) } }
+        box.wideTree()
         // The first scan after launch also pays for code and threads used for the first time.
         let first = try await worstMainGap(scanning: box.path + "/tree", in: box)
         Self.gate("main.worst-gap.first-disk-map-scan", first.gap)
@@ -694,7 +742,7 @@ struct KPIBenchmarkTests {
 
     @Test func theFirstFrameOfASavedScanIsQuick() async throws {
         let box = try Box()
-        for folder in 0..<300 { for file in 0..<100 { box.file("tree/f\(folder)/file-\(file).bin", bytes: 64) } }
+        box.wideTree()
         for file in 0..<200 { box.file("tree/big/file-\(file).bin", bytes: 1_100_000) }
         let saved = box.root.appending(path: "saved.mymolescan")
         try ScanExport(of: StorageScanner.scan(path: box.path + "/tree").root).data().write(to: saved)

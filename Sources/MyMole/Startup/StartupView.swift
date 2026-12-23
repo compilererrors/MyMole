@@ -70,11 +70,12 @@ struct StartupView: View {
                     .frame(minWidth: 180, idealWidth: 280, maxWidth: .infinity)
                     .disabled(model.items.isEmpty)
             }
-            DSControlField("Choose for removal", kind: .selfLabelled) {
-                Button("Choose Leftovers") { model.chooseLeftovers(in: listed) }
-                    .disabled(!model.preview.isEmpty || !listed.contains { $0.programMissing && model.isRemovable($0) })
-                    .help("Choose your own agents whose program is gone")
-                    .fixedSize()
+            if model.preview.isEmpty, listed.contains(where: { $0.programMissing && model.isRemovable($0) }) {
+                DSControlField("Choose for removal", kind: .selfLabelled) {
+                    Button("Choose Leftovers") { model.chooseLeftovers(in: listed) }
+                        .help("Choose your own agents whose program is gone")
+                        .fixedSize()
+                }
             }
         } strip: {
             if model.loading {

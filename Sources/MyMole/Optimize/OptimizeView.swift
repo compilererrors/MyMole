@@ -53,7 +53,10 @@ struct OptimizeView: View {
         DSPaneHeader {
             DSMetric("\(model.willChange)", "of the tasks that are on would change something")
         } actions: {
-            DSControlField("Preview only", kind: .selfLabelled) {
+            HStack(spacing: DS.Space.sm) {
+                DSInfoButton(
+                    title: String(localized: "Choose maintenance tasks"),
+                    detail: String(localized: "Switch on the tasks you want. Check Tasks previews their effects; Optimize Now runs them after confirmation."))
                 Button("Check Tasks") { model.check() }
                     .help("See what a run would do; nothing is changed")
                     .disabled(model.phase != .idle)
@@ -89,11 +92,7 @@ struct OptimizeView: View {
             } else {
                 DSStatusFact("App Store edition: tasks on your own files", symbol: "lock.shield")
             }
-            Spacer(minLength: 0)
         }
-        .contextualControls(
-            "Choose maintenance tasks",
-            detail: "Switch on the tasks you want. Check Tasks previews their effects; Optimize Now runs them after confirmation.")
     }
 
     private func row(_ t: MaintenanceTask) -> some View {

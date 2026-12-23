@@ -120,17 +120,8 @@ struct UIDiskNavigationView: View {
         VStack(spacing: 0) {
             PathBar(model: model)
             ListSplit(width: $preferences.width) {
-                Group {
-                    switch model.chart {
-                    case .rings: SunburstChart(model: model)
-                    case .wheel: SliceChart(model: model, style: .wheel)
-                    case .pie: SliceChart(model: model, style: .pie)
-                    case .boxes: TreemapChart(model: model)
-                    case .columns: ColumnsChart(model: model)
-                    case .bars: BarsChart(model: model)
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                DiskChart(model: model)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } list: {
                 InspectorList(model: model)
             }

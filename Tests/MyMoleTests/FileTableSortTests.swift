@@ -245,6 +245,42 @@ import Testing
     }
 }
 
+/// Off the main actor, which the suite above shares with every other
+/// main-actor suite: in a build that isn't optimized these sorts take
+/// seconds, and tests elsewhere would wait that long for their turn.
+@Suite struct FileTableOrderTests {
+    /// Enough rows for the threads: mixed names, folders and kinds come out
+    /// as one sort with macOS's own comparison would order them.
+    @Test func manyRowsAreOrderedByNameFolderAndKindAsOneSortWouldOrderThem() {
+        var generator = SplitMix(seed: 11)
+        let stems = ["IMG_", "Räkning ", "lib", "Ångström ", "é", "日本", "a", "A-"]
+        let rows: [FileRow] = (0..<6_000).map { i in
+            var r = FileRow(id: "/synthetic/\(i)", name: "\(stems[Int(generator.next() % 8)])\(generator.next() % 900).bin", size: 1,
+                            kind: stems[Int(generator.next() % 5)], location: "/synthetic/\(stems[Int(generator.next() % 8)])\(generator.next() % 30)")
+            r.pinned = generator.next() % 200 == 0
+            return r
+        }
+        func reference(_ order: (FileRow, FileRow) -> ComparisonResult, ascending: Bool) -> [String] {
+            rows.enumerated().sorted { x, y in
+                let (a, b) = (x.element, y.element)
+                if a.pinned != b.pinned { return a.pinned }
+                let r = order(a, b)
+                if r != .orderedSame { return r == (ascending ? .orderedAscending : .orderedDescending) }
+                let names = a.name.localizedStandardCompare(b.name)
+                return names == .orderedSame ? x.offset < y.offset : names == .orderedAscending
+            }.map(\.element.id)
+        }
+        for ascending in [true, false] {
+            #expect(FileTable.sorted(rows, by: .name, ascending: ascending).map(\.id)
+                == reference({ $0.name.localizedStandardCompare($1.name) }, ascending: ascending))
+            #expect(FileTable.sorted(rows, by: .location, ascending: ascending).map(\.id)
+                == reference({ $0.location!.localizedStandardCompare($1.location!) }, ascending: ascending))
+            #expect(FileTable.sorted(rows, by: .kind, ascending: ascending).map(\.id)
+                == reference({ $0.kind! < $1.kind! ? .orderedAscending : $0.kind! == $1.kind! ? .orderedSame : .orderedDescending }, ascending: ascending))
+        }
+    }
+}
+
 /// A repeatable source of numbers for a test's rows.
 private struct SplitMix {
     var state: UInt64

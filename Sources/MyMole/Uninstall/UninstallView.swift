@@ -38,12 +38,6 @@ struct UninstallView: View {
     @State private var tableSelection = Set<String>()
     private var projected: OffMain<AppPresentation> { model.projected }
     @State private var pins = PinnedItems.shared
-    /// Tall enough for the panel to repeat the toolbar's two searches.
-    @State private var roomy = true
-
-    /// Below this pane height the panel leaves Left by Removed Apps and App
-    /// Copies & Integrations to the toolbar, so the grid keeps its rows.
-    static let roomyHeight: CGFloat = 700
 
     static let showMacOSKey = "uninstall.showMacOS"
 
@@ -131,15 +125,9 @@ struct UninstallView: View {
                     .fixedSize()
                     .help("macOS apps stay installed; only resetting their caches and settings is offered.")
             }
-            if roomy {
-                DSControlField("Removed apps", kind: .selfLabelled) {
-                    Button("Left by Removed Apps…", systemImage: "folder.badge.questionmark") { showOrphans = true }
-                        .help("Find caches, settings and data left after an app was deleted in Finder")
-                }
-                DSControlField("Copies and test builds", kind: .selfLabelled) {
-                    Button("App Copies & Integrations…", systemImage: "square.on.square") { showCopies = true }
-                        .help("Find other versions, test builds and apps that declare menu integrations")
-                }
+            DSControlField("Removed apps", kind: .selfLabelled) {
+                Button("Left by Removed Apps…", systemImage: "folder.badge.questionmark") { showOrphans = true }
+                    .help("Find caches, settings and data left after an app was deleted in Finder")
             }
         } strip: {
             if model.loading {
@@ -217,7 +205,6 @@ struct UninstallView: View {
                 }
             }
         }
-        .onGeometryChange(for: Bool.self) { [tall = Self.roomyHeight] in $0.size.height >= tall } action: { roomy = $0 }
         .overlay {
             if dropTargeted {
                 RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
@@ -233,8 +220,6 @@ struct UninstallView: View {
             dropTargeted = $0
         }
         .paneToolbar("Uninstall", subtitle: "\(filtered.count) apps · leftovers go to the Trash too") {
-            PaneTool.button("uninstall.orphans", "Left by Removed Apps…", symbol: "folder.badge.questionmark",
-                            help: "Caches, settings and data of apps that aren't on this Mac any more") { showOrphans = true }
             PaneTool.button("uninstall.copies", "App Copies & Integrations…", symbol: "square.on.square",
                             help: "Find other versions, test builds and apps that declare menu integrations") { showCopies = true }
             PaneTool.button("uninstall.packages", "Installed Packages…", symbol: "shippingbox",
@@ -549,9 +534,13 @@ struct UninstallSheet: View {
                 app.bundleID, app.version.map { String(localized: "version \($0)") },
                 app.fromAppStore ? String(localized: "App Store") : nil,
             ].compactMap { $0 }.joined(separator: " · ")),
-            scrollHeight: 560, canClose: !model.uninstalling
+            scrollHeight: 520, canClose: !model.uninstalling
         ) {
-            DSPath(app.path, .mono)
+            HStack(spacing: DS.Space.sm) {
+                DSPath(app.path, .mono)
+                Spacer(minLength: 0)
+                DSInfoButton(title: String(localized: "Search details"), detail: searchDetails)
+            }
             if macOS {
                 DSNotice(
                     .info,
@@ -627,18 +616,11 @@ struct UninstallSheet: View {
                         DSText("Uninstall now moves only the app. Related files can be chosen when the search finishes.", .metadata)
                     }
                 }
-                DSText("Each folder row includes its contents.", .metadata)
                 if RelatedComponents.isChrome(app) {
                     DSText("Chrome profile folders can contain bookmarks, history and extensions. Custom profile locations outside the searched folders aren't discovered automatically.", .metadata)
                 }
-                if !unchecked, leftovers != nil {
-                    DSText(
-                        listed.isEmpty
-                            ? String(localized: "No verified leftovers in the inspected locations.")
-                            : String(
-                                localized:
-                                    "Each leftover shows how it's tied to the app. What certainly belongs to it starts chosen. Name matches, what the maker's other apps may use, temporary data and folders that look like documents or projects are marked Review and stay unless you choose them."
-                            ), .metadata)
+                if !unchecked, leftovers != nil, listed.isEmpty {
+                    DSText("No verified leftovers in the inspected locations.", .metadata)
                 }
                 FileTable(
                     rows: displayRows(listed),
@@ -665,11 +647,8 @@ struct UninstallSheet: View {
                         if hasManualSelection { systemChosen = [] }
                     }
                 )
-                .dialogWell(height: system.isEmpty ? 260 : 190)
+                .dialogWell(height: system.isEmpty ? 380 : 200)
                 UninstallRowDetails(item: inspectedLeftover, canChoose: inspectedLeftover.map(canChoose) ?? false)
-                DisclosureGroup("Search details") {
-                    DSText("Hidden settings and deeper name matches are searched automatically. The direct edition also checks exact app IDs in per-user temporary/cache folders. Name matches and temporary data start unchosen; temporary data may contain unsaved work.", .metadata)
-                }.font(.caption).foregroundStyle(.secondary)
                 if !system.isEmpty { systemSection }
                 relatedSection
             }
@@ -714,12 +693,9 @@ struct UninstallSheet: View {
                 .fixedSize()
         }
         .status {
-            DSFlow(spacing: DS.Space.md) {
-                DSText(
-                    String(localized: "\(fmt(total)) to the Trash")
-                        + (systemBytes > 0 ? String(localized: " · \(fmt(systemBytes)) deleted for good") : ""), .lead)
-                AppManagementButton()
-            }
+            DSText(
+                String(localized: "\(fmt(total)) to the Trash")
+                    + (systemBytes > 0 ? String(localized: " · \(fmt(systemBytes)) deleted for good") : ""), .lead)
         }
         .contentID("uninstall.review")
         .liveRefresh { runState.refresh() }
@@ -869,6 +845,15 @@ struct UninstallSheet: View {
                 }.padding(.top, DS.Space.sm)
             }
         }
+    }
+
+    /// How the list was made and what starts chosen, a click away from it.
+    private var searchDetails: String {
+        [
+            String(localized: "Each folder row includes its contents."),
+            String(localized: "Each leftover shows how it's tied to the app. What certainly belongs to it starts chosen. Name matches, what the maker's other apps may use, temporary data and folders that look like documents or projects are marked Review and stay unless you choose them."),
+            String(localized: "Hidden settings and deeper name matches are searched automatically. The direct edition also checks exact app IDs in per-user temporary/cache folders. Name matches and temporary data start unchosen; temporary data may contain unsaved work."),
+        ].joined(separator: "\n\n")
     }
 
     /// What the confirmation says goes where: to the Trash, and for good.

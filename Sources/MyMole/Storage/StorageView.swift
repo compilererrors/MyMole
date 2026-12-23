@@ -167,17 +167,8 @@ struct StorageView: View {
                     description: Text("This folder has no files or folders in the current map."))
                     .transition(.opacity)
             } else {
-                Group {
-                    switch model.chart {
-                    case .rings: SunburstChart(model: model)
-                    case .wheel: SliceChart(model: model, style: .wheel)
-                    case .pie: SliceChart(model: model, style: .pie)
-                    case .boxes: TreemapChart(model: model)
-                    case .columns: ColumnsChart(model: model)
-                    case .bars: BarsChart(model: model)
-                    }
-                }
-                .transition(.opacity)
+                DiskChart(model: model)
+                    .transition(.opacity)
             }
         }
         .animation(reduceMotion ? nil : Motion.content, value: model.currentIsEmpty)
@@ -211,6 +202,32 @@ struct StorageView: View {
                 }
             }
         }
+    }
+}
+
+/// The chart the model has chosen. The one being left stays in place and
+/// fades out while the next is laid out and fades in, so the pane never
+/// shows an empty frame between them.
+struct DiskChart: View {
+    let model: StorageModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            Group {
+                switch model.chart {
+                case .rings: SunburstChart(model: model)
+                case .wheel: SliceChart(model: model, style: .wheel)
+                case .pie: SliceChart(model: model, style: .pie)
+                case .boxes: TreemapChart(model: model)
+                case .columns: ColumnsChart(model: model)
+                case .bars: BarsChart(model: model)
+                }
+            }
+            .id(model.chart)
+            .transition(.opacity)
+        }
+        .animation(reduceMotion ? nil : Motion.content, value: model.chart)
     }
 }
 

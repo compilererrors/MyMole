@@ -1,4 +1,5 @@
 import AppKit
+import StorageCore
 import Quartz
 import SwiftUI
 
@@ -368,8 +369,6 @@ package struct FileTable: NSViewRepresentable {
         // Read out once: a sort compares a row many times, and each read of
         // the large row would copy it.
         let pins = rows.map(\.pinned)
-        let names = rows.map(\.name)
-        func byName(_ i: Int, _ j: Int) -> Bool { names[i].localizedStandardCompare(names[j]) == .orderedAscending }
         /// By the column's values alone, then each run of equal values by
         /// name: the same order as one sort with the name as a tie-break, with
         /// the costly name comparisons only where values are equal.
@@ -386,28 +385,34 @@ package struct FileTable: NSViewRepresentable {
             while start < pairs.count {
                 var end = start + 1
                 while end < pairs.count, pairs[end].pinned == pairs[start].pinned, pairs[end].key == pairs[start].key { end += 1 }
-                if end - start > 1 { positions[start..<end].sort(by: byName) }
+                if (2...6).contains(end - start) {
+                    // So few comparisons that converting the names first costs more.
+                    positions[start..<end].sort { rows[$0].name.localizedStandardCompare(rows[$1].name) == .orderedAscending }
+                } else if end - start > 6 {
+                    var run = positions[start..<end].map { (name: StandardName(rows[$0].name), at: $0) }
+                    run.sort { $0.name.compare($1.name) == .orderedAscending }
+                    for (i, row) in run.enumerated() { positions[start + i] = row.at }
+                }
                 start = end
             }
             return positions
         }
-        func text(_ keys: [String], tieByName: Bool) -> [Int] {
-            rows.indices.sorted { i, j in
+        func byName() -> [Int] {
+            let names = rows.map { StandardName($0.name) }
+            return rows.indices.sorted { i, j in
                 if pins[i] != pins[j] { return pins[i] }
-                let r = keys[i].localizedStandardCompare(keys[j])
-                if r == .orderedSame { return tieByName && byName(i, j) }
-                return asc ? r == .orderedAscending : r == .orderedDescending
+                return names[i].compare(names[j]) == (asc ? .orderedAscending : .orderedDescending)
             }
         }
         let positions: [Int] = switch col {
-        case .name: text(names, tieByName: false)
+        case .name: byName()
         case .size: order(rows.map { $0.size ?? -1 })
         case .freeable: order(rows.map { $0.freeable ?? -1 })
         case .change: order(rows.map { $0.change ?? 0 })
         case .modified: order(rows.map { $0.modified ?? .distantPast })
         case .kind: order(rows.map { $0.kind ?? "" })
         case .items: order(rows.map { $0.items ?? -1 })
-        case .location: text(rows.map { $0.location ?? "" }, tieByName: true)
+        case .location: order(StandardName.ranks(rows.map { $0.location ?? "" }) ?? [])
         }
         if positions.indices.allSatisfy({ positions[$0] == $0 }) { return rows }
         return positions.map { rows[$0] }

@@ -93,7 +93,7 @@ struct TreemapChart: View {
                 }
                 guard !Task.isCancelled, key == SunburstChart.LayoutKey(model) else { return }
                 let cells = layout(in: CGRect(origin: .zero, size: size))
-                withAnimation(resizing || model.showingLive ? nil : Motion.content) {
+                withAnimation(drawing == nil || resizing || model.showingLive ? nil : Motion.content) {
                     drawing = Drawing(key: key, size: size, cells: cells)
                 }
                 ChartLayouts.didInstall()

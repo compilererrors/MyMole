@@ -141,7 +141,7 @@ package struct DSLoading: View {
 
 // MARK: - Core Animation
 
-private struct LayerAnimation: NSViewRepresentable {
+struct LayerAnimation: NSViewRepresentable {
     enum Kind: Equatable {
         case dot, sweep, rings
         case glow(CGFloat)
@@ -160,7 +160,10 @@ private struct LayerAnimation: NSViewRepresentable {
     }
 }
 
-private final class PulseLayerView: NSView {
+/// No animation here depends on the view's size, so a view that is resized
+/// moves on from where it is. A progress bar grows many times a second: a
+/// sweep started again each time would jump back and never get across.
+final class PulseLayerView: NSView {
     private let kind: LayerAnimation.Kind
     private let core = CALayer()
     private let halo = CALayer()
@@ -168,6 +171,10 @@ private final class PulseLayerView: NSView {
     private var tint: NSColor?
     private var still = false
     private var laidOutSize: CGSize = .zero
+    /// The sweep runs over a strip this wide, which is stretched to the bar.
+    private static let strip: CGFloat = 100
+    /// How many times the animation began anew, for tests.
+    private(set) var restarts = 0
 
     init(kind: LayerAnimation.Kind) {
         self.kind = kind
@@ -179,7 +186,9 @@ private final class PulseLayerView: NSView {
             layer?.addSublayer(core)
         case .sweep:
             layer?.masksToBounds = true
-            layer?.addSublayer(shine)
+            core.anchorPoint = .zero
+            core.addSublayer(shine)
+            layer?.addSublayer(core)
         case .rings:
             let mask = CAShapeLayer()
             mask.fillColor = nil
@@ -221,7 +230,10 @@ private final class PulseLayerView: NSView {
             halo.frame = b
             halo.cornerRadius = b.width / 2
         case .sweep:
-            let w = max(40, b.width * 0.3)
+            let w = Self.strip * 0.3
+            core.bounds = CGRect(x: 0, y: 0, width: Self.strip, height: b.height)
+            core.position = .zero
+            core.transform = CATransform3DMakeScale(b.width / Self.strip, 1, 1)
             shine.frame = CGRect(x: -w, y: 0, width: w, height: b.height)
         case .rings:
             // Only the light moves. Rebuild the stationary mask on resize.
@@ -250,7 +262,12 @@ private final class PulseLayerView: NSView {
             core.cornerRadius = r
         }
         CATransaction.commit()
-        restart()
+    }
+
+    /// Core Animation drops the animations of a layer that leaves the window.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil { restart() }
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -260,6 +277,7 @@ private final class PulseLayerView: NSView {
 
     private func restart() {
         guard let tint else { return }
+        restarts += 1
         core.removeAllAnimations()
         halo.removeAllAnimations()
         shine.removeAllAnimations()
@@ -287,17 +305,17 @@ private final class PulseLayerView: NSView {
             ]
             shine.startPoint = CGPoint(x: 0, y: 0.5)
             shine.endPoint = CGPoint(x: 1, y: 0.5)
-            guard !still, bounds.width > 0 else { return }
+            guard !still else { return }
             let move = CABasicAnimation(keyPath: "position.x")
-            move.fromValue = -shine.bounds.width / 2
-            move.toValue = bounds.width + shine.bounds.width / 2
+            move.fromValue = -Self.strip * 0.15
+            move.toValue = Self.strip * 1.15
             move.duration = Pulse.period * 1.4
             move.repeatCount = .infinity
             shine.add(move, forKey: "sweep")
         case .rings:
             shine.colors = [0.12, 0.12, 0.35, 0.9, 0.12].map { tint.withAlphaComponent($0).cgColor }
             shine.locations = [0, 0.56, 0.83, 0.97, 1]
-            guard !still, bounds.width > 0 else { return }
+            guard !still else { return }
             let sweep = CABasicAnimation(keyPath: "transform.rotation.z")
             sweep.fromValue = 0
             sweep.toValue = 2 * Double.pi
