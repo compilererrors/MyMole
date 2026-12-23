@@ -312,7 +312,8 @@ public final class SpillTable: @unchecked Sendable {
         var scratch: [UInt8] = []
         var picked: [UInt32] = []
         var numbers: [Double] = []
-        var texts: [String] = []
+        var names: [StandardName] = []
+        var folders: [String] = []
         for page in 0..<((count + Self.pageRows - 1) / Self.pageRows) {
             guard !stop(), !removed.load(ordering: .relaxed), let loaded = try? load(page: page) else { return nil }
             let complete = loaded.records.withUnsafeBytes { raw in
@@ -331,8 +332,8 @@ public final class SpillTable: @unchecked Sendable {
                         case .size: numbers.append(Double(row.size))
                         case .modified: numbers.append(row.modified.timeIntervalSinceReferenceDate)
                         case .kind: numbers.append(Double(row.kind.rawValue))
-                        case .name: texts.append(row.name)
-                        case .folder: texts.append(row.folder)
+                        case .name: names.append(StandardName(row.name))
+                        case .folder: folders.append(row.folder)
                         }
                     }
                     return true
@@ -341,21 +342,20 @@ public final class SpillTable: @unchecked Sendable {
             guard complete else { return nil }
         }
         if stop() { return nil }
+        if order == .folder {
+            guard let ranks = StandardName.ranks(folders, stop: stop) else { return nil }
+            numbers = ranks.map(Double.init)
+        }
         var positions = Array(picked.indices)
-        var comparisons = 0
         do {
-            if texts.isEmpty {
-                try positions.sort { a, b in
-                    comparisons &+= 1
-                    if comparisons.isMultiple(of: 4096), stop() { throw CancellationError() }
-                    return numbers[a] == numbers[b] ? picked[a] < picked[b] : (ascending ? numbers[a] < numbers[b] : numbers[a] > numbers[b])
+            if order == .name {
+                try positions.sortStopping(stop) { a, b in
+                    let r = names[a].compare(names[b])
+                    return r == .orderedSame ? picked[a] < picked[b] : (ascending ? r == .orderedAscending : r == .orderedDescending)
                 }
             } else {
-                try positions.sort { a, b in
-                    comparisons &+= 1
-                    if comparisons.isMultiple(of: 4096), stop() { throw CancellationError() }
-                    let r = texts[a].localizedStandardCompare(texts[b])
-                    return r == .orderedSame ? picked[a] < picked[b] : (ascending ? r == .orderedAscending : r == .orderedDescending)
+                try positions.sortStopping(stop) { a, b in
+                    numbers[a] == numbers[b] ? picked[a] < picked[b] : (ascending ? numbers[a] < numbers[b] : numbers[a] > numbers[b])
                 }
             }
         } catch { return nil }

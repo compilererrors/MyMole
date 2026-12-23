@@ -60,7 +60,7 @@ struct SunburstChart: View {
                 next = model.current.map { Sunburst.layout($0, rings: Self.rings, include: model.hiding) } ?? []
                 if let map { ChartLayouts.sunburst.keep(next, for: key, map: map) }
             }
-            withAnimation(model.showingLive ? nil : Motion.content) {
+            withAnimation(drawing == nil || model.showingLive ? nil : Motion.content) {
                 arcs = next
                 drawing = LayoutKey(model)
             }

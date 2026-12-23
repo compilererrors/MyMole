@@ -54,7 +54,7 @@ struct ColumnsChart: View {
             }
             .task(id: Key(base: SunburstChart.LayoutKey(model), height: Int(h))) {
                 let next = model.current.flatMap { cur in h > 0 ? Sunburst.layout(cur, rings: Self.levels, minAngle: 2 * .pi / Double(h), include: model.hiding) : nil } ?? []
-                withAnimation(model.showingLive ? nil : Motion.content) {
+                withAnimation(drawing == nil || model.showingLive ? nil : Motion.content) {
                     self.arcs = next
                     drawing = SunburstChart.LayoutKey(model)
                 }

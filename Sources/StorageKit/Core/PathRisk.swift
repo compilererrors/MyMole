@@ -33,8 +33,17 @@ public struct PathRisk: Sendable, Hashable {
         }
 
         func matches(_ path: UnsafeRawBufferPointer) -> Bool {
+            isAnywhere(in: path) || isAtEnd(of: path)
+        }
+
+        func isAnywhere(in path: UnsafeRawBufferPointer) -> Bool {
             guard let base = path.baseAddress else { return false }
             for needle in anywhere where needle.count <= path.count && memmem(base, path.count, needle, needle.count) != nil { return true }
+            return false
+        }
+
+        func isAtEnd(of path: UnsafeRawBufferPointer) -> Bool {
+            guard let base = path.baseAddress else { return false }
             for needle in atEnd where needle.count <= path.count && memcmp(base + (path.count - needle.count), needle, needle.count) == 0 {
                 return true
             }
@@ -100,6 +109,20 @@ public struct PathRisk: Sendable, Hashable {
 
     static func code(of path: String) -> Int8 {
         withBytes(path) { bytes in rules.firstIndex(where: { $0.pattern.matches(bytes) }).map(Int8.init) ?? -1 }
+    }
+
+    /// The gravest rule for a folder at `path`: what matches the path itself
+    /// or the path as the start of what's in it ("/Documents/"). One pass
+    /// over the path with its slash finds both: a rule for the end of a path
+    /// is looked for before the slash. The walk asks for every folder.
+    static func folderCode(of path: String) -> Int8 {
+        withBytes(path + "/") { bytes in
+            let itself = UnsafeRawBufferPointer(rebasing: bytes.dropLast())
+            var found: Int8 = -1
+            for (i, rule) in rules.enumerated()
+            where rule.pattern.isAnywhere(in: bytes) || rule.pattern.isAtEnd(of: itself) { found = merging(found, Int8(i)) }
+            return found
+        }
     }
 
     static func merging(_ a: Int8, _ b: Int8) -> Int8 {

@@ -64,7 +64,7 @@ struct SliceChart: View {
         }
         .task(id: SunburstChart.LayoutKey(model)) {
             let next = layout()
-            withAnimation(model.showingLive ? nil : Motion.content) {
+            withAnimation(drawing == nil || model.showingLive ? nil : Motion.content) {
                 slices = next
                 drawing = SunburstChart.LayoutKey(model)
             }

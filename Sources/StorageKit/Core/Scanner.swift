@@ -246,7 +246,7 @@ private final class Walk: @unchecked Sendable {
         let outcome = DirectoryReader.read(path, readers: readers, isCancelled: { progress.isCancelled }) { entries.append($0) }
         if outcome == .cancelled { return [] }
         folder.riskListed = outcome == .ok
-        folder.ownRiskCode = PathRisk.merging(PathRisk.code(of: path), PathRisk.code(of: path + "/"))
+        folder.ownRiskCode = PathRisk.folderCode(of: path)
         if outcome != .ok {
             folder.unreadable = true
             progress.deniedCounter.add(1, ordering: .relaxed)
@@ -359,6 +359,8 @@ private final class WorkQueue: @unchecked Sendable {
     // Guarded by `condition`.
     private var stack: [Item] = []
     private var outstanding = 0
+    /// Workers with nothing to do; waking none costs a system call per folder.
+    private var waiting = 0
     private let condition = NSCondition()
 
     func push(_ items: [Item]) {
@@ -366,7 +368,7 @@ private final class WorkQueue: @unchecked Sendable {
         condition.lock()
         stack.append(contentsOf: items)
         outstanding += items.count
-        condition.broadcast()
+        if waiting > 0 { condition.broadcast() }
         condition.unlock()
     }
 
@@ -375,7 +377,9 @@ private final class WorkQueue: @unchecked Sendable {
         defer { condition.unlock() }
         while stack.isEmpty {
             if outstanding == 0 || cancelled.isCancelled { return nil }
+            waiting += 1
             condition.wait(until: Date().addingTimeInterval(0.2))
+            waiting -= 1
         }
         if cancelled.isCancelled {
             outstanding -= stack.count

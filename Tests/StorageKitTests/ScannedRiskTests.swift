@@ -5,6 +5,21 @@ import StorageKit
 @testable import StorageCore
 
 @Suite struct ScannedRiskTests {
+    /// The walk's one pass over a folder's path finds what asking for the
+    /// path and for the path with its slash finds.
+    @Test func aFoldersRuleIsTheOneItsPathAndItsContentsGive() {
+        let needles = PathRisk.rules.flatMap { $0.pattern.anywhere + $0.pattern.atEnd }.map { String(decoding: $0, as: UTF8.self) }
+        var paths = ["/", "", "/synthetic", "/synthetic/Documents", "/synthetic/Documents/a", "/synthetic/.aws", "/synthetic/.awsome",
+                     "/synthetic/Docker.raw", "/synthetic/Docker.raw/x", "/synthetic/Group Containers/a/.vdi", "/synthetic/Räkningar/.Trash"]
+        for a in needles {
+            for form in ["/synthetic" + a, "/synthetic" + a + "x", "/synthetic/x" + a + "/deep/er", "/synthetic" + a.dropLast()] { paths.append(form) }
+            for b in needles { paths.append("/synthetic" + b + "/between" + a) }
+        }
+        for path in paths {
+            #expect(PathRisk.folderCode(of: path) == PathRisk.merging(PathRisk.code(of: path), PathRisk.code(of: path + "/")), "\(path)")
+        }
+    }
+
     @Test(arguments: [
         "hidden/.aws/key", "hidden/.kube/config", "hidden/.azure/token", "hidden/.netrc", "hidden/.npmrc",
         "hidden/.docker/config.json", "hidden/.config/gh/hosts", "hidden/.config/gcloud/token",
