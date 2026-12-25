@@ -18,6 +18,8 @@ struct FootprintOutline: NSViewRepresentable {
     let age: ProjectsModel.Age
     let measured: Set<String>
     var contentsRevision: Int = 0
+    /// Sizes and small files read after they were ticked.
+    var partSizes: Int = 0
     let menu: (FootprintOutline.Target) -> [TableMenuEntry]
     var sortRows: @Sendable ([FileRow], FileColumn, Bool) -> [FileRow] = { FileTable.sorted($0, by: $1, ascending: $2) }
 
@@ -112,7 +114,7 @@ struct FootprintOutline: NSViewRepresentable {
             c.rebuild()
         } else {
             if old.measured != measured || old.contentsRevision != contentsRevision { c.rebuild() }
-            if old.chosen != chosen || old.age != age { c.refreshVisible() }
+            if old.chosen != chosen || old.age != age || old.partSizes != partSizes { c.refreshVisible() }
         }
     }
 
@@ -752,21 +754,25 @@ struct FootprintOutline: NSViewRepresentable {
         /// Ticks or unticks rows so each ends as `on`; a folder ticked goes
         /// whole, with everything inside it.
         func setTicks(_ nodes: [Node], on: Bool) {
-            // Plain rows that don't depend on each other change together, so
-            // the choices are read once for a selection of thousands. Rows of
-            // another kind, or one inside another, go one at a time, in order.
-            let changing = nodes.filter { tick($0) == !on }
-            let paths = changing.compactMap { n -> String? in
+            // Plain rows change together, so the choices are read once for a
+            // selection of thousands; one inside another goes with it. Groups
+            // go before them and small files after, one at a time: each is
+            // ticked only if the rows before it haven't done so.
+            var groups: [Node] = [], plain: [Node] = [], small: [Node] = []
+            for n in nodes {
                 switch n.kind {
-                case .item, .smallFiles: nil
-                default: n.path
+                case .item: groups.append(n)
+                case .smallFiles: small.append(n)
+                default: plain.append(n)
                 }
             }
-            if changing.count > 1, paths.count == changing.count, model.toggle(paths: paths) {
-                refreshVisible()
-                return
+            for n in groups where tick(n) == !on { toggle(n) }
+            let paths = Set(plain.filter { tick($0) == !on }.compactMap(\.path))
+            let outermost = paths.filter { !ProjectsModel.lies(($0 as NSString).deletingLastPathComponent, in: paths) }
+            if !model.toggle(paths: Array(outermost)) {
+                for n in plain where tick(n) == !on { toggle(n) }
             }
-            for n in nodes where tick(n) == !on { toggle(n) }
+            for n in small where tick(n) == !on { toggle(n) }
             refreshVisible()
         }
 

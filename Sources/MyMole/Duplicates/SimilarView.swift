@@ -2,6 +2,7 @@ import MyMoleDesign
 import ImageIO
 import StorageKit
 import SwiftUI
+import Synchronization
 
 /// Identical files or pictures that look alike: the Duplicates pane shows
 /// one or the other, switched in its toolbar.
@@ -299,7 +300,7 @@ struct SimilarView: View {
                         r.badgeHelp = String(localized: "Not alike the best picture itself, only alike another picture of the group. Look at it closely.")
                     }
                     model.keep.mark(&r)
-                    r.bulkCheckable = i.path != g.best?.path
+                    r.bulkCheckable = i.path != g.best?.path && !g.isLinkedOnly(i)
                     return r
                 }
             },
@@ -366,31 +367,76 @@ private struct SimilarStrip: View {
     }
 }
 
+/// Reads small pictures of files, a few at a time on threads of their own,
+/// so paging through groups never fills the threads other work shares. One
+/// no longer wanted is passed over, and a cloud file that isn't downloaded
+/// stays that way.
+final class ThumbnailReader: Sendable {
+    static let shared = ThumbnailReader()
+
+    private let queue: OperationQueue
+    private let decode: @Sendable (String) -> CGImage?
+
+    init(atOnce: Int = 3, decode: @escaping @Sendable (String) -> CGImage? = ThumbnailReader.thumbnail) {
+        self.decode = decode
+        queue = OperationQueue()
+        queue.maxConcurrentOperationCount = atOnce
+        queue.qualityOfService = .utility
+    }
+
+    /// Nil when the picture can't be read, or its task was cancelled first.
+    func read(_ path: String) async -> CGImage? {
+        let decode = decode
+        let result = Reading()
+        let work = BlockOperation { result.image.withLock { $0 = FileSpace.withoutDownloading { decode(path) } } }
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { waiting in
+                // Runs for a cancelled operation too, which never ran its block.
+                work.completionBlock = { waiting.resume(returning: result.image.withLock { $0 }) }
+                queue.addOperation(work)
+            }
+        } onCancel: {
+            work.cancel()
+        }
+    }
+
+    private final class Reading: Sendable {
+        let image = Mutex<CGImage?>(nil)
+    }
+
+    static func thumbnail(_ path: String) -> CGImage? {
+        guard let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 320,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(src, 0, options as CFDictionary)
+    }
+}
+
 /// A small picture of the file, drawn off the main thread.
 private struct Thumbnail: View {
     let path: String
     @State private var image: CGImage?
+    @State private var unreadable = false
 
     var body: some View {
         ZStack {
             Rectangle().fill(.quaternary)
             if let image {
                 Image(decorative: image, scale: 1).resizable().scaledToFit()
+            } else if unreadable {
+                Image(systemName: "photo").font(.title2).foregroundStyle(.secondary)
             } else {
                 ProgressView().controlSize(.small)
             }
         }
         .clipShape(.rect(cornerRadius: 6))
         .task(id: path) {
-            let path = path
-            image = await Task.detached(priority: .utility) { () -> CGImage? in
-                guard let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil) else { return nil }
-                let options: [CFString: Any] = [
-                    kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 320,
-                    kCGImageSourceCreateThumbnailWithTransform: true,
-                ]
-                return CGImageSourceCreateThumbnailAtIndex(src, 0, options as CFDictionary)
-            }.value
+            let read = await ThumbnailReader.shared.read(path)
+            guard !Task.isCancelled else { return }
+            image = read
+            unreadable = read == nil
         }
     }
 }

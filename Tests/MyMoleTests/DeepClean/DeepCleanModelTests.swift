@@ -12,6 +12,18 @@ import Testing
 /// Names of running tools as the model reads them, off the main actor.
 private final class ToolNames: @unchecked Sendable {
     var value: Set<String>? = []
+    /// Holds the next reading of the names, and with it the scan that asks.
+    var hold: DispatchSemaphore?
+    private(set) var waiting = false
+
+    func read() -> Set<String>? {
+        if let gate = hold {
+            hold = nil
+            waiting = true
+            gate.wait()
+        }
+        return value
+    }
 }
 
 @MainActor
@@ -55,7 +67,7 @@ private final class ToolNames: @unchecked Sendable {
             return DeepCleanModel(
                 home: path, base: url.appending(path: "store"), keepURL: url.appending(path: "keep.json"),
                 logURL: url.appending(path: "history.json"), runningApps: { self.running },
-                runningTools: { [toolNames] in toolNames.value }, trash: testBin(url), projectRules: projectRules, quietFor: 0)
+                runningTools: { [toolNames] in toolNames.read() }, trash: testBin(url), projectRules: projectRules, quietFor: 0)
         }
 
     }
@@ -595,5 +607,120 @@ private final class ToolNames: @unchecked Sendable {
         model.stopKeeping([editor])
         model.toggle(editor)
         #expect(model.chosen.contains(editor))
+    }
+
+    @Test func whatCameIntoUseSinceTheLastScanLosesItsChoiceAndTheUsersOwnTickStands() async throws {
+        let home = try Home()
+        let all = FileManager.default.enumerator(atPath: home.path)?.allObjects as? [String] ?? []
+        for rel in all where !rel.contains("com.vendor.Viewer") {
+            try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-3_600)], ofItemAtPath: home.path + "/" + rel)
+        }
+        try home.file("Library/Caches/com.vendor.Viewer/blob")
+        let model = DeepCleanModel(
+            home: home.path, base: home.url.appending(path: "store"), keepURL: home.url.appending(path: "keep.json"),
+            logURL: home.url.appending(path: "history.json"), runningApps: { home.running }, runningTools: { [] },
+            trash: testBin(home.url), projectRules: home.projectRules)
+        model.scan()
+        await model.scanJob?.value
+        let caches = home.path + "/Library/Caches/com.vendor."
+        #expect(model.chosen.isSuperset(of: [caches + "Editor", caches + "Player"]) && !model.chosen.contains(caches + "Viewer"))
+        // Marked as just written, and ticked by the user all the same.
+        model.toggle(caches + "Viewer")
+        try home.file("Library/Caches/com.vendor.Editor/blob")
+        home.running = ["com.vendor.Player"]
+        model.scan()
+        await model.scanJob?.value
+        let editor = try #require(model.candidates.first { $0.path == caches + "Editor" })
+        #expect(model.isJustWritten(editor))
+        #expect(!model.chosen.contains(caches + "Editor") && !model.chosen.contains(caches + "Player"))
+        #expect(model.chosen.contains(caches + "Viewer"))
+    }
+
+    @Test func aScanAfterUndoOrAPartialMoveTicksNothingAgain() async throws {
+        let home = try Home()
+        let model = home.model()
+        model.scan()
+        await model.scanJob?.value
+        let editor = home.path + "/Library/Caches/com.vendor.Editor"
+        let player = home.path + "/Library/Caches/com.vendor.Player"
+        // The user wants the player's cache left alone.
+        try #require(model.chosen.contains(player))
+        model.chosen = [editor]
+        model.trashChosen()
+        while model.trashing { try await Task.sleep(for: .milliseconds(5)) }
+        model.undoTrash()
+        await model.undoJob?.value
+        #expect(model.isStale)
+        model.scanIfNeeded()
+        await model.scanJob?.value
+        #expect(!model.isStale && model.candidates.contains { $0.path == editor } && model.chosen.isEmpty)
+    }
+
+    @Test func choicesMadeOnTheSavedListOutliveTheFirstScan() async throws {
+        let home = try Home()
+        let first = home.model()
+        first.scan()
+        await first.scanJob?.value
+        StoreWrites.flush()
+        let model = home.model()
+        await model.restoreJob?.value
+        try #require(!model.candidates.isEmpty && model.chosen.isEmpty)
+        let editor = home.path + "/Library/Caches/com.vendor.Editor"
+        model.toggle(editor)
+        model.scan()
+        await model.scanJob?.value
+        #expect(model.chosen == [editor])
+    }
+
+    @Test func undoOfWhatAScanFoundAgainListsItOnce() async throws {
+        let home = try Home()
+        let model = home.model()
+        model.scan()
+        await model.scanJob?.value
+        // Emptied item by item, so its folder stays and can fill up again.
+        try home.file(".yarn/berry/cache/a.zip")
+        model.scan()
+        await model.scanJob?.value
+        let yarn = home.path + "/.yarn/berry/cache"
+        model.chosen = [yarn]
+        model.trashChosen()
+        while model.trashing { try await Task.sleep(for: .milliseconds(5)) }
+        try #require(!model.candidates.contains { $0.path == yarn })
+        try home.file(".yarn/berry/cache/b.zip")
+        model.scan()
+        await model.scanJob?.value
+        try #require(model.candidates.contains { $0.path == yarn })
+        model.undoTrash()
+        await model.undoJob?.value
+        #expect(home.exists(".yarn/berry/cache/a.zip"))
+        #expect(model.candidates.count { $0.path == yarn } == 1)
+        #expect(model.totalBytes == model.candidates.reduce(0) { $0 + $1.bytes })
+    }
+
+    @Test func anUndoDuringAScanStartsTheScanOver() async throws {
+        let home = try Home()
+        let model = home.model()
+        model.scan()
+        await model.scanJob?.value
+        let editor = home.path + "/Library/Caches/com.vendor.Editor"
+        model.chosen = [editor]
+        model.trashChosen()
+        while model.trashing { try await Task.sleep(for: .milliseconds(5)) }
+        // The scan passes the folder while it's in the Trash, and is held
+        // there until Undo has put it back.
+        let gate = DispatchSemaphore(value: 0)
+        home.toolNames.hold = gate
+        defer { gate.signal() }
+        model.scan()
+        while !home.toolNames.waiting { try await Task.sleep(for: .milliseconds(5)) }
+        model.undoTrash()
+        await model.undoJob?.value
+        #expect(model.scanning)
+        gate.signal()
+        while model.scanning { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(home.exists("Library/Caches/com.vendor.Editor/blob"))
+        #expect(!model.isStale && model.candidates.count { $0.path == editor } == 1)
+        StoreWrites.flush()
+        #expect(CleanStore.load(home: home.path, base: home.url.appending(path: "store"))?.candidates.contains { $0.path == editor } == true)
     }
 }

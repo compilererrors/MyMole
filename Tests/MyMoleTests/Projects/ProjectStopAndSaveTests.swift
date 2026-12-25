@@ -4,6 +4,7 @@ import Synchronization
 import Testing
 
 @testable import MyMole
+@testable import StorageCore
 
 /// Stopping the pane's walks and moves, and what is saved after a change,
 /// on synthetic projects of the test's own. Scans, measures and checks are
@@ -286,5 +287,74 @@ import Testing
         try await wait { stopped.withLock { $0 } }
         #expect(stopped.withLock { $0 })
         #expect(m.contents[box.build] == nil && m.loadingContents[box.build] == nil)
+    }
+
+    /// Chosen for having been left alone, on the saved result of an earlier
+    /// day; the scan then finds that it was used since.
+    @Test func whatAScanFindsChangedIsNoLongerChosenForItsAge() async throws {
+        let box = Box()
+        let old = Date().addingTimeInterval(-200 * 86_400)
+        let project = box.footprint.project
+        func footprint(_ dates: [(name: String, modified: Date)]) -> ProjectFootprint {
+            ProjectFootprint(project: project, items: dates.map { d in
+                FootprintItem(id: "inside:" + d.name, category: .build, title: d.name, location: project.path, attribution: .inside,
+                              entries: [FootprintEntry(path: project.path + "/" + d.name, bytes: 2_000, modified: d.modified)])
+            })
+        }
+        let before = footprint([(".build", old), ("dist", old)])
+        let after = ProjectListing(footprints: [footprint([(".build", Date()), ("dist", old)])])
+        let dist = project.path + "/dist"
+        func scanned(_ choose: (ProjectsModel) -> Void) async throws -> Set<String> {
+            let m = ProjectsModel(footprints: [before], base: box.store, defaults: testDefaults(in: box.store),
+                                  logURL: box.root.appending(path: "history.json"))
+            choose(m)
+            #expect(m.chosen == [box.build, dist])
+            m.listProjects = { _, _, _, _, _, _ in after }
+            m.scan()
+            await m.scanJob?.value
+            try await wait { !m.scanning }
+            return m.chosen
+        }
+        #expect(try await scanned { $0.chooseRebuildable(in: [project.id]) } == [dist])
+        #expect(try await scanned { m in
+            m.age = .quarter
+            before.items.forEach(m.toggle)
+        } == [dist])
+        #expect(try await scanned { m in
+            m.acceptUnused(UnusedOffer(paths: [box.build, dist], bytes: 4_000, days: 180, scope: [project.id]))
+        } == [dist])
+        // Ticked by hand, whatever its age: the user's own choice stands.
+        #expect(try await scanned { m in before.items.forEach(m.toggle) } == [box.build, dist])
+    }
+
+    @Test func anOfferDoesntChooseWhatChangedSince() throws {
+        let box = Box()
+        let m = box.model()
+        let item = FootprintItem(id: "inside:.build", category: .build, title: ".build", location: box.project, attribution: .inside,
+                                 entries: [FootprintEntry(path: box.build, bytes: 2_000, modified: Date())])
+        let changed = ProjectsModel(footprints: [ProjectFootprint(project: box.footprint.project, items: [item])], base: box.store,
+                                    defaults: testDefaults(in: box.store), logURL: box.root.appending(path: "history.json"))
+        let offer = UnusedOffer(paths: [box.build], bytes: 2_000, days: 180, scope: [box.project])
+        m.acceptUnused(offer)
+        changed.acceptUnused(offer)
+        #expect(m.chosen == [box.build] && changed.chosen.isEmpty)
+    }
+
+    /// The last projects measured may not have been delivered when the scan ends.
+    @Test func whatWasReadInsideAnEntryIsReadAgainAfterAQuickScan() async throws {
+        let box = Box()
+        let m = box.model()
+        let tree = Folder(name: ".build", parent: nil, rootPath: box.build)
+        m.contents[box.build] = tree
+        let fresh = box.footprint
+        m.listProjects = { _, _, _, _, onFound, onProject in
+            onFound([fresh])
+            onProject(fresh)
+            return ProjectListing(footprints: [fresh])
+        }
+        m.scan()
+        await m.scanJob?.value
+        try await wait { !m.scanning }
+        #expect(m.contents[box.build] == nil)
     }
 }

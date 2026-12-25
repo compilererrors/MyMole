@@ -121,6 +121,7 @@ final class ProjectsModel {
             choiceIndex = nil
             // Nothing chosen: nothing is left out of anything either.
             if chosen.isEmpty && !excluded.isEmpty { excluded = [] }
+            if !unchangedSince.isEmpty { unchangedSince = unchangedSince.filter { chosen.contains($0.key) } }
         }
     }
     // The choice state below is changed only by ProjectsModel+Choices.swift,
@@ -132,14 +133,21 @@ final class ProjectsModel {
     var excluded = Set<String>() {
         didSet { choiceIndex = nil }
     }
+    /// Entries chosen because they hadn't changed since a date → that date.
+    /// One found to have changed later is no longer what was chosen.
+    @ObservationIgnored private var unchangedSince: [String: Date] = [:]
     /// Sizes of chosen parts, noted when they were chosen.
     @ObservationIgnored var partInfo: [String: FootprintEntry] = [:]
-    /// Counts part sizes measured after they were chosen, so totals redraw.
+    /// Counts part sizes and small files read after they were chosen, so
+    /// totals and tick boxes redraw.
     var partSizes = 0
     @ObservationIgnored var choiceIndex: ChoiceIndex?
     /// Folder → its small files, as read when their row was ticked.
     @ObservationIgnored var smallFiles: [String: Set<String>] = [:]
-    @ObservationIgnored var readingSmallFiles = Set<String>()
+    /// Folders whose small files are being read for a tick; a move waits for them.
+    var readingSmallFiles = Set<String>()
+    /// Folders whose ticked small files are read again → the read that counts.
+    var smallFileChecks: [String: UUID] = [:]
     @ObservationIgnored var readSmallFiles: @Sendable (String) -> [FootprintEntry]? = { SmallFileList.read(in: $0) }
     /// What's inside entries the user opened, measured on demand; the most
     /// recent few are kept.
@@ -328,6 +336,7 @@ final class ProjectsModel {
         scanning = true
         scanInBackground = background
         measuredCount = 0
+        delivered = []
         let roots = roots
         let rules = rules
         let level = PerformanceLevel.inEffect()
@@ -504,6 +513,7 @@ final class ProjectsModel {
             guard let i = position[f.id] else { continue }
             replaced += updated[i].items.flatMap(\.entries).map(\.path)
             updated[i] = f
+            delivered.insert(f.id)
             count += 1
         }
         guard count > 0 else { return }
@@ -519,6 +529,9 @@ final class ProjectsModel {
         scanning = false
         progress = nil
         guard !run.isCancelled else { return }
+        // The last ones measured may not have been delivered yet: what was
+        // read inside them before is as old as in the others.
+        dropContents(touching: footprints.filter { !delivered.contains($0.id) }.flatMap(\.items).flatMap(\.entries).map(\.path))
         footprints = listing.footprints
         scannedAt = Date()
         prune()
@@ -548,6 +561,8 @@ final class ProjectsModel {
         StoreWrites.submit { ProjectStore.forgetLast(base: base) }
     }
 
+    /// Projects the running scan has shown measured.
+    @ObservationIgnored private var delivered = Set<String>()
     private var saveGeneration = 0
     /// The last scan couldn't read a searched folder, a place outside the
     /// projects or part of one, so what it shows may be short of projects
@@ -557,9 +572,14 @@ final class ProjectsModel {
     /// what's in them isn't listed.
     private(set) var unreadablePlaces: [String] = []
 
-    /// Chosen paths and selected rows that no longer exist.
+    /// Chosen paths and selected rows that no longer exist, and entries
+    /// chosen for their age that turn out to have changed since.
     private func prune() {
-        let kept = chosen.filter { owner(of: $0) != nil }
+        let kept = chosen.filter { p in
+            guard let o = owner(of: p) else { return false }
+            guard let limit = unchangedSince[p], o.entry.path == p else { return true }
+            return o.entry.modified < limit
+        }
         if kept.count != chosen.count { chosen = kept }
         tidyExcluded()
         selection.formIntersection(Set(footprints.map(\.id)))
@@ -645,7 +665,7 @@ final class ProjectsModel {
         if let known = index.entries { return known }
         let ix = index
         let entries: [Chosen] = chosen.sorted().compactMap { p in
-            guard let o = owner(of: p), marker(above: p, top: o.entry.path)?.chosen != true else { return nil }
+            guard let o = owner(of: p), marker(above: p)?.chosen != true else { return nil }
             let base = p == o.entry.path ? o.entry : partInfo[p] ?? FootprintEntry(path: p, bytes: 0, modified: .distantPast)
             let left = ix.leftOut[p] ?? 0
             if left == 0 && p == o.entry.path { return o }
@@ -679,49 +699,74 @@ final class ProjectsModel {
 
     enum Check { case off, mixed, on }
 
+    /// Read from the item's own entries: another project has groups with
+    /// the same id.
     func check(_ item: FootprintItem) -> Check {
-        guard let counts = index.perItem[item.id] else { return .off }
-        if counts.whole == 0 && !counts.parts { return .off }
-        return !counts.parts && counts.whole >= eligible(item).count ? .on : .mixed
+        guard item.removable, !chosen.isEmpty else { return .off }
+        let (chosen, excluded, holding, cutoff) = (chosen, excluded, index.holding, age.cutoff)
+        // Entries side by side share what's above them: it's looked up once.
+        var above: [String: Bool] = [:]
+        var some = false
+        var all = true
+        for e in item.entries where !isKeptElsewhere(e.path) {
+            if holding.contains(e.path) { return .mixed }
+            var goes = chosen.contains(e.path)
+            if !goes, !excluded.contains(e.path) {
+                let folder = (e.path as NSString).deletingLastPathComponent
+                goes = above[folder] ?? (Self.marker(above: e.path, chosen: chosen, excluded: excluded)?.chosen == true)
+                above[folder] = goes
+            }
+            if goes { some = true } else if cutoff.map({ e.modified < $0 }) ?? true { all = false }
+        }
+        return !some ? .off : all ? .on : .mixed
     }
 
     /// Off or partly chosen: everything the age filter allows goes. Fully
     /// chosen: nothing does.
     func toggle(_ item: FootprintItem) {
-        if check(item) == .on {
-            clear(item)
-        } else {
-            clear(item)
-            choose(eligible(item).map(\.path))
-        }
+        let on = check(item) != .on
+        unchoose(item.entries.map(\.path))
+        if on { choose(eligible(item).map(\.path), unchangedSince: age.cutoff) }
     }
 
     /// Chooses whole entries; whatever was chosen or left out inside them
-    /// is part of them again.
-    private func choose(_ entries: [String]) {
+    /// is part of them again. `limit` is the date they were picked for not
+    /// having changed since.
+    private func choose(_ entries: [String], unchangedSince limit: Date? = nil) {
         guard !entries.isEmpty else { return }
         let picked = Set(entries)
-        let inside = { (p: String) in picked.contains { p.hasPrefix($0 + "/") } }
-        var c = chosen.filter { !inside($0) }
-        c.formUnion(picked)
-        excluded = excluded.filter { !inside($0) && !picked.contains($0) }
+        let x = excluded.filter { !Self.lies($0, in: picked) }
+        var c = chosen.filter { !Self.lies(($0 as NSString).deletingLastPathComponent, in: picked) }
+        // Outermost first: an entry inside one that goes is taken with it.
+        let added = picked.sorted { $0.count < $1.count }.filter { p in
+            guard !c.contains(p), Self.marker(above: p, chosen: c, excluded: x)?.chosen != true else { return false }
+            c.insert(p)
+            return true
+        }
+        excluded = x
         chosen = c
+        if let limit { for p in added { unchangedSince[p] = limit } }
     }
 
-    private func clear(_ item: FootprintItem) {
-        let mine = { (p: String) in self.owner(of: p)?.item.id == item.id }
-        excluded = excluded.filter { !mine($0) }
-        chosen = chosen.filter { !mine($0) }
+    /// Nothing of these entries goes: what's chosen or left out inside them
+    /// is forgotten, and one inside something chosen is left out of it.
+    private func unchoose(_ entries: [String]) {
+        guard !chosen.isEmpty, !entries.isEmpty else { return }
+        let picked = Set(entries)
+        var x = excluded.filter { !Self.lies($0, in: picked) }
+        let c = chosen.filter { !Self.lies($0, in: picked) }
+        for p in picked.sorted(by: { $0.count < $1.count }) where Self.marker(above: p, chosen: c, excluded: x)?.chosen == true {
+            x.insert(p)
+        }
+        excluded = x
+        chosen = c
     }
 
     func setListedItems(_ items: [FootprintItem], checked: Bool) {
         guard !trashing, !scanning else { return }
         let items = items.filter(\.removable)
-        let ids = Set(items.map(\.id))
-        let mine = { (path: String) in self.owner(of: path).map { ids.contains($0.item.id) } == true }
-        excluded = excluded.filter { !mine($0) }
-        chosen = chosen.filter { !mine($0) }
-        if checked { choose(items.flatMap { eligible($0).map(\.path) }) }
+        unchoose(items.flatMap(\.entries).map(\.path))
+        if checked { choose(items.flatMap { eligible($0).map(\.path) }, unchangedSince: age.cutoff) }
     }
 
     /// Chooses the rebuildable data (dependencies, build output, caches) of
@@ -734,6 +779,8 @@ final class ProjectsModel {
     func chooseRebuildable(in ids: some Collection<String>, now: Date = Date()) {
         var recent = 0
         var byName = 0
+        let quiet = now.addingTimeInterval(-Self.recentlyActive)
+        let limit = age.cutoff.map { min($0, quiet) } ?? quiet
         for id in ids {
             guard let f = footprint(id) else { continue }
             for item in f.items where item.category.rebuildable || item.category == .marked {
@@ -743,9 +790,9 @@ final class ProjectsModel {
                     continue
                 }
                 let entries = eligible(item)
-                let old = entries.filter { now.timeIntervalSince($0.modified) > Self.recentlyActive }
+                let old = entries.filter { $0.modified < quiet }
                 recent += entries.count - old.count
-                choose(old.map(\.path))
+                choose(old.map(\.path), unchangedSince: limit)
             }
         }
         var left: [String] = []
@@ -792,7 +839,7 @@ final class ProjectsModel {
             show(Notice(text: UnusedFailure.noAnswer.text, canUndo: false))
             return
         }
-        let paths = stillUnused(found, in: ids)
+        let paths = stillUnused(found, in: ids, since: cutoff)
         guard !paths.isEmpty else {
             show(Notice(text: String(localized: "Nothing here has gone unused for \(UnusedChoice.daysText(days))."), canUndo: false))
             return
@@ -803,23 +850,23 @@ final class ProjectsModel {
         unusedOffer = UnusedOffer(paths: paths, bytes: bytes, days: days, scope: ids)
     }
 
-    /// A scan or a rule change since the offer may have replaced or kept some entries.
-    private func stillUnused(_ paths: [String], in ids: [String]) -> [String] {
-        let still = Set(unusedCandidates(in: ids).map(\.path))
+    /// A scan or a rule change since the offer may have replaced or kept
+    /// some entries, or found that they changed.
+    private func stillUnused(_ paths: [String], in ids: [String], since cutoff: Date) -> [String] {
+        let still = Set(unusedCandidates(in: ids).lazy.filter { $0.lastChange < cutoff }.map(\.path))
         return paths.filter(still.contains)
     }
 
     func acceptUnused(_ offer: UnusedOffer) {
         defer { unusedOffer = nil }
         guard !trashing else { return }
-        choose(stillUnused(offer.paths, in: offer.scope))
+        let cutoff = UnusedChoice.cutoff(days: offer.days)
+        choose(stillUnused(offer.paths, in: offer.scope, since: cutoff), unchangedSince: age.cutoff.map { min($0, cutoff) } ?? cutoff)
     }
 
     func clearChoice(in ids: some Collection<String>) {
-        for id in ids {
-            guard let f = footprint(id) else { continue }
-            for item in f.items { clear(item) }
-        }
+        let ids = Set(ids)
+        unchoose(footprints.filter { ids.contains($0.id) }.flatMap(\.items).filter(\.removable).flatMap(\.entries).map(\.path))
     }
 
     // MARK: Trash
@@ -828,10 +875,14 @@ final class ProjectsModel {
     /// list when it ends, so a move waits for it, as in the other panes.
     var trashBlocker: String? {
         if rulesError != nil { return String(localized: "Your project rules couldn't be read") }
-        if scanning || refreshingContents != nil { return String(localized: "Wait for the scan to finish.") }
+        if scanning || refreshingContents != nil || choosingSmallFiles { return String(localized: "Wait for the scan to finish.") }
         if trashing { return String(localized: "Moving to the Trash…") }
         return nil
     }
+
+    /// A tick of small files takes effect once they're read: a move begun
+    /// before that would go against it.
+    private var choosingSmallFiles: Bool { !readingSmallFiles.isEmpty || !smallFileChecks.isEmpty }
 
     /// Moves the chosen entries to the Trash off the main thread. The rules
     /// are read again from disk first, and a list that can't be read stops
@@ -846,7 +897,7 @@ final class ProjectsModel {
         guard !picked.isEmpty, !trashing else { return }
         // A scan that started after the move was asked for would put back
         // in the list what the move takes out of it.
-        guard !scanning, refreshingContents == nil else {
+        guard !scanning, refreshingContents == nil, !choosingSmallFiles else {
             show(Notice(text: String(localized: "Nothing was moved: a scan is running. Try again when it's done."), canUndo: false))
             return
         }
@@ -971,7 +1022,7 @@ final class ProjectsModel {
         let moved = Set(outcome.moved.map(\.original.path))
         // Gone whole: moved itself, not just around something kept.
         let whole = Set(plan.filter { top, paths in paths == [top] && moved.contains(top) }.keys)
-        let gone = picked.filter { Self.lies($0.entry.path, in: whole) }
+        var gone = picked.filter { Self.lies($0.entry.path, in: whole) }
         let wholeGone = gone.filter { whole.contains($0.entry.path) }
         let freed = Self.frees(wholeGone)
         let movedBytes = wholeGone.reduce(0) { $0 + $1.entry.bytes }
@@ -981,6 +1032,17 @@ final class ProjectsModel {
             if let g = goneByProject[footprints[i].id] { footprints[i].remove(paths: Set(g.filter { !$0.part }.map(\.entry.path))) }
         }
         chosen.subtract(gone.map(\.entry.path))
+        // Another entry inside a folder that went is gone with it. It counts
+        // nothing of its own; its project is measured again, as for a part.
+        if !whole.isEmpty {
+            for f in footprints {
+                for item in f.items where item.removable {
+                    for e in item.entries where Self.lies(e.path, in: whole) {
+                        gone.append(Chosen(project: f.id, item: item, entry: FootprintEntry(path: e.path, bytes: 0, modified: e.modified), part: true))
+                    }
+                }
+            }
+        }
         let stayed = partly.union(held.keys)
         if !stayed.isEmpty { chosen = chosen.filter { !Self.lies($0, in: stayed) } }
         tidyExcluded()

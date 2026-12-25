@@ -49,7 +49,8 @@ struct HistoryView: View {
             if app.cleanupHistory.records == nil {
                 DSLoading("Reading the history…")
             } else if app.cleanups.isEmpty {
-                CenterCard(symbol: "leaf", title: "No History Yet", subtitle: "Cleanups you run show up here.") {}
+                ContentUnavailableView("No History Yet", systemImage: "clock.arrow.circlepath", description: Text("Cleanups you run show up here."))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 VStack(spacing: 0) {
                     DSPaneHeader {

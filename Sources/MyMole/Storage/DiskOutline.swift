@@ -194,7 +194,6 @@ struct DiskOutline: NSViewRepresentable {
         private var closing: (path: String, expanded: Set<String>)?
         private var lastMarks: Set<String>?
         private var marksKnown = false
-        private var lastSortRequest: UUID?
         private var density = Density.current
 
         init(_ parent: DiskOutline) { self.parent = parent }
@@ -224,9 +223,9 @@ struct DiskOutline: NSViewRepresentable {
         }
 
         @discardableResult func applySortRequest() -> Bool {
-            guard let request = parent.sortRequest, lastSortRequest != request.id, let outline,
+            guard let request = parent.sortRequest, !request.use.done, let outline,
                   let column = outline.tableColumns.first(where: { $0.identifier.rawValue == request.column.rawValue }) else { return false }
-            lastSortRequest = request.id
+            request.use.done = true
             column.isHidden = false
             outline.sortDescriptors = [NSSortDescriptor(key: request.column.rawValue, ascending: request.ascending)]
             outline.fitFlexibleColumn(FileColumn.name.rawValue)

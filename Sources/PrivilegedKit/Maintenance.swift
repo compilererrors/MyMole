@@ -40,14 +40,17 @@ public enum MaintenanceTask: String, CaseIterable, Codable, Sendable, Identifiab
         }
     }
 
+    /// Whether it moves the user's files to the Trash, like a pane's move.
+    public var movesFiles: Bool { self == .savedState || self == .brokenPreferences }
+
     /// What it disturbs while it runs, and what can't be undone: so a task
     /// is run for its problem, not as a general speed-up.
     public var effect: String {
         switch self {
         case .quickLook: String(localized: "Finder makes thumbnails again as you browse. Nothing to undo.")
         case .launchServices: String(localized: "An app may ask once which app opens a kind of file. Can't be undone; macOS keeps it up to date from then on.")
-        case .savedState: String(localized: "Undo puts them back.")
-        case .brokenPreferences: String(localized: "Undo puts them back.")
+        case .savedState: String(localized: "Put Back in the Trash returns them.")
+        case .brokenPreferences: String(localized: "Put Back in the Trash returns them.")
         case .networkDSStore: String(localized: "A Finder setting; Finder's folder views on those drives aren't remembered from then on.")
         case .flushDNS: String(localized: "Sites look up their address again on the next visit. Nothing to undo.")
         case .periodic: String(localized: "Runs a few minutes in the background. Trimmed logs can't be put back.")

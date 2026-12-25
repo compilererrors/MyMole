@@ -39,7 +39,10 @@ struct DuplicatesView: View {
         }
         .dsBottom(showing: !model.chosen.isEmpty, feedback: model.notice?.text) {
             DSActionBar {
-                DSText("\(model.chosen.count.formatted()) chosen · \(fmt(model.chosenBytes))", .lead)
+                DSText(
+                    String(localized: "\(model.chosen.count.formatted()) chosen · \(fmt(model.chosenBytes))")
+                        + (filtered.settled ? DSFilterField.hiddenNote(chosen: model.chosen, shown: filtered.value.paths) : ""),
+                    .lead)
             } trailing: {
                 Button("Unchoose All") { model.chosen = [] }
                 Button("Share Storage…") { sharing = true }
@@ -212,6 +215,8 @@ struct DuplicatesView: View {
     struct Listed: Sendable {
         var groups: [DuplicateGroup] = []
         var rows: [FileRow] = []
+        /// Every copy in them.
+        var paths = Set<String>()
     }
 
     private var filtered: OffMain<Listed> { model.filtered }
@@ -230,7 +235,7 @@ struct DuplicatesView: View {
             FileRow(
                 id: g.id, name: g.files[0].name, size: g.bytes, freeable: g.spare, items: g.files.count, symbol: "doc.on.doc",
                 subtitle: String(localized: "\(g.files.count) copies · \(folders(g))"))
-        })
+        }, paths: Set(groups.flatMap { $0.files.map(\.path) }))
     }
 
     private var groups: some View {

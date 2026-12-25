@@ -83,8 +83,9 @@ package final class ColumnStore {
 
     package func save() {
         guard let table else { return }
+        let viewport = (table as? any UserColumnTable)?.columnViewport
         let entries: [[String: Any]] = table.tableColumns.map {
-            ["id": $0.identifier.rawValue, "width": Double($0.width), "hidden": $0.isHidden]
+            ["id": $0.identifier.rawValue, "width": Double(viewport?.widthToSave($0) ?? $0.width), "hidden": $0.isHidden]
         }
         defaults.set(entries, forKey: key)
     }

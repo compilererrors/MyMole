@@ -33,6 +33,7 @@ final class DevToolsModel {
     private(set) var removalProgress: (done: Int, total: Int)?
     private(set) var stopping = false
     @ObservationIgnored private var run: DevTools.RemovalProgress?
+    @ObservationIgnored var jobs = TrashJobs.shared
     private(set) var chosen = Set<String>()
     var listing: DevTools.Listing? { inventory?.listing }
     var rows: [FileRow] { inventory?.rows ?? [] }
@@ -40,9 +41,11 @@ final class DevToolsModel {
     let home: String
     private let runner: CommandRunner
     private let running: @Sendable () -> Set<String>?
+    private let logURL: URL
 
     init(home: String = Home.path, runner: CommandRunner = DevToolsModel.liveRunner,
-         running: @escaping @Sendable () -> Set<String>? = { RunningTools.names() }) {
+         running: @escaping @Sendable () -> Set<String>? = { RunningTools.names() }, logURL: URL) {
+        self.logURL = logURL
         self.home = home
         self.runner = runner
         self.running = running
@@ -127,14 +130,19 @@ final class DevToolsModel {
         let progress = DevTools.RemovalProgress(total: items.count)
         run = progress
         removalProgress = (0, items.count)
+        // One destructive job at a time, and quitting stops it and waits.
+        let job = jobs.prepare(.deleteForGood)
         let interval = Responsiveness.current().publishInterval
         let poller = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self, self.run === progress else { return }
+                if job.isStopped { self.stop() }
                 if self.removalProgress?.done != progress.done { self.removalProgress = (progress.done, progress.total) }
                 try? await Task.sleep(for: interval)
             }
         }
+        _ = await jobs.begin(job)
+        if job.isStopped { stop() }
         let (home, runner, running) = (home, runner, running)
         let result = await Task.detached(priority: .userInitiated) {
             let tools = DevTools.Tools.find(home: home, exists: runner.exists)
@@ -148,9 +156,22 @@ final class DevToolsModel {
         removalProgress = nil
         stopping = false
         report = result
+        CleanupLog.submit(Self.record(result, of: items), to: logURL)
         chosen.subtract(result.removed)
         removing = false
+        jobs.end(job)
         await load()
+    }
+
+    /// History's line for a removal: what went to the Trash apart from what
+    /// a tool deleted. An item Stop cut short counts as not removed.
+    static func record(_ report: DevTools.Report, of items: [DevTools.Item]) -> CleanupRecord {
+        let removed = Set(report.removed)
+        let gone = items.filter { removed.contains($0.id) }
+        let trashed = gone.count { $0.removal?.movesToTrash == true }
+        return CleanupRecord(
+            source: CleanupSource.developerTools.rawValue, items: trashed, bytes: gone.reduce(0) { $0 + ($1.bytes ?? 0) },
+            failed: report.failed.count + report.refused.count + report.interrupted.count, deleted: gone.count - trashed)
     }
 
     var canStop: Bool { removing && !stopping }

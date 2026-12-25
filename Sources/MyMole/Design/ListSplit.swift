@@ -85,6 +85,7 @@ package final class ListSplitController: NSViewController {
         view.addSubview(handle)
         view.addSubview(list.view)
         handle.separator = true
+        handle.sizesTrailing = true
         handle.setAccessibilityRole(.splitter)
         handle.setAccessibilityLabel(String(localized: "List width"))
         handle.setAccessibilityIdentifier("storage.list-width")

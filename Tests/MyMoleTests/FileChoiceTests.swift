@@ -151,6 +151,49 @@ import Testing
         checkbox.performClick(nil)
         #expect(calls == 2 && checkbox.state == .off)
     }
+    /// AppKit flips a box before the model is asked. When the model says no,
+    /// no marks change, and the box still has to show what is chosen.
+    @Test func aRefusedChoiceLeavesTheBoxAsItWas() async throws {
+        let rows = [FileRow(id: "/synthetic/a", name: "a", size: 2), FileRow(id: "/synthetic/b", name: "b", size: 1)]
+        var asked = 0
+        let view = FileTable(rows: rows, columns: [.name, .size], autosave: "", selection: .constant([]),
+                             marks: ["/synthetic/b"], onToggleMark: { _ in asked += 1 })
+        let coordinator = view.makeCoordinator()
+        let table = FileTableView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+        table.addTableColumn(NSTableColumn(identifier: .init(FileColumn.name.rawValue)))
+        table.dataSource = coordinator
+        table.delegate = coordinator
+        coordinator.table = table
+        coordinator.load(rows, marks: ["/synthetic/b"], selection: [])
+        table.layoutSubtreeIfNeeded()
+        let cell = try #require(table.view(atColumn: 0, row: 0, makeIfNecessary: true) as? FileNameCell)
+        let checkbox = try #require(cell.subviews.compactMap { $0 as? NSButton }.first)
+        try #require(checkbox.state == .off)
+        checkbox.performClick(nil)
+        for _ in 0..<200 where checkbox.state == .on { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(asked == 1 && checkbox.state == .off)
+    }
+
+    /// The Sort menu's choice is for the table on screen; one made later
+    /// keeps what the user has since chosen in a header.
+    @Test func aSortFromTheMenuIsUsedOnce() {
+        let request = FileSortRequest(column: .size, ascending: true)
+        func table(_ autosave: String) -> (FileTableView, FileTable.Coordinator) {
+            let view = FileTable(rows: [], columns: [.name, .size], autosave: autosave, sortRequest: request, selection: .constant([]))
+            let coordinator = view.makeCoordinator()
+            let table = FileTableView()
+            for c in [FileColumn.name, .size] { table.addTableColumn(NSTableColumn(identifier: .init(c.rawValue))) }
+            table.sortDescriptors = [NSSortDescriptor(key: FileColumn.name.rawValue, ascending: true)]
+            coordinator.table = table
+            coordinator.applySortRequest()
+            return (table, coordinator)
+        }
+        let first = table("")
+        #expect(first.0.sortDescriptors.first?.key == FileColumn.size.rawValue)
+        let second = table("")
+        #expect(second.0.sortDescriptors.first?.key == FileColumn.name.rawValue)
+    }
+
     @Test func protectedAndRequiredChoicesIgnoreClicksAndReuseRemainsEditable() throws {
         let cell = FileNameCell(identifier: .init("synthetic-choice"))
         var calls = 0

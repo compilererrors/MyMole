@@ -125,6 +125,7 @@ final class MaintenanceModel {
     /// How many of the run's tasks are done, of how many, while it runs.
     private(set) var runProgress: (done: Int, total: Int)?
     private(set) var runStopping = false
+    @ObservationIgnored var jobs = TrashJobs.shared
     @ObservationIgnored private(set) var runJob: Task<Void, Never>?
     var canStopRun: Bool { phase == .running && !runStopping }
 
@@ -147,21 +148,29 @@ final class MaintenanceModel {
         let root = all.filter(\.needsRoot)
         let engine = engine
         runProgress = (0, all.count)
+        // Quitting stops the run before its next task and waits for the one
+        // under way. It takes a turn only for a task that moves files, so a
+        // long check of the disk holds up no other move.
+        let job = jobs.prepare(.moveToTrash)
         defer {
+            jobs.end(job)
             runProgress = nil
             runStopping = false
             runJob = nil
         }
         var ran: [MaintenanceTask] = []
         for t in user {
-            if runStopping { break }
+            if runStopping || job.isStopped { break }
             current = t
+            let turn = t.movesFiles ? await jobs.begin(.moveToTrash) : nil
+            defer { if let turn { jobs.end(turn) } }
+            if runStopping || job.isStopped { break }
             let r = await PrivilegedClient.waiting { engine.run(t) }
             reports[t] = r
             ran.append(t)
             runProgress?.done += 1
         }
-        if !root.isEmpty, !runStopping {
+        if !root.isEmpty, !runStopping, !job.isStopped {
             ran += root
             current = root.first
             do {

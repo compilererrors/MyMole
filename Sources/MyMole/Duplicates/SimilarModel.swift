@@ -147,22 +147,32 @@ final class SimilarModel {
         progress = nil
         step = nil
         guard !run.isCancelled, let found else { return }
+        let before = chosen.reduce(into: [String: SimilarGroup]()) { $0[$1] = group(of: $1) }
         groups = found.groups
         unreadable = found.unreadable
         truncated = found.truncated
         pictureLimit = found.limit
         scannedAt = .now
         let paths = Set(found.groups.flatMap { $0.images.map(\.path) })
-        var kept = chosen.intersection(paths)
-        for group in groups where group.images.allSatisfy({ kept.contains($0.path) }) {
-            if let best = group.best { kept.remove(best.path) }
-        }
-        chosen = kept
+        chosen = Set(chosen.filter { p in
+            guard let old = before[p], let new = group(of: p) else { return false }
+            return Self.stillStands(p, from: old, in: new)
+        })
         fileSelection.formIntersection(paths)
         selection.formIntersection(Set(found.groups.map(\.id)))
         if selection.isEmpty, let first = found.groups.first { selection = [first.id] }
         keep = await keep.reloaded()
         chosen = chosen.filter { !keep.protects($0) }
+    }
+
+    /// A picture was chosen because a better one stays. That holds in the
+    /// new group while its best was in the old one too, isn't the picture
+    /// itself, and is alike it, or is the best the user chose it beside.
+    private static func stillStands(_ path: String, from old: SimilarGroup, in new: SimilarGroup) -> Bool {
+        guard let best = new.best, best.path != path, old.images.contains(where: { $0.path == best.path }),
+              let image = new.images.first(where: { $0.path == path }) else { return false }
+        if !new.isLinkedOnly(image) { return true }
+        return old.best?.path == best.path && old.images.contains { $0.path == path && old.isLinkedOnly($0) }
     }
 
     // MARK: Reading
@@ -275,25 +285,43 @@ final class SimilarModel {
         let listed = Set(paths)
         if !checked { chosen.subtract(listed); return }
         var next = chosen
+        var linked = 0
         for group in groups where group.images.contains(where: { listed.contains($0.path) }) {
             guard let retained = group.best else { continue }
             next.remove(retained.path)
-            next.formUnion(group.images.filter { listed.contains($0.path) && $0.path != retained.path && !keep.protects($0.path) }.map(\.path))
+            next.formUnion(group.images.filter { listed.contains($0.path) && isExtra($0, in: group) }.map(\.path))
+            linked += group.images.count { group.isLinkedOnly($0) && !next.contains($0.path) }
         }
         chosen = next
+        sayLeft(linked)
+    }
+
+    /// Whether a choice of many takes the picture: not the best one, nothing
+    /// kept, and nothing that's only alike another picture of the group,
+    /// which may be the only one of what it shows.
+    private func isExtra(_ image: SimilarImage, in group: SimilarGroup) -> Bool {
+        image.path != group.best?.path && !group.isLinkedOnly(image) && !keep.protects(image.path)
+    }
+
+    private func sayLeft(_ linked: Int) {
+        guard linked > 0 else { return }
+        show(Notice(text: String(localized: "Left unchosen: \(String(localized: "\(linked) pictures")); tick them yourself if they can go"), canUndo: false))
     }
 
     /// In the selected groups, or in all when none is selected: every picture
-    /// but the best one, the one with the most pixels.
+    /// but the best one, the one with the most pixels. Pictures not alike the
+    /// best one itself are left for the user to choose.
     func chooseAllButBest(in groupIDs: Set<String>? = nil) {
         let targets = groupIDs.map { ids in groups.filter { ids.contains($0.id) } } ?? (selection.isEmpty ? groups : shownGroups)
         var next = chosen
+        var linked = 0
         for g in targets {
-            guard let best = g.best else { continue }
             next.subtract(g.images.map(\.path))
-            next.formUnion(g.images.filter { $0.path != best.path && !keep.protects($0.path) }.map(\.path))
+            next.formUnion(g.images.filter { isExtra($0, in: g) }.map(\.path))
+            linked += g.images.count(where: g.isLinkedOnly)
         }
         chosen = next
+        sayLeft(linked)
     }
 
     func keepAlways(_ paths: [String]) { changeKeep(keep: paths, stop: []) }

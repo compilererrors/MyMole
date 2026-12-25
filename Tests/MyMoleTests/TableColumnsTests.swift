@@ -87,6 +87,34 @@ import Testing
         #expect(menu().items.filter { $0.state == .on }.map(\.title) == [String(localized: "Name, A to Z")])
     }
 
+    /// How the list is shown can change before there's a table to sort.
+    @Test func theViewMenuHoldsTheListsShapeOrderAndColumns() throws {
+        var shown = "tree"
+        var request: FileSortRequest?
+        func menu(_ table: NSTableView?, filtered: Bool = false) -> NSMenu {
+            let menu = NSMenu()
+            menu.autoenablesItems = false
+            TableColumnsButton.Coordinator.fill(menu, views: .init(choices: [
+                .init(title: "Tree", symbol: "list.bullet.indent", isOn: shown == "tree", isEnabled: !filtered) { shown = "tree" },
+                .init(title: "List", symbol: "list.bullet", isOn: shown == "list", isEnabled: !filtered) { shown = "list" },
+            ], help: "", sort: { request = $0 }), table: table)
+            return menu
+        }
+        #expect(menu(nil).items.map(\.title) == ["Tree", "List"])
+        try invoke("List", in: menu(nil))
+        #expect(shown == "list" && menu(nil).items.filter { $0.state == .on }.map(\.title) == ["List"])
+        #expect(menu(nil, filtered: true).items.allSatisfy { !$0.isEnabled })
+
+        let table = FileTableView()
+        for id in ["name", "size", "modified"] { table.addTableColumn(NSTableColumn(identifier: .init(id))) }
+        let full = menu(table)
+        let sort = try #require(full.item(withTitle: String(localized: "Sort"))?.submenu)
+        try invoke(String(localized: "Newest First"), in: sort)
+        #expect(request?.column == .modified && request?.ascending == false)
+        let columns = try #require(full.item(withTitle: String(localized: "Columns"))?.submenu)
+        #expect(columns.item(withTitle: String(localized: "Show All Columns")) != nil)
+    }
+
     @Test func buttonFindsOnlyItsOwnVisibleTableAndEmptyTablesKeepColumnAccess() throws {
         let root = NSView()
         let first = FileTableView(), second = FileTableView()

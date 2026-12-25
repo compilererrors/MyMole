@@ -16,4 +16,20 @@ import Testing
         h.add(SystemSnapshot(date: Date(), hardware: .init(model: nil, chip: nil, memoryBytes: nil, osVersion: "26"), uptime: nil, cpu: nil, memory: nil, volumes: [], disk: nil, network: [], battery: nil, topProcesses: []))
         #expect(h.cpu.isEmpty)
     }
+
+    @Test func aPauseOrAClockSetBackStartsANewLine() {
+        func reading(_ at: Double) -> SystemSnapshot {
+            SystemSnapshot(date: Date(timeIntervalSince1970: at), hardware: .init(model: nil, chip: nil, memoryBytes: nil, osVersion: "26"), uptime: nil,
+                           cpu: .init(usage: 40, perCore: [40], load: nil), memory: nil, volumes: [], disk: nil, network: [], battery: nil, topProcesses: [])
+        }
+        var h = StatusHistory()
+        for at in [1_000.0, 1_002, 1_004] { h.add(reading(at)) }
+        #expect(h.cpu.count == 3)
+        h.add(reading(9_000))
+        #expect(h.cpu.count == 1)
+        h.add(reading(9_002))
+        #expect(h.cpu.count == 2)
+        h.add(reading(8_000))
+        #expect(h.cpu.count == 1)
+    }
 }

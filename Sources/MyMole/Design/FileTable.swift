@@ -174,7 +174,15 @@ package enum TableMenuEntry {
 
 /// A one-time menu request; later header clicks keep their native behavior.
 package struct FileSortRequest: Equatable {
+    /// Set once a table has sorted by it, so a table made later keeps the
+    /// order the user has chosen in a header since then.
+    @MainActor package final class Use {
+        package var done = false
+        nonisolated init() {}
+    }
+
     package let id = UUID()
+    package let use = Use()
     package let column: FileColumn
     package let ascending: Bool
 
@@ -182,6 +190,8 @@ package struct FileSortRequest: Equatable {
         self.column = column
         self.ascending = ascending
     }
+
+    package static func == (a: Self, b: Self) -> Bool { a.id == b.id }
 }
 
 /// A virtualized native file table with sortable, resizable columns.
@@ -313,6 +323,8 @@ package struct FileTable: NSViewRepresentable {
             col.resizingMask = .userResizingMask
             col.sortDescriptorPrototype = NSSortDescriptor(key: c.rawValue, ascending: c.ascendingFirst)
             if c.isNumber { col.headerCell.alignment = .right }
+            // Room for the whole title in any language, with its sort arrow.
+            if c != .name { col.width = max(c.width.ideal, ceil(col.headerCell.cellSize.width) + 18) }
             col.isHidden = hiddenByDefault.contains(c)
             table.addTableColumn(col)
         }
@@ -469,7 +481,6 @@ package struct FileTable: NSViewRepresentable {
         /// Set while the table's selection is changed from code, so it isn't
         /// echoed back into the binding.
         private var syncing = false
-        private var lastSortRequest: UUID?
         private var density = Density.current
 
         package init(_ parent: FileTable) { self.parent = parent }
@@ -487,9 +498,9 @@ package struct FileTable: NSViewRepresentable {
         }
 
         package func applySortRequest() {
-            guard let request = parent.sortRequest, lastSortRequest != request.id, let table,
+            guard let request = parent.sortRequest, !request.use.done, let table,
                   let column = table.tableColumns.first(where: { $0.identifier.rawValue == request.column.rawValue }) else { return }
-            lastSortRequest = request.id
+            request.use.done = true
             column.isHidden = false
             table.sortDescriptors = [NSSortDescriptor(key: request.column.rawValue, ascending: request.ascending)]
             table.fitFlexibleColumn(FileColumn.name.rawValue)
@@ -729,9 +740,9 @@ package struct FileTable: NSViewRepresentable {
                 if let (prepared, generation) = self.pendingDisplay {
                     self.pendingDisplay = nil
                     self.install(prepared, generation: generation)
-                } else {
-                    self.refreshChoiceHeader()
                 }
+                // A newer result may already be in place, which leaves `install` nothing to do.
+                self.refreshChoiceHeader()
                 if let table = self.table { self.refreshChoices(table) }
             }
             resume = item
@@ -765,6 +776,11 @@ package struct FileTable: NSViewRepresentable {
             cell.configure(row, marked: marks.map { $0.contains(row.id) }, dimUnmeasured: parent.columns.contains(.size)) { [weak self] in
                 guard let self, enabled else { return }
                 parent.onToggleMark(row.id)
+                // AppKit has already flipped the box; a refused choice
+                // changes no marks, so nothing else would flip it back.
+                DispatchQueue.main.async { [weak self] in
+                    if let self, let table = self.table { self.refreshChoices(table) }
+                }
             }
             cell.setChoosingEnabled(enabled)
         }

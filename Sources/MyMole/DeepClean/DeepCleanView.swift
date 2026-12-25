@@ -21,7 +21,6 @@ struct DeepCleanView: View {
     var openSystemClean: () -> Void = {}
     @State private var confirming = false
     @State private var showDevTools = false
-    @State private var developerTools = DevToolsModel()
     @State private var showCloud = false
     @State private var explaining: CleanCandidate?
     @State private var opening = true
@@ -65,11 +64,14 @@ struct DeepCleanView: View {
         .onAppear {
             model.scanIfNeeded()
             opening = false
+            // A removal goes on when its pane is left; its count and Stop return with the pane.
+            showDevTools = model.developerTools.removing
+            showCloud = model.cloudDownloads.working
         }
         .liveRefresh(every: .seconds(5)) { await model.refreshActivity() }
         .onChange(of: model.chosen) { _, _ in confirming = false }
-        .sheet(isPresented: $showDevTools) { DevToolsSheet(model: developerTools) }
-        .sheet(isPresented: $showCloud) { CloudDownloadsSheet() }
+        .sheet(isPresented: $showDevTools) { DevToolsSheet(model: model.developerTools) }
+        .sheet(isPresented: $showCloud) { CloudDownloadsSheet(model: model.cloudDownloads) }
     }
 
     private var confirmationText: String {

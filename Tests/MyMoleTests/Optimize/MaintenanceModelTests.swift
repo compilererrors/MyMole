@@ -101,6 +101,29 @@ import Testing
         #expect(CleanupLog.load(from: dir.appending(path: "history.json")).isEmpty)
     }
 
+    /// Quitting stops a run like Stop does, and has something to wait for.
+    @Test func aQuitStopsTheRunBeforeItsNextTask() async throws {
+        let calls = CallLog()
+        let runner = CommandRunner(run: { program, args in calls.add([program] + args); return (0, "") }, exists: { _ in true })
+        let (m, _, dir) = model(runner: runner)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let jobs = TrashJobs()
+        m.jobs = jobs
+        m.check()
+        await m.checkJob?.value
+        let checked = calls.all.count
+        // Another pane's move holds the turn that a task moving files waits for.
+        let other = await jobs.begin(.moveToTrash)
+        for t in m.offered { m.setOn(t, t == .savedState) }
+        m.run()
+        for _ in 0..<500 where jobs.waiting == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(jobs.waiting == 1 && m.phase == .running)
+        jobs.stop()
+        jobs.end(other)
+        try await wait(m)
+        #expect(!jobs.isBusy && calls.all.count == checked && m.lastRun == nil)
+    }
+
     /// The sandboxed edition offers only what works on the user's own
     /// files: no root task, and no program of macOS's is ever started.
     @Test func theAppStoreEditionOffersOnlySandboxTasks() async throws {

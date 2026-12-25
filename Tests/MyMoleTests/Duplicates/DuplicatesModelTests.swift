@@ -1,4 +1,5 @@
 import TestSupport
+import MyMoleDesign
 import Foundation
 import Darwin
 import StorageKit
@@ -517,5 +518,24 @@ import Testing
         model.toggle(try #require(model.groups.first?.files.last?.path))
         expectTotalsAddUp(model)
         #expect(model.chosenBytes == group.bytes)
+    }
+
+    @Test func aGroupWithNoCopyInTheChosenFolderLosesItsEarlierChoice() async throws {
+        let box = Box()
+        let model = try await searched(box)
+        model.chooseAll(keeping: .newest)
+        try #require(!model.chosen.isEmpty)
+        model.chooseAll(keeping: .inFolder(box.home + "/Elsewhere"))
+        #expect(model.chosen.isEmpty && model.notice?.text.contains("nothing of them is chosen") == true)
+    }
+
+    @Test func chosenCopiesTheFilterHidesAreCounted() async throws {
+        let box = Box()
+        let model = try await searched(box)
+        model.chooseAll(keeping: .newest)
+        let paths = Set(model.groups.flatMap { $0.files.map(\.path) })
+        #expect(DuplicatesView.listed(model.groups).paths == paths && DuplicatesView.listed([]).paths.isEmpty)
+        #expect(DSFilterField.hiddenNote(chosen: model.chosen, shown: DuplicatesView.listed([]).paths).contains("\(model.chosen.count) hidden"))
+        #expect(DSFilterField.hiddenNote(chosen: model.chosen, shown: DuplicatesView.listed(model.groups).paths).isEmpty)
     }
 }

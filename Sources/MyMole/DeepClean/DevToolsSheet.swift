@@ -26,7 +26,7 @@ struct DevToolsSheet: View {
     @State private var removal: RemovalReview?
     @State private var review: Review?
 
-    init(model: DevToolsModel = DevToolsModel()) { _model = State(initialValue: model) }
+    init(model: DevToolsModel) { _model = State(initialValue: model) }
 
     var body: some View {
         let chosen = model.chosenItems
@@ -51,12 +51,15 @@ struct DevToolsSheet: View {
                             DSLoading("Asking each tool what it keeps…")
                                 .background(.background.secondary)
                         } else if model.rows.isEmpty {
-                            DSDialogEmpty("No Items", symbol: "hammer")
+                            DSDialogEmpty("No Items", symbol: "hammer", detail: "The developer tools on this Mac keep nothing to list here.")
                                 .background(.background.secondary)
                         }
                     }
             }
+            // Its place is kept, so the sheet doesn't change height when a list is in.
             details(chosen: chosen)
+                .opacity(model.rows.isEmpty ? 0 : 1)
+                .accessibilityHidden(model.rows.isEmpty)
         } actions: {
             Button("Close") { dismiss() }
                 .disabled(model.removing)

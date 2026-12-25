@@ -17,7 +17,7 @@ final class DuplicatesModel {
 
     enum Keep: Equatable {
         case newest, oldest
-        /// The copy in this folder stays; a group with none there is left as it is.
+        /// The copy in this folder stays; of a group with none there, nothing is chosen.
         case inFolder(String)
     }
 
@@ -453,7 +453,10 @@ final class DuplicatesModel {
             case .newest: stays = Self.preferredKeeper(g.files, newest: true)
             case .inFolder(let folder):
                 stays = g.files.first { $0.path.hasPrefix(folder + "/") }
-                if stays == nil { without += 1 }
+                if stays == nil {
+                    without += 1
+                    next.subtract(g.files.map(\.path))
+                }
             }
             guard let kept = stays else { continue }
             next.subtract(g.files.map(\.path))

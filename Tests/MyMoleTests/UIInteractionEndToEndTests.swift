@@ -635,7 +635,7 @@ struct UIInteractionEndToEndTests {
             default: return (1, "")
             }
         }, exists: { $0 == DevTools.xcrunPath })
-        return DevToolsModel(home: home, runner: runner, running: { [] })
+        return DevToolsModel(home: home, runner: runner, running: { [] }, logURL: URL(filePath: home + "/history.json"))
     }
 
     @Test func statusWidthMouseKeyboardAndPersistence() async throws {

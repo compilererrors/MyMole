@@ -125,7 +125,8 @@ struct SunburstChart: View {
             let ringIndex = Int((r - hole) / ring) + 1
             var a = atan2(Double(dy), Double(dx)) + .pi / 2
             if a < 0 { a += 2 * .pi }
-            return Sunburst.hit(arcs, ring: ringIndex, angle: a)
+            // A segment too thin to draw can't be pointed at either.
+            return Sunburst.hit(arcs, ring: ringIndex, angle: a).flatMap { isVisible($0) ? $0 : nil }
         }
     }
 }

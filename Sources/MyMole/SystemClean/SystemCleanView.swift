@@ -34,8 +34,15 @@ struct SystemCleanView: View {
         .actionConfirmation(String(localized: "Permanently delete \(fmt(model.chosenBytes))?"), isPresented: $confirming,
                             action: .systemClean, big: ConfirmationSettings.isBig(bytes: model.chosenBytes, count: model.chosen.count),
                             button: String(localized: "Delete for Good"),
-                            message: String(localized: "\(model.chosen.count) system items are deleted for good; they can't go to the Trash. The services that made them rebuild what they need. macOS asks for an administrator's password first.")) { model.removeChosen() }
+                            message: confirmationText) { model.removeChosen() }
         .onAppear { model.scanIfNeeded() }
+    }
+
+    /// An approved helper runs at once, so only the other way in promises a password prompt.
+    private var confirmationText: String {
+        model.privileged.usesApprovedHelper
+            ? String(localized: "\(model.chosen.count) system items are deleted for good; they can't go to the Trash. The services that made them rebuild what they need.")
+            : String(localized: "\(model.chosen.count) system items are deleted for good; they can't go to the Trash. The services that made them rebuild what they need. macOS asks for an administrator's password first.")
     }
 
     private var header: some View {
@@ -45,7 +52,7 @@ struct SystemCleanView: View {
             HStack(spacing: DS.Space.sm) {
                 DSInfoButton(
                     title: String(localized: "Review system cleanup"),
-                    detail: String(localized: "Choosing only ticks items. Delete for Good permanently removes your choice after confirmation and an administrator's password."))
+                    detail: String(localized: "Choosing only ticks items. Delete for Good permanently removes your choice after confirmation."))
                 if !model.candidates.isEmpty {
                     Button("Choose Safe Items") { model.chooseSafe() }
                         .fixedSize()

@@ -112,11 +112,10 @@ package struct PagedFileTable: NSViewRepresentable {
         // Setting a new descriptor starts ordering via the delegate.
         if !c.applySortRequest() && changed { c.reorder() }
         // The tick boxes are in the Name column, wherever the user has dragged it.
-        if marksChanged, let view = c.view {
-            let name = view.column(withIdentifier: NSUserInterfaceItemIdentifier(FileColumn.name.rawValue))
-            if name >= 0 { view.reloadData(forRowIndexes: c.visibleRows, columnIndexes: IndexSet(integer: name)) }
-        }
+        if marksChanged { c.refreshChoices() }
     }
+
+    package static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) { coordinator.stop() }
 
     @MainActor package final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
         package var parent: PagedFileTable
@@ -137,12 +136,10 @@ package struct PagedFileTable: NSViewRepresentable {
 
         package init(_ parent: PagedFileTable) { self.parent = parent }
 
-        private var lastSortRequest: UUID?
-
         @discardableResult package func applySortRequest() -> Bool {
-            guard let request = parent.sortRequest, request.id != lastSortRequest, let view,
+            guard let request = parent.sortRequest, !request.use.done, let view,
                   let column = view.tableColumns.first(where: { $0.identifier.rawValue == request.column.rawValue }) else { return false }
-            lastSortRequest = request.id
+            request.use.done = true
             if column.isHidden {
                 column.isHidden = false
                 view.fitFlexibleColumn(FileColumn.name.rawValue)
@@ -155,10 +152,20 @@ package struct PagedFileTable: NSViewRepresentable {
             return true
         }
 
-        package var visibleRows: IndexSet {
-            guard let view else { return [] }
-            let r = view.rows(in: view.visibleRect)
-            return IndexSet(integersIn: r.location ..< r.location + r.length)
+        /// Every row that has a cell, also the few AppKit keeps ready past
+        /// the edges, shows what is chosen now.
+        package func refreshChoices() {
+            guard let view else { return }
+            let name = view.column(withIdentifier: NSUserInterfaceItemIdentifier(FileColumn.name.rawValue))
+            if name >= 0 { view.reloadRowsWithViews(columns: IndexSet(integer: name)) }
+        }
+
+        /// Nothing goes on ordering or reading for a list that is gone.
+        package func stop() {
+            generation += 1
+            selectionRead += 1
+            job?.cancel()
+            selectionJob?.cancel()
         }
 
         /// Orders the table again for the current sort and filter. The
@@ -238,8 +245,11 @@ package struct PagedFileTable: NSViewRepresentable {
             if col == .name {
                 let cell = tableView.makeView(withIdentifier: id, owner: nil) as? FileNameCell ?? FileNameCell(identifier: id)
                 cell.configure(r, marked: parent.marks.map { $0.contains(r.id) }, dimUnmeasured: false) { [weak self] in
-                    guard let self, !ordering, orderedTable === parent.table else { return }
-                    parent.onToggleMark(spilled)
+                    guard let self else { return }
+                    if !ordering, orderedTable === parent.table { parent.onToggleMark(spilled) }
+                    // AppKit has already flipped the box; a refused choice
+                    // changes no marks, so nothing else would flip it back.
+                    DispatchQueue.main.async { [weak self] in self?.refreshChoices() }
                 }
                 return cell
             }

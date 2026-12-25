@@ -86,7 +86,7 @@ struct MyMoleApp: App {
                     app.pane = .diskMap
                     app.storage.openExportedScan()
                 }
-                .disabled(app.storage.scanning || app.storage.trashing)
+                .disabled(app.storage.scanning || app.storage.trashing || app.leaving || app.diskMapBlocker != nil)
                 Button("Export Report…") {
                     app.pane = .diskMap
                     app.storage.showReport = true
@@ -96,6 +96,7 @@ struct MyMoleApp: App {
                     app.pane = .diskMap
                     app.storage.showSystemData = true
                 }
+                .disabled(app.leaving || app.diskMapBlocker != nil)
                 Divider()
                 ForEach(Array(StorageModel.Chart.allCases.enumerated()), id: \.element) { i, chart in
                     Toggle(

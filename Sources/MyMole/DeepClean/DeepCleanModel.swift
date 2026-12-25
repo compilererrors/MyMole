@@ -12,6 +12,9 @@ final class DeepCleanModel {
     typealias Notice = TrashNotice
 
     let filtered = OffMain<DeepCleanRows>(.init())
+    /// The sheets' models, kept while the app runs: their removals outlive the pane.
+    let developerTools: DevToolsModel
+    let cloudDownloads: CloudDownloadsModel
     private(set) var rowsRevision: UInt64 = 0
 
     private func invalidateRows(keepVisible: Bool = false) {
@@ -110,7 +113,15 @@ final class DeepCleanModel {
     /// Set when the user's change to the list couldn't be saved: nothing is
     /// moved until it is, or the change is given up.
     var keepSaveError: Problem? { keepFile.saveError }
-    var chosen = Set<String>() { didSet { recount() } }
+    var chosen = Set<String>() {
+        didSet {
+            if chosen != oldValue { choiceMade = true }
+            recount()
+        }
+    }
+    /// The safe items were chosen once this launch, or the user has chosen:
+    /// from then on no scan ticks anything by itself.
+    @ObservationIgnored private var choiceMade = false
     var selection = Set<String>()
 
     let home: String
@@ -150,6 +161,8 @@ final class DeepCleanModel {
         didSet { if tools != oldValue { inUseKnown = [:]; rowsRevision &+= 1 } }
     }
     private var progress: ScanProgress?
+    /// The running scan was started ahead of need, not by the user.
+    @ObservationIgnored private var scanInBackground = false
     /// A move that can still be put back: what moved, the entries it
     /// took off the list, and what each freed, by where it was.
     private struct Run: UndoableRun {
@@ -201,6 +214,8 @@ final class DeepCleanModel {
         self.base = base
         self.keepURL = keepURL
         self.logURL = logURL
+        developerTools = DevToolsModel(logURL: logURL)
+        cloudDownloads = CloudDownloadsModel(logURL: logURL)
         self.runningApps = runningApps
         self.runningTools = runningTools
         keepFile = KeepListFile(url: keepURL)
@@ -274,6 +289,7 @@ final class DeepCleanModel {
         progress = p
         scannedThisLaunch = true
         scanning = true
+        scanInBackground = background
         activityRevision &+= 1
         startedAt = .now
         scanFraction = 0
@@ -330,11 +346,11 @@ final class DeepCleanModel {
             return
         }
         temporaryInUse = found.inUseBytes
+        let marked = Set(candidates.lazy.filter(isLikelyInUse).map(\.path))
         guard !candidates.lazy.filter({ $0.category == .temporary }).elementsEqual(found.candidates) else { return }
         replaceCandidates(CleanScanner.ordered(candidates.filter { $0.category != .temporary } + found.candidates), refreshing: true)
-        let paths = Set(candidates.map(\.path))
-        chosen.formIntersection(paths)
-        selection.formIntersection(paths)
+        pruneChoices(markedBefore: marked)
+        selection.formIntersection(Set(candidates.map(\.path)))
     }
 
     private func stepped(_ step: CleanScanStep, run: ScanProgress) {
@@ -362,7 +378,9 @@ final class DeepCleanModel {
     }
 
     /// Only a complete scan replaces the list. The first scan of a launch
-    /// chooses the safe items of apps that aren't running.
+    /// chooses the safe items of apps that aren't running, unless the user
+    /// has already chosen from the saved list. Later ones only take choices
+    /// away: of what's gone, and of what came into use since the last.
     private func finished(_ listing: CleanListing?, run: ScanProgress, tools found_tools: Set<String>?, keptInProjects kept: Set<String>?,
                           background: Bool = false) {
         guard run === progress else { return }
@@ -373,7 +391,7 @@ final class DeepCleanModel {
         if let kept { keptInProjects = CleanKeepList(paths: kept) }
         // What the last look in the temporary folders found stays listed until the next one is in.
         let found = CleanScanner.ordered(listing.candidates + candidates.filter { $0.category == .temporary })
-        let firstResult = scannedAt == nil || isStale
+        let marked = Set(candidates.lazy.filter(isLikelyInUse).map(\.path))
         replaceCandidates(found, refreshing: true)
         preview = []
         unreadablePlaces = listing.unreadable
@@ -382,10 +400,11 @@ final class DeepCleanModel {
         running = runningApps()
         tools = found_tools
         let paths = Set(found.map(\.path))
-        if firstResult {
-            chosen = Set(found.filter(isDefaultChoice).map(\.path))
+        if choiceMade {
+            pruneChoices(markedBefore: marked)
         } else {
-            chosen.formIntersection(paths)
+            chosen = Set(found.filter(isDefaultChoice).map(\.path))
+            choiceMade = true
         }
         selection.formIntersection(paths)
         let home = home
@@ -403,9 +422,19 @@ final class DeepCleanModel {
         }
     }
 
-    func isDefaultChoice(_ c: CleanCandidate) -> Bool {
-        c.safety == .safe && !isRunning(c) && !isKept(c.path) && !isJustWritten(c)
+    /// Drops choices of what's no longer listed, and of what has come into
+    /// use since it was chosen; one the user made on a marked row stands.
+    private func pruneChoices(markedBefore marked: Set<String>) {
+        let kept = chosen
+        chosen = Set(candidates.lazy.filter { kept.contains($0.path) && (marked.contains($0.path) || !self.isLikelyInUse($0)) }.map(\.path))
     }
+
+    func isDefaultChoice(_ c: CleanCandidate) -> Bool {
+        c.safety == .safe && !isLikelyInUse(c) && !isKept(c.path)
+    }
+
+    /// Marked as running or in use in the list: only the user ticks it.
+    private func isLikelyInUse(_ c: CleanCandidate) -> Bool { isRunning(c) || isJustWritten(c) }
 
     /// Changed within `quietFor` of the scan that found it.
     func isJustWritten(_ c: CleanCandidate) -> Bool {
@@ -676,6 +705,9 @@ final class DeepCleanModel {
             let result = await removal.restore(run)
             trashing = false
             applyUndo(result, to: run)
+            // A scan under way may have passed these before they came back:
+            // it starts over, so its result has them.
+            if scanning { scanAfterTrash = (scanAfterTrash ?? true) && scanInBackground }
             startScanAfterTrash()
         }
         return undoJob
@@ -683,8 +715,10 @@ final class DeepCleanModel {
 
     private func applyUndo(_ result: TrashRestoration, to run: Run) {
         let back = Set(result.restoredPaths)
-        // Only what really came back returns to the list.
-        let returned = run.candidates.filter { c in back.contains { $0 == c.path || $0.hasPrefix(c.path + "/") } }
+        // Only what really came back returns to the list, unless a scan
+        // since the move has found it again.
+        let listed = Set(candidates.map(\.path))
+        let returned = run.candidates.filter { c in !listed.contains(c.path) && back.contains { $0 == c.path || $0.hasPrefix(c.path + "/") } }
         replaceCandidates((candidates + returned).sorted { $0.bytes != $1.bytes ? $0.bytes > $1.bytes : $0.path < $1.path })
         result.record(bytes: back.reduce(0) { $0 + (run.sizes[$1] ?? 0) }, in: logURL)
         // Emptied folders were never removed from the list; their sizes are

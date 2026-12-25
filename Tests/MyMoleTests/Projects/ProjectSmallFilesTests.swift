@@ -211,4 +211,58 @@ import Testing
         await m.toggleSmallFiles(in: build)?.value
         #expect(m.chosen.isEmpty && m.excluded.isEmpty)
     }
+
+    private func rescan(_ box: Box) async throws {
+        let m = box.model
+        let listing = ProjectListing(footprints: m.footprints)
+        m.listProjects = { _, _, _, _, _, _ in listing }
+        m.scan()
+        for _ in 0..<2_000 where m.scanning || !m.smallFileChecks.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        try #require(!m.scanning && m.smallFileChecks.isEmpty)
+    }
+
+    @Test func theRowStillSaysWhatGoesAfterAScan() async throws {
+        let box = try Box()
+        let m = box.model
+        await m.toggleSmallFiles(in: box.build)?.value
+        try await rescan(box)
+        #expect(m.chosen == box.small && m.smallFilesState(in: box.build) == .on)
+        // One made since the tick isn't among them.
+        try Box.write(box.build + "/later.txt")
+        try await rescan(box)
+        #expect(m.chosen == box.small && m.smallFilesState(in: box.build) == .mixed)
+        // One that's gone is no longer chosen.
+        try FileManager.default.removeItem(atPath: box.build + "/f0.txt")
+        try await rescan(box)
+        #expect(m.chosen == box.small.subtracting([box.build + "/f0.txt"]))
+    }
+
+    @Test func untickedFilesOfAChosenFolderStayUntickedAfterAScan() async throws {
+        let box = try Box()
+        let m = box.model
+        m.toggle(box.item)
+        await m.toggleSmallFiles(in: box.build)?.value
+        try await rescan(box)
+        #expect(m.smallFilesState(in: box.build) == .off && m.excluded == box.small)
+        try await box.move()
+        #expect(box.exists("f0.txt") && box.exists("f1.txt") && box.exists("f2.txt") && !box.exists("out"))
+    }
+
+    /// The tick takes effect once the folder is read, so nothing goes before that.
+    @Test func aMoveWaitsUntilAnUntickIsRead() async throws {
+        let box = try Box()
+        let m = box.model
+        m.toggle(box.item)
+        let gate = DispatchSemaphore(value: 0)
+        m.readSmallFiles = { gate.wait(); return SmallFileList.read(in: $0) }
+        let reading = m.toggleSmallFiles(in: box.build)
+        #expect(m.trashBlocker != nil)
+        m.trashChosen()
+        #expect(!m.trashing)
+        gate.signal()
+        await reading?.value
+        #expect(m.trashBlocker == nil && m.excluded == box.small)
+        try await box.move()
+        #expect(box.exists("f0.txt") && box.exists("f2.txt") && !box.exists("out"))
+    }
 }

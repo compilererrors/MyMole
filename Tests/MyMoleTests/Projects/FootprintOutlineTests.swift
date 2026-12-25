@@ -401,4 +401,38 @@ import StorageKit
         try await Task.sleep(for: .milliseconds(50))
         #expect(h.model.chosen.isEmpty)
     }
+
+    /// Rows of folders ticked together with the small files' row beside
+    /// them change the choice once, not once per folder.
+    @Test func tickingManyFoldersWithTheSmallFilesRowChangesTheChoiceOnce() async throws {
+        let h = try Fixture()
+        try Data(repeating: 1, count: 4096).write(to: URL(fileURLWithPath: h.entry + "/f0.txt"))
+        h.start()
+        let root = h.tree(count: 40)
+        root.smallFileCount = 1
+        root.smallFileBytes = 4096
+        h.model.contents[h.entry] = root
+        h.coordinator.rebuild()
+        let item = try #require(h.outline.item(atRow: 1) as? FootprintOutline.Node)
+        h.outline.expandItem(item)
+        let rows = try #require(item.children)
+        try #require(rows.count == 41)
+        let folders = Set(rows.compactMap(\.path)), file = h.entry + "/f0.txt"
+        func settle(_ chosen: Set<String>) async throws {
+            for _ in 0..<400 where h.model.chosen != chosen { try await Task.sleep(for: .milliseconds(5)) }
+            #expect(h.model.chosen == chosen)
+        }
+        let changes = ChoiceChanges(h.model)
+        h.coordinator.setTicks(rows, on: true)
+        #expect(changes.count == 1 && h.model.chosen == folders)
+        try await settle(folders.union([file]))
+        h.coordinator.setTicks(rows, on: false)
+        #expect(changes.count <= 4 && h.model.chosen == [file])
+        try await settle([])
+        // The group's own row takes everything inside with it.
+        h.coordinator.setTicks([item] + rows, on: true)
+        #expect(h.model.chosen == [h.entry] && h.model.readingSmallFiles.isEmpty)
+        h.coordinator.setTicks([item] + rows, on: false)
+        #expect(h.model.chosen.isEmpty)
+    }
 }

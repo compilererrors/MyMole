@@ -98,7 +98,7 @@ extension AppModel {
         return nil
     }
 
-    private var diskMapBlocker: String? { accessBlocker(.diskMap) }
+    var diskMapBlocker: String? { accessBlocker(.diskMap) }
 
     /// Everything the palette offers: the commands, then every pane.
     var paletteEntries: [PaletteEntry] {

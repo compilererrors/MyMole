@@ -182,6 +182,31 @@ extension NSTableView {
     /// minimum when that is wider. Enough for a tick box, an icon and the
     /// start of a name.
     package static let unchosenFloor: CGFloat = 160
+    /// The width Name keeps in a narrow viewport for as long as Location can
+    /// give way instead. A folder reads well shortened; a name doesn't.
+    package static let readableName: CGFloat = 320
+
+    /// The width the list last gave Location; one that differs is the user's.
+    private var expectedLocation: CGFloat?
+    /// The user gave Location a width: it keeps it.
+    package private(set) var locationIsUsers = false
+
+    private var locationColumn: NSTableColumn? {
+        guard id != FileColumn.location.rawValue else { return nil }
+        return table?.tableColumn(withIdentifier: .init(FileColumn.location.rawValue))
+    }
+
+    /// The width Location has when there's room for it.
+    private var standardLocation: CGFloat {
+        table?.columnStore?.standardWidths[FileColumn.location.rawValue] ?? FileColumn.location.width.ideal
+    }
+
+    /// What to save for `column`: a width the list only gave it for this
+    /// viewport is no choice, so its standard width is kept instead.
+    package func widthToSave(_ column: NSTableColumn) -> CGFloat {
+        guard column === locationColumn, userWidth == nil, !locationIsUsers else { return column.width }
+        return standardLocation
+    }
 
     package init(table: NSTableView, id: String, defaults: UserDefaults) {
         self.table = table
@@ -197,6 +222,10 @@ extension NSTableView {
         let standard = table.columnStore?.standardWidths[id]
         userWidth = saved.flatMap { width in standard.map { abs($0 - width) <= 0.5 } == true ? nil : width }
         expectedWidth = nativeWidth
+        if let location = locationColumn {
+            expectedLocation = location.width
+            locationIsUsers = abs(location.width - standardLocation) > 0.5
+        }
     }
 
     package func resized() {
@@ -213,6 +242,14 @@ extension NSTableView {
         if abs(column.width - expectedWidth) > 0.5 { rememberUserWidth() }
         fitting = true
         defer { fitting = false }
+        // Until the user sizes either column, Location gives way first, down
+        // to its minimum, and takes its width back as the viewport grows.
+        if userWidth == nil, !locationIsUsers, let location = locationColumn, !location.isHidden {
+            let shared = clip.bounds.width - (table.columnsWidth - column.width - location.width)
+            let share = min(standardLocation, max(min(location.minWidth, standardLocation), shared - Self.readableName))
+            expectedLocation = share
+            if abs(location.width - share) > 0.5 { location.width = share }
+        }
         // Only automatic filler retracts when the viewport shrinks. A native
         // divider drag establishes a new minimum, preserved by narrow panes;
         // without one the column gives way so the columns beside it stay in view.
@@ -236,6 +273,10 @@ extension NSTableView {
             expectedWidth = column.width
             saveUserWidthSoon()
         }
+        if let location = locationColumn, let expectedLocation, abs(location.width - expectedLocation) > 0.5 {
+            self.expectedLocation = location.width
+            locationIsUsers = true
+        }
         table.updateScrollableWidth()
     }
 
@@ -254,6 +295,8 @@ extension NSTableView {
         pendingSave = nil
         userWidth = nil
         expectedWidth = column.width
+        expectedLocation = locationColumn?.width
+        locationIsUsers = false
         if let storageKey { defaults.removeObject(forKey: storageKey) }
     }
 

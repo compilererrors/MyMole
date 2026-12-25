@@ -9,24 +9,12 @@ import SwiftUI
 /// uploaded in full can't be chosen.
 struct CloudDownloadsSheet: View {
     @Environment(\.dismiss) private var dismiss
-    @State private var items: [CloudDownloads.Item]?
-    /// The table's rows, made when the list is, not each time the sheet is drawn.
-    @State private var rows: [FileRow] = []
-    @State private var chosen = Set<String>()
+    let model: CloudDownloadsModel
     @State private var selection = Set<String>()
     @State private var confirming = false
-    @State private var working = false
-    /// Removals done of those asked for, while they run.
-    @State private var removalProgress: (done: Int, total: Int)?
-    /// The running removal's Stop: the file being removed now finishes, no other begins.
-    @State private var removalStop: ScanProgress?
-    @State private var stopping = false
-    @State private var result: String?
-    private let list: @Sendable (ScanProgress) -> [CloudDownloads.Item]
 
-    init(list: @escaping @Sendable (ScanProgress) -> [CloudDownloads.Item] = { CloudDownloads.list(progress: $0) }) { self.list = list }
-
-    private var chosenItems: [CloudDownloads.Item] { (items ?? []).filter { chosen.contains($0.path) && $0.uploaded } }
+    private var chosenItems: [CloudDownloads.Item] { model.chosenItems }
+    private var working: Bool { model.working }
 
     var body: some View {
         DSDialog(
@@ -35,21 +23,18 @@ struct CloudDownloadsSheet: View {
             symbol: "icloud", canClose: !working
         ) {
             DSDialogWell(height: 380) {
-                if let items {
+                if let items = model.items {
                     if items.isEmpty {
                         DSDialogEmpty("No Downloaded iCloud Files", symbol: "icloud",
                                       detail: "Nothing in iCloud Drive of 1 MB or more is downloaded to this Mac.")
                     } else {
                         FileTable(
-                            rows: rows, columns: [.name, .size, .modified, .location],
+                            rows: model.rows, columns: [.name, .size, .modified, .location],
                             titles: [.modified: String(localized: "Last Opened")],
-                            autosave: "clouddownloads.list", selection: $selection, marks: chosen,
-                            onToggleMark: toggle,
+                            autosave: "clouddownloads.list", selection: $selection, marks: model.chosen,
+                            onToggleMark: model.toggle,
                             onOpen: { FileActions.reveal($0) },
-                            onSetMarks: { ids, checked in
-                                guard !working else { return }
-                                chosen = Self.marks(chosen, setting: ids, to: checked, in: items)
-                            },
+                            onSetMarks: { model.setChosen($0, checked: $1) },
                             bulkChoicesEnabled: !working)
                             .disabled(working)
                     }
@@ -58,7 +43,7 @@ struct CloudDownloadsSheet: View {
                 }
             }
         } actions: {
-            let empty = items?.isEmpty ?? true
+            let empty = model.items?.isEmpty ?? true
             Button("Done") { dismiss() }
                 .disabled(working)
                 .keyboardShortcut(.cancelAction)
@@ -70,12 +55,9 @@ struct CloudDownloadsSheet: View {
             }
         }
         .accessory {
-            if working, let stop = removalStop {
-                Button(stopping ? "Stopping…" : "Stop") {
-                    stopping = true
-                    stop.cancel()
-                }
-                    .disabled(stopping)
+            if working {
+                Button(model.stopping ? "Stopping…" : "Stop", action: model.stop)
+                    .disabled(!model.canStop)
                     .accessibilityIdentifier("clouddownloads.stop")
                     .fixedSize()
             }
@@ -83,12 +65,12 @@ struct CloudDownloadsSheet: View {
         .status {
             if working {
                 HStack(spacing: DS.Space.md) {
-                    Label { DSText(stopping ? "Stopping…" : "Removing…", .lead, lines: 1) } icon: { PulseDot() }
-                    if let progress = removalProgress {
+                    Label { DSText(model.stopping ? "Stopping…" : "Removing…", .lead, lines: 1) } icon: { PulseDot() }
+                    if let progress = model.removalProgress {
                         DSItemProgress(done: progress.done, total: progress.total)
                     }
                 }
-            } else if let result {
+            } else if let result = model.result {
                 DSText(result, .lead)
             } else if !chosenItems.isEmpty {
                 DSText(String(localized: "\(chosenItems.count) chosen · \(ByteSize.format(chosenItems.reduce(0) { $0 + $1.bytes }))"), .lead)
@@ -98,11 +80,47 @@ struct CloudDownloadsSheet: View {
             chosenItems.count == 1 ? String(localized: "Remove 1 download from this Mac?") : String(localized: "Remove \(chosenItems.count) downloads from this Mac?"),
             isPresented: $confirming, action: .cloudDownloads, button: String(localized: "Remove Downloads"),
             message: String(localized: "They stay in iCloud Drive and in Finder. Opening one downloads it again, which needs the internet then. Each is checked again first: one that changed or isn't uploaded in full stays.")
-        ) { Task { await remove() } }
-        .task { await load() }
+        ) { Task { await model.remove() } }
+        .task { await model.load() }
+        .onDisappear { model.closed() }
+    }
+}
+
+/// The iCloud Downloads sheet's list, choices and removal. It outlives the
+/// sheet, so a removal under way keeps its count and its Stop when another
+/// pane is opened meanwhile.
+@MainActor
+@Observable
+final class CloudDownloadsModel {
+    typealias Removal = (removed: [String], failed: [String: String])
+
+    private(set) var items: [CloudDownloads.Item]?
+    /// The table's rows, made when the list is, not each time the sheet is drawn.
+    private(set) var rows: [FileRow] = []
+    var chosen = Set<String>()
+    private(set) var working = false
+    /// Removals done of those asked for, while they run.
+    private(set) var removalProgress: (done: Int, total: Int)?
+    private(set) var stopping = false
+    private(set) var result: String?
+    /// The running removal: the file being removed now finishes, no other begins.
+    @ObservationIgnored private var job: TrashJob?
+    @ObservationIgnored var jobs = TrashJobs.shared
+    private let list: @Sendable (ScanProgress) -> [CloudDownloads.Item]
+    private let removeOne: @Sendable (String) -> Removal
+    private let logURL: URL
+
+    init(list: @escaping @Sendable (ScanProgress) -> [CloudDownloads.Item] = { CloudDownloads.list(progress: $0) },
+         removeOne: @escaping @Sendable (String) -> Removal = { CloudDownloads.remove([$0]) },
+         logURL: URL) {
+        self.logURL = logURL
+        self.list = list
+        self.removeOne = removeOne
     }
 
-    private func toggle(_ id: String) {
+    var chosenItems: [CloudDownloads.Item] { (items ?? []).filter { chosen.contains($0.path) && $0.uploaded } }
+
+    func toggle(_ id: String) {
         guard let item = items?.first(where: { $0.path == id }), item.uploaded, !working else { return }
         if chosen.contains(id) { chosen.remove(id) } else { chosen.insert(id) }
     }
@@ -133,42 +151,70 @@ struct CloudDownloadsSheet: View {
 
     /// Walks iCloud Drive off the main thread. The walk ends when the sheet
     /// closes, so closing never leaves one running beside the next.
-    private func load() async {
+    func load() async {
+        guard !working else { return }
+        // A list from an earlier look may be out of date: nothing starts chosen.
+        items = nil
+        rows = []
+        chosen = []
         let list = list
         let progress = ScanProgress()
         let found = await withTaskCancellationHandler {
             await Task.detached(priority: .userInitiated) { list(progress) }.value
         } onCancel: { progress.cancel() }
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, !working else { return }
         show(found)
     }
 
-    private func remove() async {
+    func setChosen(_ ids: [String], checked: Bool) {
+        guard !working else { return }
+        chosen = Self.marks(chosen, setting: ids, to: checked, in: items ?? [])
+    }
+
+    /// The sheet is gone. What a removal still under way did is told next time.
+    func closed() {
+        if !working { result = nil }
+    }
+
+    var canStop: Bool { working && !stopping }
+
+    func stop() {
+        guard canStop, let job else { return }
+        stopping = true
+        job.stop()
+    }
+
+    func remove() async {
         let paths = chosenItems.map(\.path)
         guard !working, !paths.isEmpty else { return }
         working = true
-        let stop = ScanProgress()
-        removalStop = stop
+        // Known to the job list, so quitting stops it between files and waits.
+        // Nothing moves or goes away here, so it holds no other job's turn.
+        let job = jobs.prepare(.deleteForGood)
+        self.job = job
         stopping = false
+        result = nil
         removalProgress = (0, paths.count)
         defer {
+            jobs.end(job)
+            self.job = nil
             working = false
-            removalStop = nil
             removalProgress = nil
             stopping = false
         }
         // In parts of about one repaint each, so the count moves at the scan
         // clock and Stop is heard between files.
         let interval = Responsiveness.current().publishInterval
-        var r: (removed: [String], failed: [String: String]) = ([], [:])
+        let removeOne = removeOne
+        var r: Removal = ([], [:])
         var next = 0
-        while next < paths.count, !stop.isCancelled {
+        while next < paths.count, !job.isStopped {
             let start = next
             let part = await Task.detached(priority: .userInitiated) { () -> (next: Int, removed: [String], failed: [String: String]) in
                 let clock = ContinuousClock(), began = clock.now
                 var i = start, removed: [String] = [], failed: [String: String] = [:]
-                while i < paths.count, !stop.isCancelled {
-                    let one = CloudDownloads.remove([paths[i]])
+                while i < paths.count, !job.isStopped {
+                    let one = removeOne(paths[i])
                     removed += one.removed
                     failed.merge(one.failed) { first, _ in first }
                     i += 1
@@ -182,7 +228,10 @@ struct CloudDownloadsSheet: View {
             removalProgress = (next, paths.count)
         }
         chosen.subtract(r.removed)
-        let freed = (items ?? []).filter { r.removed.contains($0.path) }.reduce(0) { $0 + $1.bytes }
+        let gone = Set(r.removed)
+        let freed = (items ?? []).reduce(0) { $0 + (gone.contains($1.path) ? $1.bytes : 0) }
+        CleanupLog.submit(
+            CleanupRecord(source: CleanupSource.cloudDownloads.rawValue, items: gone.count, bytes: freed, failed: r.failed.count), to: logURL)
         var text = r.removed.count == 1
             ? String(localized: "Removed 1 download · \(ByteSize.format(freed)) free on this Mac")
             : String(localized: "Removed \(r.removed.count) downloads · \(ByteSize.format(freed)) free on this Mac")
@@ -192,7 +241,6 @@ struct CloudDownloadsSheet: View {
         result = text
         // A removed download is no longer on this Mac: it leaves the list
         // without iCloud Drive being walked again while the sheet waits.
-        let gone = Set(r.removed)
         show((items ?? []).filter { !gone.contains($0.path) })
     }
 }

@@ -74,6 +74,8 @@ package final class HorizontalDragHandleView: NSButton {
     package var configuredIdentifier: String?
     package var configuredValue: String?
     package var separator = false
+    /// What it sizes lies after it, so moving it toward the end makes that smaller.
+    package var sizesTrailing = false
     package var separatorColor = NSColor.separatorColor
     package var onChange: (CGSize) -> Void = { _ in }
     package var onEnd: (CGSize) -> Void = { _ in }
@@ -136,8 +138,9 @@ package final class HorizontalDragHandleView: NSButton {
             super.keyDown(with: event); return
         }
         switch event.keyCode {
-        case 123: onAdjust(-1)
-        case 124: onAdjust(1)
+        // The arrows move the divider; the value is the width beside it.
+        case 123: onAdjust(sizesTrailing ? 1 : -1)
+        case 124: onAdjust(sizesTrailing ? -1 : 1)
         case 36, 49: onPress()
         default: super.keyDown(with: event)
         }

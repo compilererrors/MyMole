@@ -20,7 +20,8 @@ struct SliceChart: View {
         let size: Int64
         let start: Double  // radians, clockwise from 12 o'clock
         let end: Double
-        let color: Color
+        /// Its place by size, which picks its color; nil for "Other".
+        let branch: Int?
         var mid: Double { (start + end) / 2 }
         var fraction: Double { (end - start) / (2 * .pi) }
     }
@@ -36,7 +37,8 @@ struct SliceChart: View {
                     for s in slices {
                         let hot = s.segment.map(model.isHighlighted) ?? false
                         let path = g.path(s)
-                        ctx.fill(path, with: .color(hot ? s.color.mix(with: .white, by: 0.3) : s.color))
+                        let color = color(s)
+                        ctx.fill(path, with: .color(hot ? color.mix(with: .white, by: 0.3) : color))
                         ctx.stroke(path, with: .color(palette.workspace.color), lineWidth: 1.5)
                     }
                     drawLabels(ctx, g, slices: slices)
@@ -73,6 +75,12 @@ struct SliceChart: View {
         .padding(DS.Space.lg)
     }
 
+    /// Decided while drawing, so Color by Kind shows at once.
+    private func color(_ s: Slice) -> Color {
+        guard let segment = s.segment, let branch = s.branch else { return Color(nsColor: .tertiaryLabelColor) }
+        return ChartColors.color(for: segment, branch: branch, depth: 1, byKind: model.colorByKind)
+    }
+
     private func layout() -> [Slice] {
         guard let cur = model.current else { return [] }
         let parts = chartParts(of: cur, include: model.isReady)
@@ -87,15 +95,14 @@ struct SliceChart: View {
         for (i, p) in shown.enumerated() {
             let span = 2 * .pi * Double(p.size) / total
             out.append(
-                Slice(segment: p, name: p.name, size: p.size, start: a, end: a + span,
-                      color: ChartColors.color(for: p, branch: i, depth: 1, byKind: model.colorByKind)))
+                Slice(segment: p, name: p.name, size: p.size, start: a, end: a + span, branch: i))
             a += span
         }
         if !rest.isEmpty {
             let size = rest.reduce(0) { $0 + $1.size }
             out.append(
                 Slice(segment: nil, name: String(localized: "\(rest.count) smaller items"), size: size, start: a, end: 2 * .pi,
-                      color: Color(nsColor: .tertiaryLabelColor)))
+                      branch: nil))
         }
         return out
     }
@@ -108,7 +115,7 @@ struct SliceChart: View {
         var outside: [(slice: Slice, y: CGFloat)] = []
         for s in slices {
             let size = ByteCountFormatter.string(fromByteCount: s.size, countStyle: .file)
-            if ChartLabel.draw(s.name, detail: size, in: g.innerBox(s), on: s.color, placement: .center, large: true, ctx: ctx) {
+            if ChartLabel.draw(s.name, detail: size, in: g.innerBox(s), on: color(s), placement: .center, large: true, ctx: ctx) {
                 continue
             }
             if style == .pie, s.fraction >= 0.015 {

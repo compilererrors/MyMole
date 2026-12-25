@@ -582,8 +582,8 @@ struct ReviewSheet: View {
     @Bindable var model: StorageModel
     @Environment(\.dismiss) private var dismiss
     @State private var resultsHeight: CGFloat
-    /// Largest first; sorted once for each drawing.
-    private var sortedItems: [Marked] { model.marked.values.sorted { $0.size > $1.size } }
+    /// Largest first; sorted once, then only shortened, however often the hints refresh.
+    @State private var items: [Marked] = []
     private var hints: RemovalHints.Value? { model.currentRemovalHints }
     private var keepsUnreadable: Bool { hints?.keepsUnreadable == true }
 
@@ -593,9 +593,8 @@ struct ReviewSheet: View {
     }
 
     var body: some View {
-        let items = sortedItems
         DSDialog(
-            "Move \(items.count) items to the Trash?",
+            "Move \(model.marked.count) items to the Trash?",
             message: "\(Freeing.phrase(model.markedBytes, frees: model.markedFrees)). Everything goes to the Trash, so you can undo right after or put things back from the Trash later.",
             symbol: "trash"
         ) {
@@ -617,7 +616,7 @@ struct ReviewSheet: View {
                     Spacer()
                     Text(Freeing.phrase(m.size, frees: hints?.itemFrees[m.path])).monospacedDigit()
                     Button {
-                        model.marked[m.path] = nil
+                        model.unmark([m.path])
                     } label: {
                         Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
                     }
@@ -640,8 +639,17 @@ struct ReviewSheet: View {
             .keyboardShortcut(.defaultAction)
             .disabled(!model.canTrash || keepsUnreadable)
         }
-        .onAppear { model.confirmationPresented() }
+        .onAppear {
+            model.confirmationPresented()
+            sort()
+        }
+        .onChange(of: model.markRevision) {
+            items.removeAll { model.marked[$0.path] == nil }
+            if items.count != model.marked.count { sort() }
+        }
     }
+
+    private func sort() { items = model.marked.values.sorted { $0.size > $1.size } }
 
     @ViewBuilder private func warning(_ m: Marked) -> some View {
         if Trasher.isProtected(m.path) {

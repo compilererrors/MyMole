@@ -6,13 +6,20 @@ import SystemKit
 /// filled by the readings taken anyway, so it adds no work of its own.
 struct StatusHistory: Equatable {
     static let kept = 120
+    /// Readings further apart than this don't belong to one line.
+    static let gap: TimeInterval = 30
 
     private(set) var cpu: [Double] = []
     private(set) var memory: [Double] = []
     private(set) var disk: [Double] = []
     private(set) var battery: [Double] = []
+    private var last: Date?
 
+    /// A pause, as when no one watched, starts new lines: the graphs show
+    /// the last few minutes, never this morning joined to now.
     mutating func add(_ s: SystemSnapshot) {
+        if let last, !(0...Self.gap).contains(s.date.timeIntervalSince(last)) { self = Self() }
+        last = s.date
         append(&cpu, s.cpu?.usage)
         append(&memory, s.memory?.usedPercent)
         append(&disk, s.startupVolume?.usedPercent)

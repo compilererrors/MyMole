@@ -17,6 +17,8 @@ enum CleanupSource: String, CaseIterable {
     case startup = "Startup Items"
     case duplicates = "Duplicates"
     case similar = "Similar Photos"
+    case developerTools = "Developer Tools"
+    case cloudDownloads = "iCloud Downloads"
 
     var title: String {
         switch self {
@@ -33,6 +35,8 @@ enum CleanupSource: String, CaseIterable {
         case .startup: String(localized: "Startup Items")
         case .duplicates: String(localized: "Duplicates")
         case .similar: String(localized: "Similar Photos")
+        case .developerTools: String(localized: "Developer Tools")
+        case .cloudDownloads: String(localized: "iCloud Downloads")
         }
     }
 
@@ -50,11 +54,14 @@ enum CleanupSource: String, CaseIterable {
         case .startup: Pane.startup.symbol
         case .duplicates: Pane.duplicates.symbol
         case .similar: "photo.on.rectangle"
+        case .developerTools: "hammer"
+        case .cloudDownloads: "icloud.and.arrow.down"
         }
     }
 
-    /// Runs that change things in place rather than moving files to the Trash.
-    var movesToTrash: Bool { self != .optimize && self != .systemClean }
+    /// False for runs that change things in place, or remove a download
+    /// that stays in iCloud, rather than moving files to the Trash.
+    var movesToTrash: Bool { self != .optimize && self != .systemClean && self != .cloudDownloads }
 }
 
 extension CleanupRecord {

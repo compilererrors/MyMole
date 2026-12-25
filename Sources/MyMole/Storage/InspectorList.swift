@@ -190,11 +190,7 @@ struct InspectorList: View {
                                count: model.browseFilter.criteriaCount, clear: { model.browseFilter.clearCriteria() }) {
                     browseCriteria
                 }
-            }
-            DSFlow(spacing: DS.Space.sm) {
-                folderViewControl
-                sortControl
-                TableColumnsButton(scope: columnScope).fixedSize()
+                viewMenu
             }
             DSFlow(spacing: DS.Space.xs) {
                 if let kind = model.browseFilter.kind {
@@ -224,21 +220,16 @@ struct InspectorList: View {
         .compactControls()
     }
 
-    private var folderViewControl: some View {
-        Picker("Folder View", selection: Binding(
-            get: { model.browseFilter.isActive || searchingWholeScan ? .list : folderView },
-            set: { if !model.browseFilter.isActive && !searchingWholeScan { folderView = $0 } }
-        )) {
-            Label("Tree", systemImage: "list.bullet.indent").tag(DiskFolderView.tree)
-            Label("List", systemImage: "list.bullet").tag(DiskFolderView.list)
-        }
-        .pickerStyle(.segmented).labelsHidden().frame(width: 118)
-        .disabled(model.browseFilter.isActive || searchingWholeScan)
-        .help("Tree opens several folder levels together. List shows one folder at a time. Filters show matching results as a list.")
-    }
-
-    private var sortControl: some View {
-        TableColumnsButton(scope: columnScope, sort: { model.browseSort = $0 })
+    /// How the list is shown, its order and its columns in one menu: a
+    /// narrow list has room for its rows, not for three rows of controls.
+    private var viewMenu: some View {
+        let filtered = model.browseFilter.isActive || searchingWholeScan
+        let shown = filtered ? DiskFolderView.list : folderView
+        return TableColumnsButton(scope: columnScope, views: .init(choices: [
+            .init(title: String(localized: "Tree"), symbol: "list.bullet.indent", isOn: shown == .tree, isEnabled: !filtered) { folderView = .tree },
+            .init(title: String(localized: "List"), symbol: "list.bullet", isOn: shown == .list, isEnabled: !filtered) { folderView = .list },
+        ], help: String(localized: "Tree opens several folder levels together. List shows one folder at a time. Filters show matching results as a list."),
+           sort: { model.browseSort = $0 }))
             .fixedSize()
     }
 
@@ -734,6 +725,8 @@ struct SmallFilesSheet: View {
     @State private var rows: [FileRow] = []
     @State private var selection = Set<String>()
     @State private var problem: String?
+    /// One page at a time: two readings from the same place would show it twice.
+    @State private var reading = false
     static let page = 500
 
     var body: some View {
@@ -760,6 +753,7 @@ struct SmallFilesSheet: View {
         } actions: {
             if let names, shown < names.count {
                 Button("Read \(min(Self.page, names.count - shown)) More") { Task { await readPage() } }
+                    .disabled(reading)
             }
             Button("Done") { dismiss() }
                 .primaryAction()
@@ -788,7 +782,9 @@ struct SmallFilesSheet: View {
 
     /// The next page of names, measured; only plain files under 1 MB.
     private func readPage() async {
-        guard let names else { return }
+        guard let names, !reading else { return }
+        reading = true
+        defer { reading = false }
         let slice = Array(names[shown..<min(names.count, shown + Self.page)])
         let folder = folder
         let more = await Task.detached(priority: .userInitiated) { () -> [FileRow] in

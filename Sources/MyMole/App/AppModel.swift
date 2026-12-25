@@ -82,10 +82,13 @@ final class AppModel {
     var showPalette = false
     private(set) var startupVolume: SystemSnapshot.Volume?
     private(set) var overview: SystemSampler.Overview?
+    /// The startup disk's own health check, so a failing disk is told
+    /// before Live Status has ever been opened.
+    private(set) var startupDiskHealth: String?
     var overviewHealth: Health? {
         guard let overview else { return nil }
         return Health.assess(memory: overview.memory, startup: startupVolume, cpu: overview.cpu,
-                             battery: overview.battery, diskHealth: status?.hardware.diskHealth)
+                             battery: overview.battery, diskHealth: startupDiskHealth ?? status?.hardware.diskHealth)
     }
     var status: SystemSnapshot? {
         didSet { if let status, status.date != oldValue?.date { statusHistory.add(status) } }
@@ -112,6 +115,7 @@ final class AppModel {
     static let monitorInterval: Duration = .seconds(60)
     /// Every cleanup MyMole ran.
     let rankedFinds = OffMain<[Find]>([])
+    let foundTotal = OffMain<FoundTotal>(.init())
     let cleanupHistory = CleanupHistory()
     var cleanups: [CleanupRecord] { cleanupHistory.records ?? [] }
     /// Read once the folders are open: in the App Sandbox the probe folders
@@ -305,8 +309,16 @@ final class AppModel {
     func refreshOverview() async {
         guard !Task.isCancelled, !leaving else { return }
         async let disk: Void = refreshStartupVolume()
+        async let health: Void = refreshDiskHealth()
         await refreshOverviewMetrics()
-        await disk
+        _ = await (disk, health)
+    }
+
+    /// Read as seldom as Live Status reads it: it hardly ever changes.
+    private func refreshDiskHealth() async {
+        await diskHealthReading.value(maxAge: SystemSampler.hardwareFor)
+        guard !Task.isCancelled, !leaving, let last = diskHealthReading.last, startupDiskHealth != last.value else { return }
+        startupDiskHealth = last.value
     }
 
     private func refreshOverviewMetrics() async {
@@ -327,6 +339,7 @@ final class AppModel {
 
     @ObservationIgnored private lazy var startupReading = SharedReading { [sampler] in sampler.startupVolume() }
     @ObservationIgnored private lazy var overviewReading = SharedReading { [sampler] in sampler.overview() }
+    @ObservationIgnored private lazy var diskHealthReading = SharedReading { [sampler] in sampler.diskHealth() }
     @ObservationIgnored private lazy var statusReading = SharedReading { [sampler] in sampler.sample() }
     @ObservationIgnored private lazy var processReading = SharedReading { [sampler] in sampler.processes() }
     /// A reading this recent serves every place that asks.

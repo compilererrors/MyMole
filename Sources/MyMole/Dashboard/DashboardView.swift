@@ -107,10 +107,8 @@ struct DashboardView: View {
                 DSTiles(minimum: Self.moduleMinimum, spacing: Theme.gap) {
                     ForEach(app.smartScanModules) { pane in
                         let state = app.moduleState(pane)
-                        DashboardModuleTile(pane: pane, state: state, value: moduleValue(pane, state)) {
-                            if pane == .duplicates { app.duplicatesShow = .identical }
-                            app.pane = pane
-                        }
+                        let value = moduleValue(pane, state)
+                        DashboardModuleTile(pane: pane, state: state, value: value.text, quiet: value.quiet) { app.openModule(pane) }
                     }
                 }
             }
@@ -133,20 +131,35 @@ struct DashboardView: View {
         }
     }
 
-    /// The startup disk and the page's one action. The disk side opens the
-    /// Disk Map; narrow windows put the action under it.
+    /// The startup disk, what the scans found and the page's one action. The
+    /// disk side opens the Disk Map; narrower windows put what was found
+    /// over the action, and the narrowest put both under the disk.
     private var hero: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: DS.Space.xl) {
                 disk
                 Spacer(minLength: DS.Space.lg)
+                if hasFinds {
+                    foundSummary(alignment: .leading)
+                    Spacer(minLength: DS.Space.lg)
+                }
                 scanAction
+            }
+            HStack(spacing: DS.Space.xl) {
+                disk
+                Spacer(minLength: DS.Space.lg)
+                VStack(spacing: DS.Space.md) {
+                    if hasFinds { foundSummary(alignment: .center) }
+                    scanAction
+                }
             }
             VStack(alignment: .leading, spacing: DS.Space.lg) {
                 disk
+                if hasFinds { foundSummary(alignment: .leading) }
                 scanAction
             }
         }
+        .task(id: app.foundRequest) { await app.updateFoundTotal(app.foundRequest) }
         .padding(.horizontal, DS.Space.xl)
         .padding(.vertical, DS.Space.lg)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -169,24 +182,47 @@ struct DashboardView: View {
         .help("Open \(Pane.diskMap.title)")
     }
 
-    /// Smart Scan's button, always in one place and one width so Stop Scan
-    /// doesn't move it; under it how far the scan has come, or when it last ran.
+    private var hasFinds: Bool { app.foundTotal.value.bytes > 0 }
+
+    private func foundSummary(alignment: HorizontalAlignment) -> some View {
+        let total = app.foundTotal.value
+        return VStack(alignment: alignment, spacing: DS.Space.xs) {
+            Text(ByteSize.format(total.bytes))
+                .font(DS.MetricRole.pane.font)
+                .monospacedDigit()
+                .dsNumericTransition()
+            Text("found in \(total.places) places")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
+        .lineLimit(1)
+        .fixedSize()
+        .accessibilityElement(children: .combine)
+        .help("Files that more than one scan found are counted once.")
+    }
+
+    /// The page's action: Scan, or Review once there's something to go
+    /// through, with the scan under it. Scan and Stop Scan share one place
+    /// and one width; under them how far the scan has come, or when it last ran.
     private var scanAction: some View {
         let modules = app.smartScanModules
         let done = modules.filter { let s = app.moduleState($0); return s != .waiting && s != .running }.count
         let last = modules.compactMap { app.smartScanFinishedAt($0) }.max()
         return VStack(spacing: DS.Space.sm) {
-            Button {
-                if app.smartScanning { app.stopSmartScan() }
-                else { app.scanAll() }
-            } label: {
-                Label(app.smartScanning ? String(localized: "Stop Scan") : String(localized: "Scan"),
-                      systemImage: app.smartScanning ? "stop.fill" : "sparkles")
-                    .frame(minWidth: Self.scanWidth - 40)
+            if hasFinds {
+                Button {
+                    if let pane = app.largestFind { app.openModule(pane) }
+                } label: {
+                    Text("Review").frame(maxWidth: .infinity)
+                }
+                .primaryAction()
+                .controlSize(.extraLarge)
+                .disabled(app.largestFind == nil)
+                .help(app.largestFind.map { String(localized: "Open \($0.title)") } ?? "")
+                scanButton(title: String(localized: "Scan Again")).controlSize(.large)
+            } else {
+                scanButton(title: String(localized: "Scan")).primaryAction().controlSize(.extraLarge)
             }
-            .primaryAction()
-            .controlSize(.extraLarge)
-            .help(app.smartScanScope)
             Group {
                 if app.smartScanning {
                     DSItemProgress(done: done, total: modules.count,
@@ -203,13 +239,35 @@ struct DashboardView: View {
         .frame(width: Self.scanWidth)
     }
 
-    /// What a module tile leads with: what it found, Optimize's count of
-    /// tasks that would change something, or a dash before its first scan.
-    private func moduleValue(_ pane: Pane, _ state: ModuleState) -> String {
+    private func scanButton(title: String) -> some View {
+        Button {
+            if app.smartScanning { app.stopSmartScan() }
+            else { app.scanAll() }
+        } label: {
+            Label(app.smartScanning ? String(localized: "Stop Scan") : title,
+                  systemImage: app.smartScanning ? "stop.fill" : "sparkles")
+                .frame(maxWidth: .infinity)
+        }
+        .help(app.smartScanScope)
+    }
+
+    /// What a module tile leads with.
+    private func moduleValue(_ pane: Pane, _ state: ModuleState) -> (text: String, quiet: Bool) {
         let scanned = state == .done || state == .partial || state == .earlier
-        if pane == .optimize { return scanned || app.maintenance.willChange > 0 ? String(localized: "\(app.maintenance.willChange) tasks") : "—" }
-        let bytes = app.found(pane)
-        return bytes > 0 || scanned ? ByteSize.format(bytes) : "—"
+        let count = pane == .optimize ? app.maintenance.willChange : pane == .uninstall ? app.apps.apps.count : 0
+        return Self.moduleValue(pane, scanned: scanned, bytes: app.found(pane), count: count)
+    }
+
+    /// What was found, Optimize's tasks that would change something, the
+    /// apps Uninstall lists, words when a scan found nothing, or a dash
+    /// before the first scan. Words and the dash are `quiet`: no figure.
+    nonisolated static func moduleValue(_ pane: Pane, scanned: Bool, bytes: Int64, count: Int) -> (text: String, quiet: Bool) {
+        if count > 0 {
+            return (pane == .optimize ? String(localized: "\(count) tasks") : String(localized: "\(count) apps"), false)
+        }
+        if bytes > 0 { return (ByteSize.format(bytes), false) }
+        guard scanned else { return ("—", true) }
+        return (pane == .optimize ? String(localized: "Nothing to do") : String(localized: "Nothing found"), true)
     }
 
     // MARK: Lists
@@ -467,6 +525,8 @@ private struct DashboardModuleTile: View {
     let pane: Pane
     let state: ModuleState
     let value: String
+    /// No figure: set smaller and in grey.
+    let quiet: Bool
     let action: () -> Void
 
     private var tint: Color {
@@ -487,9 +547,18 @@ private struct DashboardModuleTile: View {
     var body: some View {
         Button(action: action) {
             StatTile(caption: Phrase(verbatim: pane.title), symbol: pane.symbol) {
-                Metric(value)
+                // The figure keeps the line's height, so tiles line up.
+                Metric(quiet ? "0" : value)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
+                    .opacity(quiet ? 0 : 1)
+                    .frame(maxWidth: quiet ? .infinity : nil, alignment: .leading)
+                    .overlay(alignment: .leading) {
+                        if quiet {
+                            Text(value).font(.title3.weight(.medium)).foregroundStyle(.secondary)
+                                .lineLimit(1).minimumScaleFactor(0.7)
+                        }
+                    }
                 HStack(spacing: DS.Space.xs) {
                     switch state {
                     case .notYet: EmptyView()
@@ -677,7 +746,7 @@ extension PaneDescriptor {
     static let dashboard = Self(
         title: { String(localized: "Dashboard") }, symbol: "gauge.with.dots.needle.67percent", shortcut: "1",
         refresh: { app, _ in
-            (String(localized: "Scan All"), app.canScan ? nil : String(localized: "MyMole needs access first."), { @MainActor in app.scanAll() })
+            (String(localized: "Scan All"), scanBlocker(app.canScan ? nil : String(localized: "MyMole needs access first."), busy: app.smartScanning), { @MainActor in app.scanAll() })
         },
         view: { AnyView(DashboardView(app: $0)) }
     )

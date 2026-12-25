@@ -85,28 +85,57 @@ extension NSTableView {
     }
 }
 
+/// The first choices of a list's View menu, such as Tree and List.
+package struct TableViewChoice {
+    let title: String
+    let symbol: String
+    let isOn: Bool
+    let isEnabled: Bool
+    let choose: () -> Void
+
+    package init(title: String, symbol: String, isOn: Bool, isEnabled: Bool, choose: @escaping () -> Void) {
+        self.title = title
+        self.symbol = symbol
+        self.isOn = isOn
+        self.isEnabled = isEnabled
+        self.choose = choose
+    }
+}
+
 /// A visible alternative to the native header menu, scoped to this list
-/// in this window. Only existing table views are inspected, never their data.
+/// in this window: its columns or, with `views`, one View menu with how the
+/// list is shown, its order and its columns. Only existing table views are
+/// inspected, never their data.
 package struct TableColumnsButton: NSViewRepresentable {
-    package let scope: String
+    /// What a View menu holds besides the columns.
+    package struct Views {
+        let choices: [TableViewChoice]
+        let help: String
+        let sort: (FileSortRequest) -> Void
 
-    private let sort: ((FileSortRequest) -> Void)?
-
-    package init(scope: String, sort: ((FileSortRequest) -> Void)? = nil) {
-        self.scope = scope
-        self.sort = sort
+        package init(choices: [TableViewChoice], help: String, sort: @escaping (FileSortRequest) -> Void) {
+            self.choices = choices
+            self.help = help
+            self.sort = sort
+        }
     }
 
-    package func makeCoordinator() -> Coordinator { Coordinator(scope, sort: sort) }
+    package let scope: String
+    private let views: Views?
+
+    package init(scope: String, views: Views? = nil) {
+        self.scope = scope
+        self.views = views
+    }
+
+    package func makeCoordinator() -> Coordinator { Coordinator(scope, views: views) }
     package func makeNSView(context: Context) -> NSPopUpButton {
         let button = NSPopUpButton(frame: .zero, pullsDown: true)
         button.bezelStyle = .rounded
         button.autoenablesItems = false
         button.altersStateOfSelectedItem = false
-        button.toolTip = sort == nil
-            ? String(localized: "Show or hide columns. You can also right-click a column heading.")
-            : String(localized: "Sort the results below. A folder's date is the latest change anywhere inside it.")
-        button.setAccessibilityLabel(sort == nil ? String(localized: "Show or Hide Columns") : String(localized: "Sort"))
+        button.toolTip = views?.help ?? String(localized: "Show or hide columns. You can also right-click a column heading.")
+        button.setAccessibilityLabel(views == nil ? String(localized: "Show or Hide Columns") : String(localized: "View"))
         context.coordinator.button = button
         let menu = NSMenu(title: context.coordinator.title)
         menu.autoenablesItems = false
@@ -118,8 +147,8 @@ package struct TableColumnsButton: NSViewRepresentable {
     }
     package func updateNSView(_ button: NSPopUpButton, context: Context) {
         context.coordinator.scope = scope
-        context.coordinator.sort = sort
-        let identifier = (sort == nil ? "columns." : "sort.") + scope
+        context.coordinator.views = views
+        let identifier = (views == nil ? "columns." : "view.") + scope
         if button.accessibilityIdentifier() != identifier { button.setAccessibilityIdentifier(identifier) }
         let size = context.environment.controlSize.appKitSize
         let font = NSFont.systemFont(ofSize: NSFont.systemFontSize(for: size))
@@ -139,16 +168,16 @@ package struct TableColumnsButton: NSViewRepresentable {
     @MainActor package final class Coordinator: NSObject, NSMenuDelegate {
         package var scope: String
         package weak var button: NSPopUpButton?
-        var sort: ((FileSortRequest) -> Void)?
-        var title: String { sort == nil ? String(localized: "Columns") : String(localized: "Sort") }
-        package init(_ scope: String, sort: ((FileSortRequest) -> Void)? = nil) {
+        var views: Views?
+        var title: String { views == nil ? String(localized: "Columns") : String(localized: "View") }
+        package init(_ scope: String, views: Views? = nil) {
             self.scope = scope
-            self.sort = sort
+            self.views = views
         }
 
         package func setTitle(in menu: NSMenu) {
             let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-            item.image = NSImage(systemSymbolName: sort == nil ? "tablecells" : "arrow.up.arrow.down", accessibilityDescription: nil)
+            item.image = NSImage(systemSymbolName: views == nil ? "tablecells" : "slider.horizontal.3", accessibilityDescription: nil)
             item.isHidden = true
             menu.addItem(item)
         }
@@ -156,10 +185,33 @@ package struct TableColumnsButton: NSViewRepresentable {
         package func menuNeedsUpdate(_ menu: NSMenu) {
             menu.removeAllItems()
             setTitle(in: menu)
-            guard let root = button?.window?.contentView,
-                  let table = TableColumnsButton.table(in: root, scope: scope) else { return }
-            let options = sort.map { table.fileSortMenu($0) } ?? table.columnVisibilityMenu()
-            for item in options.items { options.removeItem(item); menu.addItem(item) }
+            let table = button?.window?.contentView.flatMap { TableColumnsButton.table(in: $0, scope: scope) }
+            guard let views else {
+                guard let options = table?.columnVisibilityMenu() else { return }
+                for item in options.items { options.removeItem(item); menu.addItem(item) }
+                return
+            }
+            Self.fill(menu, views: views, table: table)
+        }
+
+        /// How the list is shown comes first and needs no table; its order
+        /// and columns are those of the list on screen now.
+        package static func fill(_ menu: NSMenu, views: Views, table: NSTableView?) {
+            for choice in views.choices {
+                let item = ClosureMenuItem(choice.title) { choice.choose() }
+                item.image = NSImage(systemSymbolName: choice.symbol, accessibilityDescription: nil)
+                item.state = choice.isOn ? .on : .off
+                item.isEnabled = choice.isEnabled
+                menu.addItem(item)
+            }
+            guard let table else { return }
+            menu.addItem(.separator())
+            let sort = NSMenuItem(title: String(localized: "Sort"), action: nil, keyEquivalent: "")
+            sort.submenu = table.fileSortMenu(views.sort)
+            menu.addItem(sort)
+            let columns = NSMenuItem(title: String(localized: "Columns"), action: nil, keyEquivalent: "")
+            columns.submenu = table.columnVisibilityMenu()
+            menu.addItem(columns)
         }
     }
 }

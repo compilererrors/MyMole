@@ -36,14 +36,21 @@ struct ProjectsView: View {
         .actionConfirmation(
             String(localized: "Move \(model.chosenEntries.count) items to the Trash?"),
             isPresented: $confirming, action: .projects,
-            big: confirming && ConfirmationSettings.isBig(bytes: model.chosenBytes, count: model.chosenEntries.count),
-            message: confirming ? String(localized: "\(Freeing.phrase(model.chosenBytes, frees: model.chosenFrees)) from \(Set(model.chosenEntries.map(\.project)).count) project(s):\n\(reviewList)\n\nAnything holding a Git repository (other than unchanged package checkouts), key files, files Git tracks or uncommitted work stays. You can undo right after, or put things back from the Trash later.") : ""
+            big: confirming && (model.choiceSizeUnknown || ConfirmationSettings.isBig(bytes: model.chosenBytes, count: model.chosenEntries.count)),
+            message: confirming ? String(localized: "\(chosenSize) from \(Set(model.chosenEntries.map(\.project)).count) project(s):\n\(reviewList)\n\nAnything holding a Git repository (other than unchanged package checkouts), key files, files Git tracks or uncommitted work stays. You can undo right after, or put things back from the Trash later.") : ""
         ) { model.trashChosen() }
+        .onChange(of: model.chosen) { _, _ in confirming = false }
+        .onChange(of: model.excluded) { _, _ in confirming = false }
         .onAppear {
             model.pins.refresh()
             model.scanIfNeeded()
             opening = false
         }
+    }
+
+    /// What the chosen items take, once every part of them is measured.
+    private var chosenSize: String {
+        model.measuringChoice ? String(localized: "Measuring…") : Freeing.phrase(model.chosenBytes, frees: model.chosenFrees)
     }
 
     /// The paths that go, for a last look before confirming.
@@ -392,7 +399,7 @@ extension ProjectsView {
                         .accessibilityIdentifier("projects.move.progress")
                 }
             } else {
-                DSText("\(model.chosenEntries.count) items chosen · \(Freeing.phrase(model.chosenBytes, frees: model.chosenFrees))", .lead)
+                DSText("\(model.chosenEntries.count) items chosen · \(chosenSize)", .lead)
                     .keepWhole()
                 Button(DS.clearChoice) { model.chosen = [] }
                     .accessibilityLabel("Clear the choice")
@@ -522,7 +529,8 @@ struct ProjectDetail: View {
             Divider()
             FootprintOutline(
                 model: model, footprint: footprint, chosen: model.chosen, age: model.age,
-                measured: Set(model.contents.keys), contentsRevision: model.contentsRevision, menu: menu)
+                measured: Set(model.contents.keys), contentsRevision: model.contentsRevision,
+                partSizes: model.partSizes, menu: menu)
         }
     }
 

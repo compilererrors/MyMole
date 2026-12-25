@@ -289,6 +289,88 @@ import Testing
         #expect(name.width > 700)
     }
 
+    /// Name, Size and Location, as most lists have them.
+    private func listWithLocation(width: CGFloat, autosave: String, defaults: UserDefaults) -> (NSTableView, NSScrollView) {
+        let table = FileTableView()
+        for column in [FileColumn.name, .size, .location] {
+            let c = NSTableColumn(identifier: .init(column.rawValue))
+            c.minWidth = column.width.min
+            c.width = column.width.ideal
+            table.addTableColumn(c)
+        }
+        table.persistColumns(as: autosave, defaults: defaults)
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: width, height: 200))
+        scroll.documentView = table
+        table.configureUserColumns()
+        return (table, scroll)
+    }
+
+    /// A folder reads well shortened and a name doesn't: Location gives way
+    /// first and takes its width back, and none of it is saved as a choice.
+    @Test func locationGivesWayBeforeTheName() throws {
+        let box = FileManager.default.temporaryDirectory.appending(path: "table-location-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: box) }
+        let defaults = testDefaults(in: box)
+        let autosave = "synthetic.location.\(UUID().uuidString)"
+        let (table, scroll) = listWithLocation(width: 560, autosave: autosave, defaults: defaults)
+        var observers = table.keepFitting("name", defaults: defaults)
+        defer { NSTableView.stopFitting(&observers) }
+        let state = try #require((table as? any UserColumnTable)?.columnViewport)
+        let name = try #require(table.tableColumn(withIdentifier: .init("name")))
+        let location = try #require(table.tableColumn(withIdentifier: .init("location")))
+        func fit(_ width: CGFloat) {
+            scroll.setFrameSize(NSSize(width: width, height: 200))
+            scroll.tile()
+            state.fit()
+        }
+        // Room for a readable name: Location gives exactly what's missing.
+        fit(620)
+        #expect(name.width == ColumnViewport.readableName)
+        #expect(location.width < 260 && location.width > location.minWidth)
+        #expect(table.rect(ofColumn: 2).maxX <= scroll.contentView.bounds.width + 1)
+        // Location at its minimum: now the name gives way, down to its floor.
+        fit(420)
+        #expect(location.width == location.minWidth)
+        #expect(name.width < ColumnViewport.readableName && name.width >= ColumnViewport.unchosenFloor)
+        table.columnsChanged()
+        #expect(table.columnStore?.saved?.first { $0.id == "location" }?.width == 260)
+        fit(1000)
+        #expect(location.width == 260 && name.width > 500)
+        #expect(state.userWidth == nil && !state.locationIsUsers)
+    }
+
+    /// A width the user gave Location is theirs in every window.
+    @Test func aChosenLocationWidthIsKept() throws {
+        let box = FileManager.default.temporaryDirectory.appending(path: "table-location-chosen-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: box) }
+        let defaults = testDefaults(in: box)
+        let autosave = "synthetic.location.chosen.\(UUID().uuidString)"
+        let (table, scroll) = listWithLocation(width: 1000, autosave: autosave, defaults: defaults)
+        var observers = table.keepFitting("name", defaults: defaults)
+        let state = try #require((table as? any UserColumnTable)?.columnViewport)
+        state.fit()
+        let location = try #require(table.tableColumn(withIdentifier: .init("location")))
+        location.width = 300
+        #expect(state.locationIsUsers)
+        scroll.setFrameSize(NSSize(width: 560, height: 200))
+        scroll.tile()
+        state.fit()
+        #expect(location.width == 300)
+        table.columnsChanged()
+        NSTableView.stopFitting(&observers)
+        // The next launch still knows it as the user's.
+        let (again, _) = listWithLocation(width: 560, autosave: autosave, defaults: defaults)
+        var later = again.keepFitting("name", defaults: defaults)
+        defer { NSTableView.stopFitting(&later) }
+        let restored = try #require((again as? any UserColumnTable)?.columnViewport)
+        restored.fit()
+        #expect(restored.locationIsUsers)
+        #expect(again.tableColumn(withIdentifier: .init("location"))?.width == 300)
+        // Reset hands both columns back to the list.
+        again.resetColumnWidths()
+        #expect(!restored.locationIsUsers && again.tableColumn(withIdentifier: .init("location"))!.width < 260)
+    }
+
     /// An earlier build saved every list's starting width as if the user
     /// had chosen it. That value is no choice; a width that differs is one.
     @Test func aSavedWidthEqualToTheStartingWidthIsNoChoice() throws {

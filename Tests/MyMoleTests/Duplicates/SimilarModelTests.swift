@@ -176,4 +176,88 @@ import UniformTypeIdentifiers
         model.chosen = []
         #expect(model.chosenBytes == 0)
     }
+
+    /// Pictures of one group, the best first, by name and fingerprint.
+    private func group(_ pictures: [(name: String, print: UInt64)]) -> SimilarGroup {
+        SimilarGroup(images: pictures.enumerated().map { i, p in
+            var image = SimilarImage(path: "/Users/synthetic/Pictures/\(p.name).jpg", bytes: Int64(200_000 - i), modified: .distantPast,
+                                     width: 300 - i, height: 200, inode: UInt64(i + 1), length: 1)
+            image.print = p.print
+            return image
+        })
+    }
+
+    private func path(_ name: String) -> String { "/Users/synthetic/Pictures/\(name).jpg" }
+
+    @Test func aPictureNotAlikeTheBestIsLeftForTheUser() async throws {
+        let box = Box()
+        // The end is alike the middle, and the middle the best, but not the end the best.
+        let chain = group([("best", 0), ("middle", 0b1111), ("end", 0xFF)])
+        try #require(chain.isLinkedOnly(chain.images[2]) && !chain.isLinkedOnly(chain.images[1]))
+        let model = model(box, results: [[chain]])
+        model.scan()
+        await model.scanJob?.value
+        model.chooseAllButBest()
+        #expect(model.chosen == [path("middle")])
+        #expect(model.notice?.text.hasPrefix("Left unchosen: 1 picture") == true)
+        model.chosen = []
+        model.setListedCopies(chain.images.map(\.path), checked: true)
+        #expect(model.chosen == [path("middle")])
+        // Still the user's to tick.
+        model.toggle(path("end"))
+        #expect(model.chosen == [path("middle"), path("end")])
+    }
+
+    @Test func aPictureStaysChosenOnlyWhileTheBetterOneStays() async throws {
+        let box = Box()
+        func rescanned(_ before: SimilarGroup, _ after: SimilarGroup, choosing names: [String]) async -> Set<String> {
+            let model = model(box, results: [[before], [after]])
+            model.scan()
+            await model.scanJob?.value
+            for name in names { model.toggle(path(name)) }
+            model.scan()
+            await model.scanJob?.value
+            return model.chosen
+        }
+        let three = group([("a", 0), ("x", 1), ("y", 2)])
+        #expect(await rescanned(three, three, choosing: ["x"]) == [path("x")])
+        // The best is gone and the chosen one is best now.
+        #expect(await rescanned(three, group([("x", 1), ("y", 2)]), choosing: ["x"]).isEmpty)
+        // Beside a picture the user didn't see when choosing.
+        #expect(await rescanned(three, group([("new", 0), ("x", 1)]), choosing: ["x"]).isEmpty)
+        // The one that's best now isn't alike it.
+        let chain = group([("a", 0b1111), ("x", 0xFF), ("y", 0)])
+        #expect(await rescanned(chain, group([("y", 0), ("x", 0xFF)]), choosing: ["x"]).isEmpty)
+        // Chosen by hand though only linked: nothing has changed about it.
+        let linked = group([("a", 0), ("y", 0b1111), ("x", 0xFF)])
+        #expect(await rescanned(linked, linked, choosing: ["x"]) == [path("x")])
+    }
+
+    /// Paging past a group leaves its pictures unread, and only a few are
+    /// read at once.
+    @Test func aThumbnailNoLongerWantedIsNeverRead() async throws {
+        let gate = DispatchSemaphore(value: 0)
+        let read = Mutex<[String]>([])
+        let reader = ThumbnailReader(atOnce: 1) { path in
+            read.withLock { $0.append(path) }
+            if path == "first" { gate.wait() }
+            return nil
+        }
+        let first = Task { await reader.read("first") }
+        for _ in 0..<1_000 where read.withLock({ $0.isEmpty }) { try await Task.sleep(for: .milliseconds(5)) }
+        let passed = Task { await reader.read("passed") }
+        try await Task.sleep(for: .milliseconds(20))
+        passed.cancel()
+        gate.signal()
+        _ = await (first.value, passed.value, reader.read("last"))
+        #expect(read.withLock { $0 } == ["first", "last"])
+    }
+
+    @Test func aThumbnailIsReadFromThePictureAndIsNilWhenItCantBe() async throws {
+        let box = Box()
+        let picture = try box.picture("Pictures/a.png", size: 640)
+        let small = try #require(await ThumbnailReader.shared.read(picture))
+        #expect(small.width == 320)
+        #expect(await ThumbnailReader.shared.read(box.home + "/missing.png") == nil)
+    }
 }

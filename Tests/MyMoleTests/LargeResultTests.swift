@@ -240,6 +240,46 @@ import Testing
         #expect(!coordinator.applySortRequest())
     }
 
+    /// Rows AppKit keeps ready past the edge show a new choice as well, and a
+    /// list that is gone leaves no ordering behind.
+    @Test func everyPreparedRowOfAPagedListShowsWhatIsChosen() async throws {
+        let box = try Box()
+        let rows = (0..<200).map { SpillTable.Row(path: "/synthetic/m/file-\($0).bin", size: Int64(1_000 - $0), modified: .distantPast, kind: .other) }
+        let table = try SpillTable(writing: rows, in: box.root.appending(path: "spill-marks"))
+        var ordered: [UInt32] = []
+        func paged(_ marks: Set<String>) -> PagedFileTable {
+            PagedFileTable(table: table, columns: [.name, .size], autosave: "test.paged.marks", filterKey: AnyHashable(1), keep: { _ in true },
+                           selection: .constant([]), marks: marks, onOrdered: { ordered = $0 })
+        }
+        let coordinator = paged([]).makeCoordinator()
+        let view = NSTableView(frame: NSRect(x: 0, y: 0, width: 400, height: 4_000))
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+        scroll.documentView = view
+        for c in [FileColumn.name, .size] { view.addTableColumn(NSTableColumn(identifier: .init(c.rawValue))) }
+        view.sortDescriptors = [NSSortDescriptor(key: FileColumn.size.rawValue, ascending: false)]
+        view.dataSource = coordinator
+        view.delegate = coordinator
+        coordinator.view = view
+        coordinator.reorder()
+        for _ in 0..<500 where ordered.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        scroll.layoutSubtreeIfNeeded()
+        // Asked for ahead, as AppKit does while scrolling.
+        let edge = NSMaxRange(view.rows(in: view.visibleRect)) + 1
+        _ = view.view(atColumn: 0, row: edge, makeIfNecessary: true)
+        coordinator.parent = paged(Set(rows.map(\.path)))
+        coordinator.refreshChoices()
+        var states: [NSControl.StateValue] = []
+        view.enumerateAvailableRowViews { row, _ in
+            if let cell = row.view(atColumn: 0) as? FileNameCell, let check = cell.subviews.compactMap({ $0 as? NSButton }).first { states.append(check.state) }
+        }
+        #expect(!states.isEmpty && states.allSatisfy { $0 == .on })
+        ordered = []
+        coordinator.reorder()
+        coordinator.stop()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(ordered.isEmpty)
+    }
+
     /// A new table is handed over before its order is in. Until then the
     /// rows on screen, and what a click acts on, come from the table the
     /// order was made for; and a large selection is read off the main thread.

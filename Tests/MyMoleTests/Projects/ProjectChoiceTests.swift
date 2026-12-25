@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import StorageKit
 import Testing
 
@@ -237,5 +238,137 @@ import Testing
         m.chooseRebuildable(in: [f.id])
         #expect(m.chosen == [p + "/.build"])
         #expect(m.notice?.text.contains("matched by name only") == true)
+    }
+
+    /// Two projects, each with a node_modules group and a cache group: the
+    /// groups' ids are the same in both, as a scan makes them.
+    private func twins(_ box: Box) -> (ProjectsModel, [ProjectFootprint]) {
+        let all = ["One", "Two"].map { name in
+            let p = box.root + "/" + name
+            return ProjectFootprint(project: DevProject(path: p, markers: [".git"]), items: ["node_modules", ".cache"].map { group in
+                FootprintItem(id: "inside:" + group, category: .dependencies, title: group, location: p, attribution: .inside,
+                              entries: [FootprintEntry(path: p + "/" + group, bytes: 4096, modified: .distantPast)])
+            })
+        }
+        let store = URL(fileURLWithPath: box.root + "/store")
+        return (ProjectsModel(footprints: all, base: store, defaults: testDefaults(in: store), logURL: store.appending(path: "history.json")), all)
+    }
+
+    @Test func groupsOfTheSameNameInTwoProjectsAreChosenApart() throws {
+        let box = try Box()
+        let (m, all) = twins(box)
+        let one = try #require(all[0].items.first { $0.title == "node_modules" })
+        let two = try #require(all[1].items.first { $0.title == "node_modules" })
+        m.toggle(one)
+        #expect(m.check(one) == .on && m.check(two) == .off)
+        m.toggle(two)
+        #expect(m.check(one) == .on && m.check(two) == .on)
+        #expect(m.chosen == [one.entries[0].path, two.entries[0].path])
+        m.setListedItems([two], checked: false)
+        #expect(m.check(one) == .on && m.check(two) == .off)
+        m.toggle(two)
+        m.clearChoice(in: [all[1].id])
+        #expect(m.chosen == [one.entries[0].path])
+    }
+
+    @Test func clearingManyGroupsChangesTheChoiceOnce() throws {
+        let box = try Box()
+        let (m, all) = twins(box)
+        m.setListedItems(all.flatMap(\.items), checked: true)
+        try #require(m.chosen.count == 4)
+        let changes = ChoiceChanges(m)
+        m.clearChoice(in: all.map(\.id))
+        #expect(m.chosen.isEmpty && changes.count == 1)
+    }
+
+    /// A folder one project added for cleanup can hold another project's
+    /// data: that goes with it, and its row says so.
+    @Test func anEntryInsideAnotherProjectsEntryShowsThatItGoes() async throws {
+        let box = try Box()
+        let outerPath = box.project + "/.local", innerPath = outerPath + "/a"
+        let outer = FootprintItem(id: "user:marked", category: .marked, title: "Added", location: box.root, attribution: .user,
+                                  entries: [FootprintEntry(path: outerPath, bytes: 16384, modified: .distantPast)])
+        let inner = FootprintItem(id: "xcode:deriveddata", category: .build, title: "DerivedData", location: outerPath, attribution: .recorded,
+                                  entries: [FootprintEntry(path: innerPath, bytes: 8192, modified: .distantPast)])
+        let holder = ProjectFootprint(project: DevProject(path: box.root + "/One", markers: [".git"]), items: [outer])
+        let held = ProjectFootprint(project: DevProject(path: box.root + "/Two", markers: [".git"]), items: [inner])
+        let store = URL(fileURLWithPath: box.root + "/store")
+        let m = ProjectsModel(footprints: [holder, held], base: store, defaults: testDefaults(in: store), logURL: store.appending(path: "history.json"))
+        m.toggle(outer)
+        #expect(m.state(of: innerPath) == .on && m.check(inner) == .on)
+        // Choosing it as well counts it once.
+        m.chooseRebuildable(in: [held.id])
+        #expect(m.chosenEntries.count == 1 && m.chosenBytes == 16384)
+        // Unticked, it stays while the rest goes.
+        m.toggle(inner)
+        #expect(m.check(inner) == .off && m.state(of: innerPath) == .off)
+        #expect(m.check(outer) == .mixed && m.excluded(inside: outerPath) == [innerPath] && m.chosenBytes == 8192)
+        m.toggle(path: innerPath)
+        #expect(m.check(inner) == .on && m.check(outer) == .on)
+
+        // Moved with the folder around it, it leaves the other project too, and comes back.
+        m.trashBackend = testBin(URL(fileURLWithPath: box.root))
+        m.jobs = TrashJobs()
+        m.guardPath = { _, _, _ in nil }
+        m.measureProject = { project, _, _ in
+            let there = FileManager.default.fileExists(atPath: innerPath)
+            return ProjectFootprint(project: project, items: there ? [inner] : [])
+        }
+        m.trashChosen()
+        for _ in 0..<2_000 where m.trashing || !m.rescanning.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(m.footprints.allSatisfy(\.items.isEmpty) && m.chosen.isEmpty)
+        m.undoTrash()
+        for _ in 0..<2_000 where m.trashing || !m.rescanning.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(m.footprint(holder.id)?.items == [outer] && m.footprint(held.id)?.items == [inner])
+    }
+
+    /// A part is measured again after a scan: what it took before isn't
+    /// what goes now.
+    @Test func aChosenPartIsMeasuredAgainAfterAScan() async throws {
+        let box = try Box()
+        let (m, _, _) = model(box)
+        let a = box.project + "/.local/a"
+        func measured() async throws {
+            for _ in 0..<1_000 where m.scanning || m.choiceSizeUnknown { try await Task.sleep(for: .milliseconds(5)) }
+        }
+        m.toggle(path: a)
+        #expect(m.measuringChoice && m.choiceSizeUnknown)
+        try await measured()
+        #expect(m.chosenBytes == 8192 && !m.measuringChoice)
+        try Data(repeating: 1, count: 40_960).write(to: URL(fileURLWithPath: a + "/more.log"))
+        let listing = ProjectListing(footprints: m.footprints)
+        m.listProjects = { _, _, _, _, _, _ in listing }
+        m.scan()
+        try await measured()
+        #expect(m.chosen == [a] && m.chosenBytes == 8192 + 40_960)
+        // Unticked during a scan, it's measured when it's next chosen.
+        m.toggle(path: a)
+        try FileManager.default.removeItem(atPath: a + "/more.log")
+        m.scan()
+        try await measured()
+        m.toggle(path: a)
+        try await measured()
+        #expect(m.chosenBytes == 8192)
+    }
+}
+
+/// Counts how often a model's choice changes.
+@MainActor
+final class ChoiceChanges {
+    private(set) var count = 0
+    private let model: ProjectsModel
+
+    init(_ model: ProjectsModel) {
+        self.model = model
+        watch()
+    }
+
+    private func watch() {
+        withObservationTracking { _ = model.chosen } onChange: { [weak self] in
+            MainActor.assumeIsolated {
+                self?.count += 1
+                self?.watch()
+            }
+        }
     }
 }

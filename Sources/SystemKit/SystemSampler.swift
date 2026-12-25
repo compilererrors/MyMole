@@ -138,6 +138,9 @@ public final class SystemSampler: Sendable {
 
     public func processes() -> [SystemSnapshot.Process] { readers.processes() }
 
+    /// What the startup disk says about its own health, without waiting for a full sample.
+    public func diskHealth() -> String? { readers.hardware().diskHealth }
+
     /// The readings used by the dashboard and menu. Its own CPU baseline lets
     /// the overview update even if a detailed reading is waiting for a disk.
     public func overview() -> Overview {

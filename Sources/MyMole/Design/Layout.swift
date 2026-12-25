@@ -484,21 +484,29 @@ package struct DSPaneHeader<Summary: View, Actions: View, Strip: View, Detail: V
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .center, spacing: DS.Space.lg) {
                         summary
+                        HStack(spacing: DS.Space.md) { strip }
+                            .frame(minHeight: DS.Size.stripHeight)
                         Spacer(minLength: DS.Space.md)
                         actions
                     }
-                    VStack(alignment: .leading, spacing: DS.Space.sm) {
-                        summary
-                        actions
+                    VStack(alignment: .leading, spacing: DS.Space.md) {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(alignment: .center, spacing: DS.Space.lg) {
+                                summary
+                                Spacer(minLength: DS.Space.md)
+                                actions
+                            }
+                            VStack(alignment: .leading, spacing: DS.Space.sm) {
+                                summary
+                                actions
+                            }
+                        }
+                        // A narrow window wraps the facts instead of cutting any off.
+                        DSFlow(spacing: DS.Space.md) { strip }
+                            .frame(minHeight: DS.Size.stripHeight, alignment: .leading)
                     }
                 }
                 .withoutAlignmentGuides()
-            }
-            if controlsTitle == nil {
-                // One line as long as the facts fit; a narrow window wraps them
-                // instead of cutting any off.
-                DSFlow(spacing: DS.Space.md) { strip }
-                    .frame(minHeight: DS.Size.stripHeight, alignment: .leading)
             }
             if let controlsTitle, let controlsDetail {
                 DSControlBar(controlsTitle, detail: controlsDetail) { actions }
